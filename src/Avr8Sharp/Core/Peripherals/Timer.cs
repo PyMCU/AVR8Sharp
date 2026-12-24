@@ -225,6 +225,25 @@ public class AvrTimer
     private readonly int _max;
     private readonly bool _hasCaptureInterrupt;
     private ulong _lastCycle = 0;
+
+    // Lazy scheduling: the count event is only scheduled for the next timer clock on which
+    // something other than the counter changes (a compare match, a compare output, TOP,
+    // BOTTOM, an overflow). _boring is how many clocks ahead of _lastCycle are known to be
+    // such plain counts; they are added to _tcnt in one go when the event fires, or
+    // earlier when a register access needs the counter. 0 is per-clock scheduling.
+    private int _boring = 0;
+
+    // The most CPU cycles between two Tick() calls for which the lazy schedule is the
+    // per-clock one in every configuration: periods shorter than this are not scheduled
+    // lazily, see BoringClocks(). An instruction plus an interrupt entry stays under 16.
+    internal const int MaxStep = 64;
+
+    /// <summary>Schedules the count event on every timer clock, as it was before lazy scheduling.</summary>
+    internal bool EagerScheduling;
+
+    /// <summary>How many times the count clock event has fired.</summary>
+    internal int CountEvents;
+
     private ushort _ocrA = 0;
     private ushort _nextOcrA = 0;
     private ushort _ocrB = 0;
@@ -324,7 +343,11 @@ public class AvrTimer
 
     public int DebugTCNT
     {
-        get { return _tcnt; }
+        get
+        {
+            Sync();
+            return _tcnt;
+        }
     }
 
     public AvrTimer(Cpu cpu, AvrTimerConfig config)
@@ -384,6 +407,13 @@ public class AvrTimer
 
         UpdateWgmConfig();
 
+        // Cpu.Reset() drops every clock event, the count event included
+        cpu.OnPeripheralReset += () =>
+        {
+            Sync();
+            _boring = 0;
+        };
+
         cpu.Mmio.RegisterRead(config.TCNT, ReadTcnt);
         cpu.Mmio.RegisterWrite(config.TCNT, WriteTcnt);
 
@@ -423,13 +453,17 @@ public class AvrTimer
 
         cpu.Mmio.RegisterWrite(config.TCCRA, (value, _, _, _) =>
         {
+            Sync();
             _cpu.Mmio.Data[config.TCCRA] = value;
             UpdateWgmConfig();
+            Reschedule();
             return true;
         });
 
         cpu.Mmio.RegisterWrite(config.TCCRB, (value, _, _, _) =>
         {
+            Sync();
+            _boring = 0;
             if (_config.TCCRC == 0)
             {
                 CheckForceCompare(value);
@@ -488,6 +522,8 @@ public class AvrTimer
 
     private bool WriteTcnt(byte value, byte _, ushort __, byte ___)
     {
+        Sync();
+        _boring = 0;
         _tcntNext = (ushort)((_highByteTemp << 8) | value);
         _countingUp = true;
         _tcntUpdated = true;
@@ -505,8 +541,10 @@ public class AvrTimer
         _nextOcrA = (ushort)((_highByteTemp << 8) | value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
+            Sync();
             _ocrA = _nextOcrA;
             UpdateCachedTop();
+            Reschedule();
         }
 
         return false;
@@ -517,7 +555,9 @@ public class AvrTimer
         _nextOcrB = (ushort)((_highByteTemp << 8) | value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
+            Sync();
             _ocrB = _nextOcrB;
+            Reschedule();
         }
 
         return false;
@@ -528,7 +568,9 @@ public class AvrTimer
         _nextOcrC = (ushort)((_highByteTemp << 8) | value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
+            Sync();
             _ocrC = _nextOcrC;
+            Reschedule();
         }
 
         return false;
@@ -536,13 +578,23 @@ public class AvrTimer
     
     private bool WriteIcr(byte value, byte _, ushort __, byte ___)
     {
+        Sync();
         _icr = (ushort)((_highByteTemp << 8) | value);
         UpdateCachedTop();
+        Reschedule();
         return false;
     }
 
     public void Reset()
     {
+        if (_boring != 0)
+        {
+            // The pending count event applies the reset: it has to fire on the next timer clock
+            Sync();
+            _boring = 0;
+            _cpu.UpdateClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
+        }
+
         _divider = 0;
         _lastCycle = 0;
         _ocrA = 0;
@@ -572,6 +624,7 @@ public class AvrTimer
         Count(false);
         _icr = _tcnt;
         UpdateCachedTop();
+        Reschedule();
 
         // Update the 16-bit ICR register in memory so firmware can read it
         _cpu.Mmio.Data[_config.ICR] = (byte)(_icr & 0xff);
@@ -643,12 +696,14 @@ public class AvrTimer
     // original count function
     public void Count(bool reschedule, bool external = false)
     {
+        if (reschedule) CountEvents++;
         var delta = _cpu.Cycles - _lastCycle;
 
         if (_divider != 0 && delta >= (ulong)_divider || external)
         {
             var counterDelta = external ? 1UL : delta / (ulong)_divider;
             _lastCycle += counterDelta * (ulong)_divider;
+            counterDelta -= (ulong)SkipBoring(counterDelta);
             var val = _tcnt;
             var phasePwm = _timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect;
             int newVal;
@@ -740,7 +795,7 @@ public class AvrTimer
 
             if (newDivider != 0)
             {
-                _cpu.AddClockEvent(_countAction, (int)(_lastCycle + (ulong)newDivider - _cpu.Cycles));
+                Schedule(!reschedule);
             }
             else if (_externalClockPort != null &&
                      (CS == (int)ExternalClockMode.FallingEdge || CS == (int)ExternalClockMode.RisingEdge))
@@ -754,8 +809,117 @@ public class AvrTimer
 
         if (reschedule && _divider != 0)
         {
-            _cpu.AddClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
+            Schedule(false);
         }
+    }
+
+    /// <summary>
+    /// Schedules the count event for the first timer clock that is not a plain count.
+    /// </summary>
+    /// <param name="replace">A count event is still queued and has to go</param>
+    private void Schedule(bool replace)
+    {
+        _boring = EagerScheduling ? 0 : BoringClocks();
+        var cycles = (int)(_lastCycle + (ulong)(_boring + 1) * (ulong)_divider - _cpu.Cycles);
+        if (replace && !EagerScheduling)
+        {
+            _cpu.UpdateClockEvent(_countAction, cycles);
+        }
+        else
+        {
+            _cpu.AddClockEvent(_countAction, cycles);
+        }
+    }
+
+    /// <summary>
+    /// Moves the count event after a write changed which clocks are plain counts. Without
+    /// plain counts ahead the event is already due on the next clock, and stays there.
+    /// </summary>
+    private void Reschedule()
+    {
+        if (_boring != 0)
+        {
+            Schedule(true);
+        }
+    }
+
+    /// <summary>
+    /// Counts the plain clocks that have gone by since the last count. Every write that
+    /// changes what the next clocks do calls this first, so those clocks are counted the
+    /// way they were configured. Flags and pins never change here: a clock that touches
+    /// them is left for the count event.
+    /// </summary>
+    private void Sync()
+    {
+        if (_boring != 0)
+        {
+            _lastCycle += (ulong)SkipBoring((_cpu.Cycles - _lastCycle) / (ulong)_divider) * (ulong)_divider;
+        }
+    }
+
+    /// <summary>
+    /// Moves the counter over up to <paramref name="clocks"/> plain clocks.
+    /// </summary>
+    /// <returns>The number of clocks counted</returns>
+    private int SkipBoring(ulong clocks)
+    {
+        if (_boring == 0) return 0;
+        var skip = (int)Math.Min(clocks, (ulong)_boring);
+        _boring -= skip;
+        var down = !_countingUp &&
+                   (_timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect);
+        _tcnt = (ushort)(down ? _tcnt - skip : _tcnt + skip);
+        return skip;
+    }
+
+    /// <summary>
+    /// How many timer clocks ahead of the current count change nothing but the counter.
+    /// Too few only costs a clock event, too many loses a flag or a pin change, so every
+    /// counter value that <see cref="TimerUpdated"/>, <see cref="PhasePwmCount"/> or the
+    /// overflow handling of <see cref="Count"/> looks at ends the run.
+    /// </summary>
+    private int BoringClocks()
+    {
+        int val = _tcnt, next;
+        if (_timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect)
+        {
+            // PhasePwmCount() reads the cached TOP for one clock and TOP for several: they
+            // differ after Reset(). At BOTTOM it either holds (TOP = 0) or underflows.
+            if (_cachedTop != TOP || val == 0 && (_cachedTop == 0 || !_countingUp)) return 0;
+            if (!_countingUp)
+            {
+                next = 0;
+                if (_ocrA < val && _ocrA > next) next = _ocrA;
+                if (_ocrB < val && _ocrB > next) next = _ocrB;
+                if (_hasOcrC && _ocrC < val && _ocrC > next) next = _ocrC;
+                return val - next - 1;
+            }
+
+            // Past TOP the counter runs up to the end of the register
+            next = _max + 1;
+            if (_cachedTop > val) next = _cachedTop;
+        }
+        else
+        {
+            // CompareReached() loses matches when one count spans a whole period, and
+            // which ones depends on where that count started. Only the per-clock schedule
+            // knows that, so periods a single CPU step can cover keep it.
+            if (val > _cachedTop || (long)_cachedTop * _divider < MaxStep) return 0;
+            next = _cachedTop + 1;
+            if (_compA != 0) next = Nearer(PinCompareValue(_ocrA, _compA), val, next);
+            if (_compB != 0) next = Nearer(PinCompareValue(_ocrB, _compB), val, next);
+            if (_hasOcrC && _compC != 0) next = Nearer(PinCompareValue(_ocrC, _compC), val, next);
+        }
+
+        next = Nearer(_ocrA, val, next);
+        next = Nearer(_ocrB, val, next);
+        if (_hasOcrC) next = Nearer(_ocrC, val, next);
+        return next - val - 1;
+    }
+
+    private static int Nearer(int compare, int val, int next)
+    {
+        return compare > val && compare < next ? compare : next;
     }
     
     private void UpdateCachedTop()
