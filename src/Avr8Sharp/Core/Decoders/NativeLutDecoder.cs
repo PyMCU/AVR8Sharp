@@ -21,7 +21,7 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Decode(Cpu cpu)
     {
-        var opcode = cpu.ProgramMemory[(int)cpu.Pc];
+        var opcode = cpu.FetchOpcode();
 
         LookupTable[opcode](ref cpu, ref opcode);
 
@@ -30,7 +30,7 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
         // uint under/overflow). The common sequential step takes just a predicted
         // branch — no per-instruction integer division — and stays correct for any
         // Length (power-of-two or not).
-        var len = (uint)cpu.ProgramMemory.Length;
+        var len = cpu._flashWords;
         var pc = cpu.Pc + 1u;
         if (pc >= len) pc %= len;
         cpu.Pc = pc;

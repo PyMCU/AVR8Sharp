@@ -17,20 +17,20 @@ public static class AvrInterrupt
 	/// </summary>
 	public static Action<byte>? OnSleep { get; set; }
 
-	public static void DoAvrInterrupt (Cpu cpu, int address)
+	public static unsafe void DoAvrInterrupt (Cpu cpu, int address)
 	{
 		OnInterruptDispatch?.Invoke(address, cpu.Pc);
-		var sp = cpu.Mmio.DataView.GetUint16(93, true);
+		var sp = cpu.GetReg16(93);
 		if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
 			throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
-		cpu.Mmio.Data[sp] = (byte)(cpu.Pc & 0xff);
-		cpu.Mmio.Data[sp - 1] = (byte)(cpu.Pc >> 8 & 0xff);
+		cpu._ram[sp] = (byte)(cpu.Pc & 0xff);
+		cpu._ram[sp - 1] = (byte)(cpu.Pc >> 8 & 0xff);
 		if (cpu.Pc22Bits)
 		{
-			cpu.Mmio.Data[sp - 2] = (byte)(cpu.Pc >> 16 & 0xff);
+			cpu._ram[sp - 2] = (byte)(cpu.Pc >> 16 & 0xff);
 		}
-		cpu.Mmio.DataView.SetUint16(93, (ushort)(sp - (cpu.Pc22Bits ? 3 : 2)), true);
-		cpu.Mmio.Data[95] &= 0x7f;
+		cpu.SetReg16(93, (ushort)(sp - (cpu.Pc22Bits ? 3 : 2)));
+		cpu._data[95] &= 0x7f;
 		cpu.Cycles += 3; // 2 for PC push + 1 for vector fetch (AVR spec: 4 cycles total including current instruction)
 		cpu.Pc = (uint)address;
 	}

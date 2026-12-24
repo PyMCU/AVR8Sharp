@@ -1,4 +1,5 @@
 #nullable enable
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AVR8Sharp.Core.Memory;
@@ -6,7 +7,7 @@ using AVR8Sharp.Core.Peripherals;
 
 namespace AVR8Sharp.Core;
 
-public class Cpu
+public unsafe class Cpu
 {
 	#region Constants
 	private const int RegisterSpace = 0x100;
@@ -15,10 +16,22 @@ public class Cpu
 
 	#region Private Properties
 	readonly AvrInterruptConfig?[] _pendingInterrupts = new AvrInterruptConfig?[MaxInterrupts];
+	// Ring buffer; its length stays a power of two (64, then doubling) so indices wrap with a mask.
 	private ClockEventEntry[] _clockEvents = new ClockEventEntry[64];
 	private int _clockEventCount = 0;
 	private int _clockHead = 0;
-	private readonly byte[] _ram;
+	internal readonly byte[] _ram;
+	// Raw views of Mmio.Data and ProgramMemory. Both arrays are on the Pinned Object Heap (they never
+	// move) and this object holds them, so the pointers stay valid for as long as the Cpu is reachable.
+	// Handlers get the Cpu by ref from a caller that still holds it, and the decoders and interrupt
+	// entry use it again after each pointer access; the public getters that end on a pointer read
+	// (Sp, InterruptsEnabled) call GC.KeepAlive(this) instead.
+	// _data is not bounds-checked: index it only with values provably below RegisterSpace (register
+	// numbers decoded from opcode bits, fixed I/O addresses). Anything the guest controls (SP, X/Y/Z,
+	// absolute addresses) must go through _ram or ReadData/WriteData.
+	internal readonly byte* _data;
+	internal readonly ushort* _flash;
+	internal readonly uint _flashWords;
 	internal byte _sregArith;
 	private ulong _nextEventCycle = ulong.MaxValue;
 	private short _nextInterrupt = -1;
@@ -33,8 +46,8 @@ public class Cpu
 	public byte[] ProgBytes { get; }
 	public bool Pc22Bits { get; }
 	public ushort Sp {
-		get => Mmio.DataView.GetUint16(93, true);
-		private set => Mmio.DataView.SetUint16(93, value, true);
+		get { var sp = GetReg16(93); GC.KeepAlive(this); return sp; }
+		private set => SetReg16(93, value);
 	}
 	/// <summary>
 	/// Lowest data address the stack may occupy (a chip's RAMSTART). A PUSH/CALL that
@@ -59,7 +72,7 @@ public class Cpu
 			return _ram[95];
 		}
 	}
-	public bool InterruptsEnabled => (_ram[95] & 0x80) != 0;
+	public bool InterruptsEnabled { get { var sreg = _data[95]; GC.KeepAlive(this); return (sreg & 0x80) != 0; } }
 
 	public uint Pc;
 	public ulong Cycles;
@@ -70,10 +83,14 @@ public class Cpu
 
 	public Cpu (ushort[] program, int sramBytes = 8192)
 	{
+		ArgumentOutOfRangeException.ThrowIfNegative(sramBytes); // _data relies on a full register space
 		Mmio = new MmioController (sramBytes + RegisterSpace);
 		_ram = Mmio.Data;
+		_data = Mmio.DataPtr;
 
-		ProgramMemory = new ushort[program.Length];
+		ProgramMemory = GC.AllocateArray<ushort>(program.Length, pinned: true);
+		fixed (ushort* p = ProgramMemory) _flash = p;
+		_flashWords = (uint)ProgramMemory.Length;
 		ProgBytes = new byte[program.Length * 2];
 
 		LoadProgram(program);
@@ -86,11 +103,15 @@ public class Cpu
 
 	public Cpu (byte[] program, int sramBytes = 8192)
 	{
+		ArgumentOutOfRangeException.ThrowIfNegative(sramBytes); // _data relies on a full register space
 		Mmio = new MmioController (sramBytes + RegisterSpace);
 		_ram = Mmio.Data;
+		_data = Mmio.DataPtr;
 
 		ProgBytes = new byte[program.Length];
-		ProgramMemory = new ushort[program.Length / 2];
+		ProgramMemory = GC.AllocateArray<ushort>(program.Length / 2, pinned: true);
+		fixed (ushort* p = ProgramMemory) _flash = p;
+		_flashWords = (uint)ProgramMemory.Length;
 
 		LoadProgram(program);
 
@@ -157,6 +178,29 @@ public class Cpu
 		ProgBytes[address * 2 + 1] = (byte)(value >> 8);
 	}
 	
+	// 16-bit little-endian access to the register file / SP without a bounds check: offset must be
+	// a constant or a register-pair offset decoded from opcode bits, so offset + 1 < RegisterSpace.
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal ushort GetReg16 (int offset)
+	{
+		var value = Unsafe.ReadUnaligned<ushort>(_data + offset);
+		return BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value);
+	}
+
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal void SetReg16 (int offset, ushort value) =>
+		Unsafe.WriteUnaligned(_data + offset, BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
+
+	// The opcode at Pc. Bounds-checked by hand so the pointer read is safe; out of flash it throws the
+	// same IndexOutOfRangeException the array fetch did (TestKit reports it as "PC out of flash").
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal ushort FetchOpcode ()
+	{
+		var pc = Pc;
+		if (pc >= _flashWords) throw new IndexOutOfRangeException();
+		return _flash[pc];
+	}
+
 	public byte ReadData (ushort address)
 	{
 		return Mmio.ReadData(address);
@@ -237,7 +281,7 @@ public class Cpu
 			// Compact circular buffer into a fresh linear array before growing
 			var newArray = new ClockEventEntry[_clockEvents.Length * 2];
 			for (int k = 0; k < _clockEventCount; k++)
-				newArray[k] = _clockEvents[(_clockHead + k) % _clockEvents.Length];
+				newArray[k] = _clockEvents[(_clockHead + k) & (_clockEvents.Length - 1)];
 			_clockEvents = newArray;
 			_clockHead = 0;
 		}
@@ -247,13 +291,13 @@ public class Cpu
 		var i = _clockEventCount - 1;
 		while (i >= 0)
 		{
-			var physIdx = (_clockHead + i) % _clockEvents.Length;
+			var physIdx = (_clockHead + i) & (_clockEvents.Length - 1);
 			if (_clockEvents[physIdx].Cycles <= targetCycles) break;
-			_clockEvents[(_clockHead + i + 1) % _clockEvents.Length] = _clockEvents[physIdx];
+			_clockEvents[(_clockHead + i + 1) & (_clockEvents.Length - 1)] = _clockEvents[physIdx];
 			i--;
 		}
 
-		_clockEvents[(_clockHead + i + 1) % _clockEvents.Length] = new ClockEventEntry { Callback = callback, Cycles = targetCycles };
+		_clockEvents[(_clockHead + i + 1) & (_clockEvents.Length - 1)] = new ClockEventEntry { Callback = callback, Cycles = targetCycles };
 		_clockEventCount++;
 
 		_nextEventCycle = _clockEvents[_clockHead].Cycles;
@@ -270,19 +314,19 @@ public class Cpu
 	{
 		for (var li = 0; li < _clockEventCount; li++)
 		{
-			var physIdx = (_clockHead + li) % _clockEvents.Length;
+			var physIdx = (_clockHead + li) & (_clockEvents.Length - 1);
 			if (_clockEvents[physIdx].Callback != callback) continue;
 
 			// Shift elements after li one logical step toward head to fill the gap
 			for (var lj = li; lj < _clockEventCount - 1; lj++)
 			{
-				var src = (_clockHead + lj + 1) % _clockEvents.Length;
-				var dst = (_clockHead + lj) % _clockEvents.Length;
+				var src = (_clockHead + lj + 1) & (_clockEvents.Length - 1);
+				var dst = (_clockHead + lj) & (_clockEvents.Length - 1);
 				_clockEvents[dst] = _clockEvents[src];
 			}
 
 			_clockEventCount--;
-			_clockEvents[(_clockHead + _clockEventCount) % _clockEvents.Length] = default;
+			_clockEvents[(_clockHead + _clockEventCount) & (_clockEvents.Length - 1)] = default;
 
 			_nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
 			return true;
@@ -298,7 +342,7 @@ public class Cpu
 			ProcessClockEvents();
 		}
 
-		if (!InterruptsEnabled || _nextInterrupt < 0) return;
+		if (_nextInterrupt < 0 || !InterruptsEnabled) return;
     
 		var interrupt = _pendingInterrupts[_nextInterrupt];
 		if (interrupt == null) return;
@@ -315,7 +359,7 @@ public class Cpu
 		{
 			var callback = _clockEvents[_clockHead].Callback;
 			_clockEvents[_clockHead] = default;
-			_clockHead = (_clockHead + 1) % _clockEvents.Length;
+			_clockHead = (_clockHead + 1) & (_clockEvents.Length - 1);
 			_clockEventCount--;
 			callback();
 		}
