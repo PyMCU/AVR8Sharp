@@ -20,16 +20,16 @@ public struct SwitchDecoder : IInstructionDecoder
 
                 switch (opcode & 0x0F00)
                 {
-                    case 0x0100: Opcodes.MOVW(ref cpu, ref opcode); break;
-                    case 0x0200: Opcodes.MULS(ref cpu, ref opcode); break;
+                    case 0x0100: Opcodes.MOVW(cpu, opcode); break;
+                    case 0x0200: Opcodes.MULS(cpu, opcode); break;
 
                     case 0x0300:
                         switch (opcode & 0x0088)
                         {
-                            case 0x0000: Opcodes.MULSU(ref cpu, ref opcode); break;
-                            case 0x0008: Opcodes.FMUL(ref cpu, ref opcode); break;
-                            case 0x0080: Opcodes.FMULS(ref cpu, ref opcode); break;
-                            case 0x0088: Opcodes.FMULSU(ref cpu, ref opcode); break;
+                            case 0x0000: Opcodes.MULSU(cpu, opcode); break;
+                            case 0x0008: Opcodes.FMUL(cpu, opcode); break;
+                            case 0x0080: Opcodes.FMULS(cpu, opcode); break;
+                            case 0x0088: Opcodes.FMULSU(cpu, opcode); break;
                         }
 
                         break;
@@ -38,19 +38,19 @@ public struct SwitchDecoder : IInstructionDecoder
                     case 0x0500:
                     case 0x0600:
                     case 0x0700:
-                        Opcodes.CPC(ref cpu, ref opcode); break;
+                        Opcodes.CPC(cpu, opcode); break;
 
                     case 0x0800:
                     case 0x0900:
                     case 0x0A00:
                     case 0x0B00:
-                        Opcodes.SBC(ref cpu, ref opcode); break;
+                        Opcodes.SBC(cpu, opcode); break;
 
                     case 0x0C00:
                     case 0x0D00:
                     case 0x0E00:
                     case 0x0F00:
-                        Opcodes.ADD(ref cpu, ref opcode); break;
+                        Opcodes.ADD(cpu, opcode); break;
                 }
 
                 break;
@@ -58,10 +58,10 @@ public struct SwitchDecoder : IInstructionDecoder
             case 0x1000:
                 switch (opcode & 0x0C00)
                 {
-                    case 0x0000: Opcodes.CPSE(ref cpu, ref opcode); break;
-                    case 0x0400: Opcodes.CP(ref cpu, ref opcode); break;
-                    case 0x0800: Opcodes.SUB(ref cpu, ref opcode); break;
-                    case 0x0C00: Opcodes.ADC(ref cpu, ref opcode); break;
+                    case 0x0000: Opcodes.CPSE(cpu, opcode); break;
+                    case 0x0400: Opcodes.CP(cpu, opcode); break;
+                    case 0x0800: Opcodes.SUB(cpu, opcode); break;
+                    case 0x0C00: Opcodes.ADC(cpu, opcode); break;
                 }
 
                 break;
@@ -69,42 +69,42 @@ public struct SwitchDecoder : IInstructionDecoder
             case 0x2000:
                 switch (opcode & 0x0C00)
                 {
-                    case 0x0000: Opcodes.AND(ref cpu, ref opcode); break;
-                    case 0x0400: Opcodes.EOR(ref cpu, ref opcode); break;
-                    case 0x0800: Opcodes.OR(ref cpu, ref opcode); break;
-                    case 0x0C00: Opcodes.MOV(ref cpu, ref opcode); break;
+                    case 0x0000: Opcodes.AND(cpu, opcode); break;
+                    case 0x0400: Opcodes.EOR(cpu, opcode); break;
+                    case 0x0800: Opcodes.OR(cpu, opcode); break;
+                    case 0x0C00: Opcodes.MOV(cpu, opcode); break;
                 }
 
                 break;
 
-            case 0x3000: Opcodes.CPI(ref cpu, ref opcode); break;
-            case 0x4000: Opcodes.SBCI(ref cpu, ref opcode); break;
-            case 0x5000: Opcodes.SUBI(ref cpu, ref opcode); break;
-            case 0x6000: Opcodes.SBR(ref cpu, ref opcode); break;
-            case 0x7000: Opcodes.ANDI(ref cpu, ref opcode); break;
+            case 0x3000: Opcodes.CPI(cpu, opcode); break;
+            case 0x4000: Opcodes.SBCI(cpu, opcode); break;
+            case 0x5000: Opcodes.SUBI(cpu, opcode); break;
+            case 0x6000: Opcodes.SBR(cpu, opcode); break;
+            case 0x7000: Opcodes.ANDI(cpu, opcode); break;
 
             case 0x8000:
                 if ((opcode & 0xFE0F) == 0x8008)
                 {
-                    Opcodes.LDY(ref cpu, ref opcode);
+                    Opcodes.LDY(cpu, opcode);
                     break;
                 }
 
                 if ((opcode & 0xFE0F) == 0x8000)
                 {
-                    Opcodes.LDZ(ref cpu, ref opcode);
+                    Opcodes.LDZ(cpu, opcode);
                     break;
                 }
 
                 if ((opcode & 0xFE0F) == 0x8208)
                 {
-                    Opcodes.STY(ref cpu, ref opcode);
+                    Opcodes.STY(cpu, opcode);
                     break;
                 }
 
                 if ((opcode & 0xFE0F) == 0x8200)
                 {
-                    Opcodes.STZ(ref cpu, ref opcode);
+                    Opcodes.STZ(cpu, opcode);
                     break;
                 }
 
@@ -114,28 +114,28 @@ public struct SwitchDecoder : IInstructionDecoder
                 if ((opcode & 0xD208) == 0x8008 &&
                     ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8)) != 0)
                 {
-                    Opcodes.LDDY(ref cpu, ref opcode);
+                    Opcodes.LDDY(cpu, opcode);
                     break;
                 }
 
                 if ((opcode & 0xD208) == 0x8000 &&
                     ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8)) != 0)
                 {
-                    Opcodes.LDDZ(ref cpu, ref opcode);
+                    Opcodes.LDDZ(cpu, opcode);
                     break;
                 }
 
                 if ((opcode & 0xD208) == 0x8208 &&
                     ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8)) != 0)
                 {
-                    Opcodes.STDY(ref cpu, ref opcode);
+                    Opcodes.STDY(cpu, opcode);
                     break;
                 }
 
                 if ((opcode & 0xD208) == 0x8200 &&
                     ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8)) != 0)
                 {
-                    Opcodes.STDZ(ref cpu, ref opcode);
+                    Opcodes.STDZ(cpu, opcode);
                     break;
                 }
 
@@ -148,25 +148,25 @@ public struct SwitchDecoder : IInstructionDecoder
                     case 0x0D00:
                     case 0x0E00:
                     case 0x0F00:
-                        Opcodes.MUL(ref cpu, ref opcode); break;
+                        Opcodes.MUL(cpu, opcode); break;
 
                     case 0x0000:
                     case 0x0100:
                         switch (opcode & 0x000F)
                         {
-                            case 0x0000: Opcodes.LDS(ref cpu, ref opcode); break;
-                            case 0x0001: Opcodes.LDZ_INC(ref cpu, ref opcode); break;
-                            case 0x0002: Opcodes.LDZ_DEC(ref cpu, ref opcode); break;
-                            case 0x0004: Opcodes.LPM_REG(ref cpu, ref opcode); break;
-                            case 0x0005: Opcodes.LPM_INC(ref cpu, ref opcode); break;
-                            case 0x0006: Opcodes.ELPM_REG(ref cpu, ref opcode); break;
-                            case 0x0007: Opcodes.ELPM_INC(ref cpu, ref opcode); break;
-                            case 0x0009: Opcodes.LDY_INC(ref cpu, ref opcode); break;
-                            case 0x000A: Opcodes.LDY_DEC(ref cpu, ref opcode); break;
-                            case 0x000C: Opcodes.LDX(ref cpu, ref opcode); break;
-                            case 0x000D: Opcodes.LDX_INC(ref cpu, ref opcode); break;
-                            case 0x000E: Opcodes.LDX_DEC(ref cpu, ref opcode); break;
-                            case 0x000F: Opcodes.POP(ref cpu, ref opcode); break;
+                            case 0x0000: Opcodes.LDS(cpu, opcode); break;
+                            case 0x0001: Opcodes.LDZ_INC(cpu, opcode); break;
+                            case 0x0002: Opcodes.LDZ_DEC(cpu, opcode); break;
+                            case 0x0004: Opcodes.LPM_REG(cpu, opcode); break;
+                            case 0x0005: Opcodes.LPM_INC(cpu, opcode); break;
+                            case 0x0006: Opcodes.ELPM_REG(cpu, opcode); break;
+                            case 0x0007: Opcodes.ELPM_INC(cpu, opcode); break;
+                            case 0x0009: Opcodes.LDY_INC(cpu, opcode); break;
+                            case 0x000A: Opcodes.LDY_DEC(cpu, opcode); break;
+                            case 0x000C: Opcodes.LDX(cpu, opcode); break;
+                            case 0x000D: Opcodes.LDX_INC(cpu, opcode); break;
+                            case 0x000E: Opcodes.LDX_DEC(cpu, opcode); break;
+                            case 0x000F: Opcodes.POP(cpu, opcode); break;
                         }
 
                         break;
@@ -175,19 +175,19 @@ public struct SwitchDecoder : IInstructionDecoder
                     case 0x0300:
                         switch (opcode & 0x000F)
                         {
-                            case 0x0000: Opcodes.STS(ref cpu, ref opcode); break;
-                            case 0x0001: Opcodes.STZ_INC(ref cpu, ref opcode); break;
-                            case 0x0002: Opcodes.STZ_DEC(ref cpu, ref opcode); break;
-                            case 0x0004: Opcodes.XCH(ref cpu, ref opcode); break;
-                            case 0x0005: Opcodes.LAS(ref cpu, ref opcode); break;
-                            case 0x0006: Opcodes.LAC(ref cpu, ref opcode); break;
-                            case 0x0007: Opcodes.LAT(ref cpu, ref opcode); break;
-                            case 0x0009: Opcodes.STY_INC(ref cpu, ref opcode); break;
-                            case 0x000A: Opcodes.STY_DEC(ref cpu, ref opcode); break;
-                            case 0x000C: Opcodes.STX(ref cpu, ref opcode); break;
-                            case 0x000D: Opcodes.STX_INC(ref cpu, ref opcode); break;
-                            case 0x000E: Opcodes.STX_DEC(ref cpu, ref opcode); break;
-                            case 0x000F: Opcodes.PUSH(ref cpu, ref opcode); break;
+                            case 0x0000: Opcodes.STS(cpu, opcode); break;
+                            case 0x0001: Opcodes.STZ_INC(cpu, opcode); break;
+                            case 0x0002: Opcodes.STZ_DEC(cpu, opcode); break;
+                            case 0x0004: Opcodes.XCH(cpu, opcode); break;
+                            case 0x0005: Opcodes.LAS(cpu, opcode); break;
+                            case 0x0006: Opcodes.LAC(cpu, opcode); break;
+                            case 0x0007: Opcodes.LAT(cpu, opcode); break;
+                            case 0x0009: Opcodes.STY_INC(cpu, opcode); break;
+                            case 0x000A: Opcodes.STY_DEC(cpu, opcode); break;
+                            case 0x000C: Opcodes.STX(cpu, opcode); break;
+                            case 0x000D: Opcodes.STX_INC(cpu, opcode); break;
+                            case 0x000E: Opcodes.STX_DEC(cpu, opcode); break;
+                            case 0x000F: Opcodes.PUSH(cpu, opcode); break;
                         }
 
                         break;
@@ -196,121 +196,121 @@ public struct SwitchDecoder : IInstructionDecoder
                     case 0x0500:
                         if ((opcode & 0xFE0E) == 0x940E)
                         {
-                            Opcodes.CALL(ref cpu, ref opcode);
+                            Opcodes.CALL(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE0E) == 0x940C)
                         {
-                            Opcodes.JMP(ref cpu, ref opcode);
+                            Opcodes.JMP(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE0F) == 0x9400)
                         {
-                            Opcodes.COM(ref cpu, ref opcode);
+                            Opcodes.COM(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE0F) == 0x9401)
                         {
-                            Opcodes.NEG(ref cpu, ref opcode);
+                            Opcodes.NEG(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE0F) == 0x9402)
                         {
-                            Opcodes.SWAP(ref cpu, ref opcode);
+                            Opcodes.SWAP(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE0F) == 0x9403)
                         {
-                            Opcodes.INC(ref cpu, ref opcode);
+                            Opcodes.INC(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE0F) == 0x9405)
                         {
-                            Opcodes.ASR(ref cpu, ref opcode);
+                            Opcodes.ASR(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE0F) == 0x9406)
                         {
-                            Opcodes.LSR(ref cpu, ref opcode);
+                            Opcodes.LSR(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE0F) == 0x9407)
                         {
-                            Opcodes.ROR(ref cpu, ref opcode);
+                            Opcodes.ROR(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE0F) == 0x940A)
                         {
-                            Opcodes.DEC(ref cpu, ref opcode);
+                            Opcodes.DEC(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFF8F) == 0x9488)
                         {
-                            Opcodes.BCLR(ref cpu, ref opcode);
+                            Opcodes.BCLR(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFF8F) == 0x9408)
                         {
-                            Opcodes.BSET(ref cpu, ref opcode);
+                            Opcodes.BSET(cpu, opcode);
                             break;
                         }
 
                         if (opcode == 0x9519)
                         {
-                            Opcodes.EICALL(ref cpu, ref opcode);
+                            Opcodes.EICALL(cpu, opcode);
                             break;
                         }
 
                         if (opcode == 0x9419)
                         {
-                            Opcodes.EIJMP(ref cpu, ref opcode);
+                            Opcodes.EIJMP(cpu, opcode);
                             break;
                         }
 
                         if (opcode == 0x95D8)
                         {
-                            Opcodes.ELPM(ref cpu, ref opcode);
+                            Opcodes.ELPM(cpu, opcode);
                             break;
                         }
 
                         if (opcode == 0x9509)
                         {
-                            Opcodes.ICALL(ref cpu, ref opcode);
+                            Opcodes.ICALL(cpu, opcode);
                             break;
                         }
 
                         if (opcode == 0x9409)
                         {
-                            Opcodes.IJMP(ref cpu, ref opcode);
+                            Opcodes.IJMP(cpu, opcode);
                             break;
                         }
 
                         if (opcode == 0x95C8)
                         {
-                            Opcodes.LPM(ref cpu, ref opcode);
+                            Opcodes.LPM(cpu, opcode);
                             break;
                         }
 
                         if (opcode == 0x9508)
                         {
-                            Opcodes.RET(ref cpu, ref opcode);
+                            Opcodes.RET(cpu, opcode);
                             break;
                         }
 
                         if (opcode == 0x9518)
                         {
-                            Opcodes.RETI(ref cpu, ref opcode);
+                            Opcodes.RETI(cpu, opcode);
                             break;
                         }
 
@@ -342,7 +342,7 @@ public struct SwitchDecoder : IInstructionDecoder
 
                         if (opcode == 0x95A8)
                         {
-                            Opcodes.WDR(ref cpu, ref opcode);
+                            Opcodes.WDR(cpu, opcode);
                             break;
                         }
 
@@ -352,13 +352,13 @@ public struct SwitchDecoder : IInstructionDecoder
                     case 0x0700:
                         if ((opcode & 0xFF00) == 0x9600)
                         {
-                            Opcodes.ADIW(ref cpu, ref opcode);
+                            Opcodes.ADIW(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFF00) == 0x9700)
                         {
-                            Opcodes.SBIW(ref cpu, ref opcode);
+                            Opcodes.SBIW(cpu, opcode);
                             break;
                         }
                         break;
@@ -366,13 +366,13 @@ public struct SwitchDecoder : IInstructionDecoder
                     case 0x0900:
                         if ((opcode & 0xFF00) == 0x9800)
                         {
-                            Opcodes.CBI(ref cpu, ref opcode);
+                            Opcodes.CBI(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFF00) == 0x9900)
                         {
-                            Opcodes.SBIC(ref cpu, ref opcode);
+                            Opcodes.SBIC(cpu, opcode);
                             break;
                         }
 
@@ -382,13 +382,13 @@ public struct SwitchDecoder : IInstructionDecoder
                     case 0x0B00:
                         if ((opcode & 0xFF00) == 0x9A00)
                         {
-                            Opcodes.SBI(ref cpu, ref opcode);
+                            Opcodes.SBI(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFF00) == 0x9B00)
                         {
-                            Opcodes.SBIS(ref cpu, ref opcode);
+                            Opcodes.SBIS(cpu, opcode);
                             break;
                         }
 
@@ -400,44 +400,44 @@ public struct SwitchDecoder : IInstructionDecoder
             case 0xB000:
                 switch (opcode & 0x0800)
                 {
-                    case 0x0000: Opcodes.IN(ref cpu, ref opcode); break;
-                    case 0x0800: Opcodes.OUT(ref cpu, ref opcode); break;
+                    case 0x0000: Opcodes.IN(cpu, opcode); break;
+                    case 0x0800: Opcodes.OUT(cpu, opcode); break;
                 }
 
                 break;
 
-            case 0xC000: Opcodes.RJMP(ref cpu, ref opcode); break;
-            case 0xD000: Opcodes.RCALL(ref cpu, ref opcode); break;
-            case 0xE000: Opcodes.LDI(ref cpu, ref opcode); break;
+            case 0xC000: Opcodes.RJMP(cpu, opcode); break;
+            case 0xD000: Opcodes.RCALL(cpu, opcode); break;
+            case 0xE000: Opcodes.LDI(cpu, opcode); break;
 
             case 0xF000:
                 switch (opcode & 0x0C00)
                 {
-                    case 0x0000: Opcodes.BRBS(ref cpu, ref opcode); break;
-                    case 0x0400: Opcodes.BRBC(ref cpu, ref opcode); break;
+                    case 0x0000: Opcodes.BRBS(cpu, opcode); break;
+                    case 0x0400: Opcodes.BRBC(cpu, opcode); break;
                     case 0x0800:
                     case 0x0C00:
                         if ((opcode & 0xFE08) == 0xF800)
                         {
-                            Opcodes.BLD(ref cpu, ref opcode);
+                            Opcodes.BLD(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE08) == 0xFA00)
                         {
-                            Opcodes.BST(ref cpu, ref opcode);
+                            Opcodes.BST(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE08) == 0xFC00)
                         {
-                            Opcodes.SBRC(ref cpu, ref opcode);
+                            Opcodes.SBRC(cpu, opcode);
                             break;
                         }
 
                         if ((opcode & 0xFE08) == 0xFE00)
                         {
-                            Opcodes.SBRS(ref cpu, ref opcode);
+                            Opcodes.SBRS(cpu, opcode);
                             break;
                         }
 

@@ -5,7 +5,7 @@ namespace AVR8Sharp.Core;
 public static unsafe class Opcodes
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ADC(ref Cpu cpu, ref ushort opcode)
+    public static void ADC(Cpu cpu, ushort opcode)
     {
         var d = cpu._data[(opcode & 0x1f0) >> 4];
         var r = cpu._data[(opcode & 0xf) | (opcode & 0x200) >> 5];
@@ -23,7 +23,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ADD(ref Cpu cpu, ref ushort opcode)
+    public static void ADD(Cpu cpu, ushort opcode)
     {
         var d = cpu._data[(opcode & 0x1f0) >> 4];
         var r = cpu._data[(opcode & 0xf) | (opcode & 0x200) >> 5];
@@ -40,7 +40,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ADIW(ref Cpu cpu, ref ushort opcode)
+    public static void ADIW(Cpu cpu, ushort opcode)
     {
         var addr = (ushort)(2 * ((opcode & 0x30) >> 4) + 24);
         var value = cpu.GetReg16(addr);
@@ -57,7 +57,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void AND(ref Cpu cpu, ref ushort opcode)
+    public static void AND(Cpu cpu, ushort opcode)
     {
         var R = (byte)(cpu._data[(opcode & 0x1f0) >> 4] & cpu._data[(opcode & 0xf) | (opcode & 0x200) >> 5]);
         cpu._data[(opcode & 0x1f0) >> 4] = R;
@@ -69,7 +69,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ANDI(ref Cpu cpu, ref ushort opcode)
+    public static void ANDI(Cpu cpu, ushort opcode)
     {
         var R = (byte)(cpu._data[((opcode & 0xf0) >> 4) + 16] & ((opcode & 0xf) | ((opcode & 0xf00) >> 4)));
         cpu._data[((opcode & 0xf0) >> 4) + 16] = R;
@@ -81,7 +81,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ASR(ref Cpu cpu, ref ushort opcode)
+    public static void ASR(Cpu cpu, ushort opcode)
     {
         var value = cpu._data[(opcode & 0x1f0) >> 4];
         var R = (byte)((value >> 1) | (128 & value));
@@ -96,7 +96,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void BCLR(ref Cpu cpu, ref ushort opcode)
+    public static void BCLR(Cpu cpu, ushort opcode)
     {
         var bit = (opcode & 0x70) >> 4;
         if (bit < 6) cpu._sregArith &= (byte)~(1 << bit);
@@ -104,7 +104,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void BLD(ref Cpu cpu, ref ushort opcode)
+    public static void BLD(Cpu cpu, ushort opcode)
     {
         var b = opcode & 7;
         var d = (opcode & 0x1f0) >> 4;
@@ -112,7 +112,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void BRBC(ref Cpu cpu, ref ushort opcode)
+    public static void BRBC(Cpu cpu, ushort opcode)
     {
         if ((((cpu._data[95] & 0xc0) | cpu._sregArith) & (1 << (opcode & 7))) == 0)
         {
@@ -122,7 +122,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void BRBS(ref Cpu cpu, ref ushort opcode)
+    public static void BRBS(Cpu cpu, ushort opcode)
     {
         if ((((cpu._data[95] & 0xc0) | cpu._sregArith) & (1 << (opcode & 7))) != 0)
         {
@@ -132,7 +132,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void BSET(ref Cpu cpu, ref ushort opcode)
+    public static void BSET(Cpu cpu, ushort opcode)
     {
         var bit = (opcode & 0x70) >> 4;
         if (bit < 6) cpu._sregArith |= (byte)(1 << bit);
@@ -140,7 +140,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void BST(ref Cpu cpu, ref ushort opcode)
+    public static void BST(Cpu cpu, ushort opcode)
     {
         var d = cpu._data[(opcode & 0x1f0) >> 4];
         var b = opcode & 7;
@@ -148,7 +148,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void CALL(ref Cpu cpu, ref ushort opcode)
+    public static void CALL(Cpu cpu, ushort opcode)
     {
         var k = (uint)(cpu.ProgramMemory[(int)(cpu.Pc + 1)] | ((opcode & 1) << 16) | ((opcode & 0x1f0) << 13));
         var ret = cpu.Pc + 2;
@@ -168,7 +168,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void CBI(ref Cpu cpu, ref ushort opcode)
+    public static void CBI(Cpu cpu, ushort opcode)
     {
         var A = opcode & 0xf8;
         var b = opcode & 7;
@@ -181,7 +181,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void COM(ref Cpu cpu, ref ushort opcode)
+    public static void COM(Cpu cpu, ushort opcode)
     {
         var d = (opcode & 0x1f0) >> 4;
         var R = (byte)(255 - cpu._data[d]);
@@ -194,7 +194,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void CP(ref Cpu cpu, ref ushort opcode)
+    public static void CP(Cpu cpu, ushort opcode)
     {
         var val1 = cpu._data[(opcode & 0x1f0) >> 4];
         var val2 = cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
@@ -210,7 +210,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void CPC(ref Cpu cpu, ref ushort opcode)
+    public static void CPC(Cpu cpu, ushort opcode)
     {
         var arg1 = cpu._data[(opcode & 0x1f0) >> 4];
         var arg2 = cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
@@ -225,7 +225,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void CPI(ref Cpu cpu, ref ushort opcode)
+    public static void CPI(Cpu cpu, ushort opcode)
     {
         var arg1 = cpu._data[((opcode & 0xf0) >> 4) + 16];
         var arg2 = (opcode & 0xf) | ((opcode & 0xf00) >> 4);
@@ -241,14 +241,14 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void CPSE(ref Cpu cpu, ref ushort opcode)
+    public static void CPSE(Cpu cpu, ushort opcode)
     {
         if (cpu._data[(opcode & 0x1f0) >> 4] == cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)])
             SkipNextInstruction(cpu);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void DEC(ref Cpu cpu, ref ushort opcode)
+    public static void DEC(Cpu cpu, ushort opcode)
     {
         var value = cpu._data[(opcode & 0x1f0) >> 4];
         var r = (byte)(value - 1);
@@ -262,7 +262,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void EICALL(ref Cpu cpu, ref ushort opcode)
+    public static void EICALL(Cpu cpu, ushort opcode)
     {
         var retAddr = cpu.Pc + 1;
         var sp = cpu.GetReg16(93);
@@ -276,7 +276,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void EIJMP(ref Cpu cpu, ref ushort opcode)
+    public static void EIJMP(Cpu cpu, ushort opcode)
     {
         var eind = cpu._data[0x5c];
         cpu.Pc = (uint)(((eind << 16) | cpu.GetReg16(30)) - 1);
@@ -284,7 +284,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ELPM(ref Cpu cpu, ref ushort opcode)
+    public static void ELPM(Cpu cpu, ushort opcode)
     {
         var rampz = cpu._data[0x5b];
         cpu._data[0] = cpu.ProgBytes[(rampz << 16) | cpu.GetReg16(30)];
@@ -292,7 +292,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ELPM_REG(ref Cpu cpu, ref ushort opcode)
+    public static void ELPM_REG(Cpu cpu, ushort opcode)
     {
         var rampz = cpu._data[0x5b];
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[rampz << 16 | cpu.GetReg16(30)];
@@ -300,7 +300,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ELPM_INC(ref Cpu cpu, ref ushort opcode)
+    public static void ELPM_INC(Cpu cpu, ushort opcode)
     {
         var rampz = cpu._data[0x5b];
         var i = cpu.GetReg16(30);
@@ -315,7 +315,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void EOR(ref Cpu cpu, ref ushort opcode)
+    public static void EOR(Cpu cpu, ushort opcode)
     {
         var R = (byte)(cpu._data[(opcode & 0x1f0) >> 4] ^ cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)]);
         cpu._data[(opcode & 0x1f0) >> 4] = R;
@@ -327,7 +327,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void FMUL(ref Cpu cpu, ref ushort opcode)
+    public static void FMUL(Cpu cpu, ushort opcode)
     {
         var v1 = cpu._data[((opcode & 0x70) >> 4) + 16];
         var v2 = cpu._data[(opcode & 7) + 16];
@@ -338,7 +338,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void FMULS(ref Cpu cpu, ref ushort opcode)
+    public static void FMULS(Cpu cpu, ushort opcode)
     {
         var v1 = (sbyte)cpu._data[((opcode & 0x70) >> 4) + 16];
         var v2 = (sbyte)cpu._data[(opcode & 7) + 16];
@@ -349,7 +349,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void FMULSU(ref Cpu cpu, ref ushort opcode)
+    public static void FMULSU(Cpu cpu, ushort opcode)
     {
         var v1 = (sbyte)cpu._data[((opcode & 0x70) >> 4) + 16];
         var v2 = cpu._data[(opcode & 7) + 16];
@@ -360,7 +360,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ICALL(ref Cpu cpu, ref ushort opcode)
+    public static void ICALL(Cpu cpu, ushort opcode)
     {
         var retAddr = cpu.Pc + 1;
         var sp = cpu.GetReg16(93);
@@ -379,21 +379,21 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void IJMP(ref Cpu cpu, ref ushort opcode)
+    public static void IJMP(Cpu cpu, ushort opcode)
     {
         cpu.Pc = (uint)(cpu.GetReg16(30) - 1);
         cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void IN(ref Cpu cpu, ref ushort opcode)
+    public static void IN(Cpu cpu, ushort opcode)
     {
         var i = cpu.ReadData((ushort)(((opcode & 0xf) | ((opcode & 0x600) >> 5)) + 32));
         cpu._data[(opcode & 0x1f0) >> 4] = i;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void INC(ref Cpu cpu, ref ushort opcode)
+    public static void INC(Cpu cpu, ushort opcode)
     {
         var d = cpu._data[(opcode & 0x1f0) >> 4];
         var r = (d + 1) & 255;
@@ -407,16 +407,16 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void JMP(ref Cpu cpu, ref ushort opcode)
+    public static void JMP(Cpu cpu, ushort opcode)
     {
         cpu.Pc = (uint)(cpu.ProgramMemory[(int)(cpu.Pc + 1)] | (opcode & 1) << 16 | (opcode & 0x1f0) << 13) - 1;
         cpu.Cycles += 2;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LAC(ref Cpu cpu, ref ushort opcode)
+    public static void LAC(Cpu cpu, ushort opcode)
     {
-        RequireXmega(ref cpu, ref opcode, "LAC");
+        RequireXmega(cpu, opcode, "LAC");
         var r = (opcode & 0x1f0) >> 4;
         var clear = cpu._data[r];
         var value = cpu.ReadData(cpu.GetReg16(30));
@@ -426,9 +426,9 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LAS(ref Cpu cpu, ref ushort opcode)
+    public static void LAS(Cpu cpu, ushort opcode)
     {
-        RequireXmega(ref cpu, ref opcode, "LAS");
+        RequireXmega(cpu, opcode, "LAS");
         var r = (opcode & 0x1f0) >> 4;
         var set = cpu._data[r];
         var value = cpu.ReadData(cpu.GetReg16(30));
@@ -438,9 +438,9 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LAT(ref Cpu cpu, ref ushort opcode)
+    public static void LAT(Cpu cpu, ushort opcode)
     {
-        RequireXmega(ref cpu, ref opcode, "LAT");
+        RequireXmega(cpu, opcode, "LAT");
         var r = cpu._data[(opcode & 0x1f0) >> 4];
         var R = cpu.ReadData(cpu.GetReg16(30));
         cpu.WriteData(cpu.GetReg16(30), (byte)(r ^ R));
@@ -449,13 +449,13 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDI(ref Cpu cpu, ref ushort opcode)
+    public static void LDI(Cpu cpu, ushort opcode)
     {
         cpu._data[((opcode & 0xf0) >> 4) + 16] = (byte)(opcode & 0xf | (opcode & 0xf00) >> 4);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDS(ref Cpu cpu, ref ushort opcode)
+    public static void LDS(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
         var value = cpu.ReadData(cpu.ProgramMemory[(int)(cpu.Pc + 1)]);
@@ -464,14 +464,14 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDX(ref Cpu cpu, ref ushort opcode)
+    public static void LDX(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(cpu.GetReg16(26));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDX_INC(ref Cpu cpu, ref ushort opcode)
+    public static void LDX_INC(Cpu cpu, ushort opcode)
     {
         var x = cpu.GetReg16(26);
         cpu.Cycles++;
@@ -480,7 +480,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDX_DEC(ref Cpu cpu, ref ushort opcode)
+    public static void LDX_DEC(Cpu cpu, ushort opcode)
     {
         var x = cpu.GetReg16(26) - 1;
         cpu.SetReg16(26, (ushort)x);
@@ -489,14 +489,14 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDY(ref Cpu cpu, ref ushort opcode)
+    public static void LDY(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(cpu.GetReg16(28));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDY_INC(ref Cpu cpu, ref ushort opcode)
+    public static void LDY_INC(Cpu cpu, ushort opcode)
     {
         var y = cpu.GetReg16(28);
         cpu.Cycles++;
@@ -505,7 +505,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDY_DEC(ref Cpu cpu, ref ushort opcode)
+    public static void LDY_DEC(Cpu cpu, ushort opcode)
     {
         var y = cpu.GetReg16(28) - 1;
         cpu.SetReg16(28, (ushort)y);
@@ -514,7 +514,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDDY(ref Cpu cpu, ref ushort opcode)
+    public static void LDDY(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(
@@ -524,14 +524,14 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDZ(ref Cpu cpu, ref ushort opcode)
+    public static void LDZ(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(cpu.GetReg16(30));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDZ_INC(ref Cpu cpu, ref ushort opcode)
+    public static void LDZ_INC(Cpu cpu, ushort opcode)
     {
         var z = cpu.GetReg16(30);
         cpu.Cycles++;
@@ -539,7 +539,7 @@ public static unsafe class Opcodes
         cpu.SetReg16(30, (ushort)(z + 1));
     }
 
-    public static void LDZ_DEC(ref Cpu cpu, ref ushort opcode)
+    public static void LDZ_DEC(Cpu cpu, ushort opcode)
     {
         var z = cpu.GetReg16(30) - 1;
         cpu.SetReg16(30, (ushort)z);
@@ -548,7 +548,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LDDZ(ref Cpu cpu, ref ushort opcode)
+    public static void LDDZ(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(
@@ -558,21 +558,21 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LPM(ref Cpu cpu, ref ushort opcode)
+    public static void LPM(Cpu cpu, ushort opcode)
     {
         cpu._data[0] = cpu.ProgBytes[cpu.GetReg16(30)];
         cpu.Cycles += 2;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LPM_REG(ref Cpu cpu, ref ushort opcode)
+    public static void LPM_REG(Cpu cpu, ushort opcode)
     {
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[cpu.GetReg16(30)];
         cpu.Cycles += 2;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LPM_INC(ref Cpu cpu, ref ushort opcode)
+    public static void LPM_INC(Cpu cpu, ushort opcode)
     {
         var i = cpu.GetReg16(30);
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[i];
@@ -581,7 +581,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void LSR(ref Cpu cpu, ref ushort opcode)
+    public static void LSR(Cpu cpu, ushort opcode)
     {
         var value = cpu._data[(opcode & 0x1f0) >> 4];
         var R = (byte)(value >> 1);
@@ -595,13 +595,13 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void MOV(ref Cpu cpu, ref ushort opcode)
+    public static void MOV(Cpu cpu, ushort opcode)
     {
         cpu._data[(opcode & 0x1f0) >> 4] = cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void MOVW(ref Cpu cpu, ref ushort opcode)
+    public static void MOVW(Cpu cpu, ushort opcode)
     {
         var r2 = 2 * (opcode & 0xf);
         var d2 = 2 * ((opcode & 0xf0) >> 4);
@@ -610,7 +610,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void MUL(ref Cpu cpu, ref ushort opcode)
+    public static void MUL(Cpu cpu, ushort opcode)
     {
         var R = cpu._data[(opcode & 0x1f0) >> 4] * cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
         cpu.SetReg16(0, (ushort)R);
@@ -619,7 +619,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void MULS(ref Cpu cpu, ref ushort opcode)
+    public static void MULS(Cpu cpu, ushort opcode)
     {
         var R = (sbyte)cpu._data[((opcode & 0xf0) >> 4) + 16] * (sbyte)cpu._data[(opcode & 0xf) + 16];
         cpu.SetReg16(0, (ushort)R);
@@ -628,7 +628,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void MULSU(ref Cpu cpu, ref ushort opcode)
+    public static void MULSU(Cpu cpu, ushort opcode)
     {
         var R = (sbyte)cpu._data[((opcode & 0x70) >> 4) + 16] * cpu._data[(opcode & 7) + 16];
         cpu.SetReg16(0, (ushort)R);
@@ -637,7 +637,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void NEG(ref Cpu cpu, ref ushort opcode)
+    public static void NEG(Cpu cpu, ushort opcode)
     {
         var d = (opcode & 0x1f0) >> 4;
         var value = cpu._data[d];
@@ -654,23 +654,23 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void NOP(ref Cpu cpu, ref ushort opcode) { }
+    public static void NOP(Cpu cpu, ushort opcode) { }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void BREAK(ref Cpu cpu, ref ushort opcode)
+    public static void BREAK(Cpu cpu, ushort opcode)
     {
         AvrInterrupt.OnBreakpoint?.Invoke(cpu.Pc);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SLEEP(ref Cpu cpu, ref ushort opcode)
+    public static void SLEEP(Cpu cpu, ushort opcode)
     {
         // Invoke OnSleep with SM2:SM1:SM0 bits from SMCR register (0x53), bits 3:1
         AvrInterrupt.OnSleep?.Invoke((byte)((cpu._data[0x53] >> 1) & 0x07));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void OR(ref Cpu cpu, ref ushort opcode)
+    public static void OR(Cpu cpu, ushort opcode)
     {
         var R = cpu._data[(opcode & 0x1f0) >> 4] | cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
         cpu._data[(opcode & 0x1f0) >> 4] = (byte)R;
@@ -682,7 +682,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SBR(ref Cpu cpu, ref ushort opcode)
+    public static void SBR(Cpu cpu, ushort opcode)
     {
         var R = cpu._data[((opcode & 0xf0) >> 4) + 16] | ((opcode & 0xf) | ((opcode & 0xf00) >> 4));
         cpu._data[((opcode & 0xf0) >> 4) + 16] = (byte)R;
@@ -694,13 +694,13 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void OUT(ref Cpu cpu, ref ushort opcode)
+    public static void OUT(Cpu cpu, ushort opcode)
     {
         cpu.WriteData((ushort)(((opcode & 0xf) | ((opcode & 0x600) >> 5)) + 32), cpu._data[(opcode & 0x1f0) >> 4]);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void POP(ref Cpu cpu, ref ushort opcode)
+    public static void POP(Cpu cpu, ushort opcode)
     {
         var value = cpu.GetReg16(93) + 1;
         cpu.SetReg16(93, (ushort)value);
@@ -709,7 +709,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void PUSH(ref Cpu cpu, ref ushort opcode)
+    public static void PUSH(Cpu cpu, ushort opcode)
     {
         var value = cpu.GetReg16(93);
         if (value < cpu.StackLowLimit)
@@ -720,7 +720,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void RCALL(ref Cpu cpu, ref ushort opcode)
+    public static void RCALL(Cpu cpu, ushort opcode)
     {
         var k = (opcode & 0x7ff) - ((opcode & 0x800) != 0 ? 0x800 : 0);
         var retAddr = cpu.Pc + 1;
@@ -740,7 +740,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void RET(ref Cpu cpu, ref ushort opcode)
+    public static void RET(Cpu cpu, ushort opcode)
     {
         var i = cpu.GetReg16(93) + (cpu.Pc22Bits ? 3 : 2);
         if (i >= cpu._ram.Length)
@@ -758,7 +758,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void RETI(ref Cpu cpu, ref ushort opcode)
+    public static void RETI(Cpu cpu, ushort opcode)
     {
         var i = cpu.GetReg16(93) + (cpu.Pc22Bits ? 3 : 2);
         if (i >= cpu._ram.Length)
@@ -777,14 +777,14 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void RJMP(ref Cpu cpu, ref ushort opcode)
+    public static void RJMP(Cpu cpu, ushort opcode)
     {
         cpu.Pc = (uint)(cpu.Pc + ((opcode & 0x7ff) - ((opcode & 0x800) != 0 ? 0x800 : 0)));
         cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void ROR(ref Cpu cpu, ref ushort opcode)
+    public static void ROR(Cpu cpu, ushort opcode)
     {
         var d = cpu._data[(opcode & 0x1f0) >> 4];
         var r = (byte)((d >> 1) | ((cpu._sregArith & 1) << 7));
@@ -799,7 +799,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SBC(ref Cpu cpu, ref ushort opcode)
+    public static void SBC(Cpu cpu, ushort opcode)
     {
         var val1 = cpu._data[(opcode & 0x1f0) >> 4];
         var val2 = cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
@@ -815,7 +815,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SBCI(ref Cpu cpu, ref ushort opcode)
+    public static void SBCI(Cpu cpu, ushort opcode)
     {
         var val1 = cpu._data[((opcode & 0xf0) >> 4) + 16];
         var val2 = (opcode & 0xf) | ((opcode & 0xf00) >> 4);
@@ -831,7 +831,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SBI(ref Cpu cpu, ref ushort opcode)
+    public static void SBI(Cpu cpu, ushort opcode)
     {
         var target = ((opcode & 0xf8) >> 3) + 32;
         var mask = 1 << (opcode & 7);
@@ -840,21 +840,21 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SBIC(ref Cpu cpu, ref ushort opcode)
+    public static void SBIC(Cpu cpu, ushort opcode)
     {
         var value = cpu.ReadData((ushort)(((opcode & 0xf8) >> 3) + 32));
         if ((value & (1 << (opcode & 7))) == 0) SkipNextInstruction(cpu);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SBIS(ref Cpu cpu, ref ushort opcode)
+    public static void SBIS(Cpu cpu, ushort opcode)
     {
         var value = cpu.ReadData((ushort)(((opcode & 0xf8) >> 3) + 32));
         if ((value & (1 << (opcode & 7))) != 0) SkipNextInstruction(cpu);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SBIW(ref Cpu cpu, ref ushort opcode)
+    public static void SBIW(Cpu cpu, ushort opcode)
     {
         var i = 2 * ((opcode & 0x30) >> 4) + 24;
         var a = cpu.GetReg16(i);
@@ -874,13 +874,13 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SBRC(ref Cpu cpu, ref ushort opcode)
+    public static void SBRC(Cpu cpu, ushort opcode)
     {
         if ((cpu._data[(opcode & 0x1f0) >> 4] & (1 << (opcode & 7))) == 0) SkipNextInstruction(cpu);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SBRS(ref Cpu cpu, ref ushort opcode)
+    public static void SBRS(Cpu cpu, ushort opcode)
     {
         if ((cpu._data[(opcode & 0x1f0) >> 4] & (1 << (opcode & 7))) != 0) SkipNextInstruction(cpu);
     }
@@ -895,7 +895,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STS(ref Cpu cpu, ref ushort opcode)
+    public static void STS(Cpu cpu, ushort opcode)
     {
         var value = cpu._data[(opcode & 0x1f0) >> 4];
         var addr = cpu.ProgramMemory[(int)(cpu.Pc + 1)];
@@ -905,14 +905,14 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STX(ref Cpu cpu, ref ushort opcode)
+    public static void STX(Cpu cpu, ushort opcode)
     {
         cpu.WriteData(cpu.GetReg16(26), cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STX_INC(ref Cpu cpu, ref ushort opcode)
+    public static void STX_INC(Cpu cpu, ushort opcode)
     {
         var x = cpu.GetReg16(26);
         cpu.WriteData(x, cpu._data[(opcode & 0x1f0) >> 4]);
@@ -921,7 +921,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STX_DEC(ref Cpu cpu, ref ushort opcode)
+    public static void STX_DEC(Cpu cpu, ushort opcode)
     {
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var x = cpu.GetReg16(26) - 1;
@@ -931,14 +931,14 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STY(ref Cpu cpu, ref ushort opcode)
+    public static void STY(Cpu cpu, ushort opcode)
     {
         cpu.WriteData(cpu.GetReg16(28), cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STY_INC(ref Cpu cpu, ref ushort opcode)
+    public static void STY_INC(Cpu cpu, ushort opcode)
     {
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var y = cpu.GetReg16(28);
@@ -948,7 +948,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STY_DEC(ref Cpu cpu, ref ushort opcode)
+    public static void STY_DEC(Cpu cpu, ushort opcode)
     {
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var y = cpu.GetReg16(28) - 1;
@@ -958,7 +958,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STDY(ref Cpu cpu, ref ushort opcode)
+    public static void STDY(Cpu cpu, ushort opcode)
     {
         cpu.WriteData(
             (ushort)(cpu.GetReg16(28) +
@@ -969,14 +969,14 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STZ(ref Cpu cpu, ref ushort opcode)
+    public static void STZ(Cpu cpu, ushort opcode)
     {
         cpu.WriteData(cpu.GetReg16(30), cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STZ_INC(ref Cpu cpu, ref ushort opcode)
+    public static void STZ_INC(Cpu cpu, ushort opcode)
     {
         var z = cpu.GetReg16(30);
         cpu.WriteData(z, cpu._data[(opcode & 0x1f0) >> 4]);
@@ -985,7 +985,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STZ_DEC(ref Cpu cpu, ref ushort opcode)
+    public static void STZ_DEC(Cpu cpu, ushort opcode)
     {
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var z = cpu.GetReg16(30) - 1;
@@ -995,7 +995,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void STDZ(ref Cpu cpu, ref ushort opcode)
+    public static void STDZ(Cpu cpu, ushort opcode)
     {
         cpu.WriteData(
             (ushort)(cpu.GetReg16(30) +
@@ -1006,7 +1006,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SUB(ref Cpu cpu, ref ushort opcode)
+    public static void SUB(Cpu cpu, ushort opcode)
     {
         var val1 = cpu._data[(opcode & 0x1f0) >> 4];
         var val2 = cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
@@ -1024,7 +1024,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SUBI(ref Cpu cpu, ref ushort opcode)
+    public static void SUBI(Cpu cpu, ushort opcode)
     {
         var val1 = cpu._data[((opcode & 0xf0) >> 4) + 16];
         var val2 = (opcode & 0xf) | ((opcode & 0xf00) >> 4);
@@ -1041,7 +1041,7 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SWAP(ref Cpu cpu, ref ushort opcode)
+    public static void SWAP(Cpu cpu, ushort opcode)
     {
         var d = (opcode & 0x1f0) >> 4;
         var i = cpu._data[d];
@@ -1049,15 +1049,15 @@ public static unsafe class Opcodes
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void WDR(ref Cpu cpu, ref ushort opcode)
+    public static void WDR(Cpu cpu, ushort opcode)
     {
         cpu.OnWatchdogReset();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void XCH(ref Cpu cpu, ref ushort opcode)
+    public static void XCH(Cpu cpu, ushort opcode)
     {
-        RequireXmega(ref cpu, ref opcode, "XCH");
+        RequireXmega(cpu, opcode, "XCH");
         var r = (opcode & 0x1f0) >> 4;
         var val1 = cpu._data[r];
         var val2 = cpu._ram[cpu.GetReg16(30)];
@@ -1072,7 +1072,7 @@ public static unsafe class Opcodes
     /// let firmware built for the wrong part appear to work.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void RequireXmega(ref Cpu cpu, ref ushort opcode, string mnemonic)
+    private static void RequireXmega(Cpu cpu, ushort opcode, string mnemonic)
     {
         if (cpu.Core != AvrCore.Xmega)
             throw new AvrUnsupportedInstructionException(cpu.Pc, opcode, mnemonic, cpu.Core);

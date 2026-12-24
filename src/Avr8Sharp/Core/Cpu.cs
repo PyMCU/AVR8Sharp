@@ -21,9 +21,14 @@ public unsafe class Cpu
 	private int _clockEventCount = 0;
 	private int _clockHead = 0;
 	internal readonly byte[] _ram;
+	// Declared before _data and _flash to keep it out of the slot next to Cycles (fields of one size are
+	// laid out in declaration order). The arm64 JIT merges loads of adjacent fields into an ldp, and an
+	// ldp that covers the Cycles just stored by the run loop is not store-forwarded: about 7 host cycles
+	// instead of 2 on an Apple M5, once per emulated instruction.
+	private ulong _nextEventCycle = ulong.MaxValue;
 	// Raw views of Mmio.Data and ProgramMemory. Both arrays are on the Pinned Object Heap (they never
 	// move) and this object holds them, so the pointers stay valid for as long as the Cpu is reachable.
-	// Handlers get the Cpu by ref from a caller that still holds it, and the decoders and interrupt
+	// Handlers get the Cpu from a caller that still holds it, and the decoders and interrupt
 	// entry use it again after each pointer access; the public getters that end on a pointer read
 	// (Sp, InterruptsEnabled) call GC.KeepAlive(this) instead.
 	// _data is not bounds-checked: index it only with values provably below RegisterSpace (register
@@ -33,7 +38,6 @@ public unsafe class Cpu
 	internal readonly ushort* _flash;
 	internal readonly uint _flashWords;
 	internal byte _sregArith;
-	private ulong _nextEventCycle = ulong.MaxValue;
 	private short _nextInterrupt = -1;
 	private short _maxInterrupt = 0;
     #endregion

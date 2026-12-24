@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace AVR8Sharp.Core.Decoders;
 
-public delegate void OpcodeAction(ref Cpu cpu, ref ushort opcode);
+public delegate void OpcodeAction(Cpu cpu, ushort opcode);
 
 public struct LutDecoder : IInstructionDecoder
 {
@@ -13,7 +13,7 @@ public struct LutDecoder : IInstructionDecoder
     {
         var opcode = cpu.FetchOpcode();
 
-        Table[opcode](ref cpu, ref opcode);
+        Table[opcode](cpu, opcode);
 
         // Equivalent to (Pc + 1) % Length, but the division only runs on the rare
         // wrap path (end of flash, or a jump/branch that left Pc out of range via

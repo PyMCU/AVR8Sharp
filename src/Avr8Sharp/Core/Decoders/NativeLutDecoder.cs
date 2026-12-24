@@ -5,13 +5,13 @@ namespace AVR8Sharp.Core.Decoders;
 
 public unsafe struct NativeLutDecoder : IInstructionDecoder
 {
-    private static readonly delegate*<ref Cpu, ref ushort, void>* LookupTable;
+    private static readonly delegate*<Cpu, ushort, void>* LookupTable;
     
     static NativeLutDecoder()
     {
-        LookupTable = (delegate*<ref Cpu, ref ushort, void>*)NativeMemory.Alloc(0x10000, (nuint)sizeof(void*));
+        LookupTable = (delegate*<Cpu, ushort, void>*)NativeMemory.Alloc(0x10000, (nuint)sizeof(void*));
         
-        var undefinedPtr = (delegate*<ref Cpu, ref ushort, void>)&Opcodes.NOP;
+        var undefinedPtr = (delegate*<Cpu, ushort, void>)&Opcodes.NOP;
 
         new Span<nuint>(LookupTable, 0x10000).Fill((nuint)undefinedPtr);
         
@@ -23,7 +23,7 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
     {
         var opcode = cpu.FetchOpcode();
 
-        LookupTable[opcode](ref cpu, ref opcode);
+        LookupTable[opcode](cpu, opcode);
 
         // Equivalent to (Pc + 1) % Length, but the division only runs on the rare
         // wrap path (end of flash, or a jump/branch that left Pc out of range via
