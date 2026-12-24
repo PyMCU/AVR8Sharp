@@ -34,6 +34,9 @@ public class AvrSpi
 	
 	bool _transmissionActive = false;
 	byte _shiftRegister = 0;
+	// One completion callback per received byte value (CompleteTransfer only uses the low byte),
+	// created on first use: a queued transfer keeps its own value without a closure per byte.
+	readonly Action?[] _completeTransferActions = new Action?[256];
 
 	readonly AvrInterruptConfig _spi;
 
@@ -102,7 +105,7 @@ public class AvrSpi
 		
 		OnByte = value => {
 			var valueIn = OnTransfer?.Invoke(value) ?? 0;
-			_cpu.AddClockEvent (() => CompleteTransfer (valueIn), TransferCycles);
+			_cpu.AddClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), TransferCycles);
 		};
 		
 		OnTransfer = _ => 0;
@@ -140,6 +143,8 @@ public class AvrSpi
 			return false;
 		});
 	}
+
+	Action CaptureTransfer (int receivedByte) => () => CompleteTransfer (receivedByte);
 
 	public void CompleteTransfer (int receivedByte)
 	{

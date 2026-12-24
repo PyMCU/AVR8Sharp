@@ -139,6 +139,8 @@ public class AvrIoPort
 	);
 	
 	private readonly List<AvrInterruptConfig?> _externalInts = [];
+	// Constant (level-triggered) twin of each pin's external interrupt, created on first use
+	private readonly AvrInterruptConfig?[] _lowLevelInts = new AvrInterruptConfig?[8];
 	public event Action<byte, byte>? OnGpioChange;
 	private readonly AvrInterruptConfig? _pcint;
 	private readonly Cpu _cpu;
@@ -494,7 +496,7 @@ public class AvrIoPort
 			if ((_cpu.Mmio.Data[eimsk] & (1 << index)) == 0 || pinValue) continue;
 			var configuration = (byte)((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3);
 			if (configuration == (byte)InterruptMode.LowLevel) {
-				_cpu.QueueInterrupt (new AvrInterruptConfig (
+				_cpu.QueueInterrupt (_lowLevelInts[pin] ??= new AvrInterruptConfig (
 					address: interrupt,
 					flagRegister: eifr,
 					flagMask: (byte)(1 << index),

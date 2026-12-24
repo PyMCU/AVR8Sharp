@@ -43,6 +43,7 @@ public class AvrWatchdog
     private bool _watchdogReset = false;
 
     private readonly AvrInterruptConfig _watchdog;
+    private readonly Action _checkWatchdogAction;
 
     public bool Enabled
     {
@@ -77,6 +78,7 @@ public class AvrWatchdog
         );
 
         _cpu.OnWatchdogReset = ResetWatchdog;
+        _checkWatchdogAction = CheckWatchdog;
 
         // MCUSR is owned here because the watchdog is the peripheral that reports reset causes.
         // Constructing the peripheral models the power-on of the chip, so PORF starts set.
@@ -118,12 +120,12 @@ public class AvrWatchdog
             {
                 ResetWatchdog();
 
-                _cpu.UpdateClockEvent(CheckWatchdog, (int)(_watchdogTimeout - _cpu.Cycles));
+                _cpu.UpdateClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
                 _scheduled = true;
             }
             else if (_scheduled)
             {
-                _cpu.ClearClockEvent(CheckWatchdog);
+                _cpu.ClearClockEvent(_checkWatchdogAction);
                 _scheduled = false;
             }
 
@@ -181,7 +183,7 @@ public class AvrWatchdog
         if (Enabled)
         {
             _scheduled = true;
-            _cpu.AddClockEvent(CheckWatchdog, (int)(_watchdogTimeout - _cpu.Cycles));
+            _cpu.AddClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
         }
         else
         {

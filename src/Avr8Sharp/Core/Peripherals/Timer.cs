@@ -250,6 +250,7 @@ public class AvrTimer
     private AvrIoPort? _externalClockPort;
     private bool _externalClockRisingEdge = false;
     private readonly Action _countAction;
+    private readonly Action<bool> _externalClockAction;
 
     // This is the temporary register used to access 16-bit registers (section 16.3 of the datasheet)
     private byte _highByteTemp = 0;
@@ -336,6 +337,7 @@ public class AvrTimer
         _hasCaptureInterrupt = config.CaptureInterrupt != 0 && config.ICF != 0;
 
         _countAction = () => Count(true, false);
+        _externalClockAction = ExternalClockCallback;
 
         _ovf = new AvrInterruptConfig(
             address: config.OverflowInterrupt,
@@ -743,7 +745,7 @@ public class AvrTimer
             else if (_externalClockPort != null &&
                      (CS == (int)ExternalClockMode.FallingEdge || CS == (int)ExternalClockMode.RisingEdge))
             {
-                _externalClockPort.ExternalClockListeners[_config.ExternalClockPin] = ExternalClockCallback;
+                _externalClockPort.ExternalClockListeners[_config.ExternalClockPin] = _externalClockAction;
                 _externalClockRisingEdge = CS == (int)ExternalClockMode.RisingEdge;
             }
 
