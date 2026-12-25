@@ -358,6 +358,16 @@ the same firmware, which the Python package runs on too.
 - **Flags from shifts and masks.** The 23 ALU handlers build SREG with shifts and masks
   instead of one conditional per flag. A test runs them against the previous code over every
   operand and every flag state, 75.8 million cases.
+- **The native decoder on Mono.** On Mono the address of a method that has not run yet is a
+  trampoline that looks the method up again on every call, and an entry in the decoder's
+  table is never patched the way a call site or a delegate is. Under AOT that made one
+  emulated instruction cost about 1,900 host instructions: on an iPad Air (M3), built the way
+  an iOS Release build is (Mono full AOT with LLVM), the default decoder ran `blink` at
+  10 MIPS, 0.8 times real time for a 16 MHz part. On Mono the table now holds the compiled
+  code of each handler, which gives 71 host instructions and 254 MIPS on the same iPad, 21
+  times real time. CoreCLR and NativeAOT never had the problem and run the same code as
+  before; NativeAOT on that iPad gives 313 MIPS. The Mono interpreter is unchanged (about 800
+  host instructions per emulated instruction). Android was not measured.
 
 What an embedder can observe:
 

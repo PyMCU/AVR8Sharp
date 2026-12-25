@@ -6,7 +6,7 @@ public delegate void OpcodeAction(Cpu cpu, ushort opcode);
 
 public struct LutDecoder : IInstructionDecoder
 {
-    private static readonly OpcodeAction[] Table = BuildTable();
+    internal static readonly OpcodeAction[] Table = BuildTable();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Decode(Cpu cpu)
