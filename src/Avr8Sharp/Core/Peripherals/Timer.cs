@@ -1084,7 +1084,7 @@ public class TimerPeripheral
     {
         _boring = EagerScheduling ? 0 : BoringClocks();
         var cycles = (int)(_lastCycle + (ulong)(_boring + 1) * (ulong)_divider - _cpu.Cycles);
-        if (replace && !EagerScheduling)
+        if (replace)
         {
             _cpu.UpdateClockEvent(_countAction, cycles);
         }

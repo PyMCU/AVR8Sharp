@@ -219,7 +219,7 @@ done:   RET
 		var rng = new Random (seed);
 		var eager = new Rig (configs, true);
 		var lazy = new Rig (configs, false);
-		var generator = new Generator (rng, eager, seed % 3, seed % 4 == 0);
+		var generator = new Generator (rng, eager, seed % 3);
 		var history = new Op[20];
 
 		for (var step = 0; step < steps; step++) {
@@ -228,7 +228,6 @@ done:   RET
 
 			var difference = eager.Apply (op) != lazy.Apply (op) ? "the value read" : null;
 			for (var timer = 0; readEveryStep && difference == null && timer < configs.Length; timer++) {
-				if (generator.PrescalerChangePending (timer)) continue;
 				if (eager.ReadTcnt (timer) != lazy.ReadTcnt (timer)) difference = $"TCNT of timer {timer}";
 			}
 
@@ -320,7 +319,7 @@ done:   RET
 	/// side effects, and are steered towards the places where things happen: BOTTOM, TOP,
 	/// MAX and the current count.
 	/// </summary>
-	private sealed class Generator (Random rng, Rig reference, int churn, bool hostReads)
+	private sealed class Generator (Random rng, Rig reference, int churn)
 	{
 		// Chances in 10000 that a step is this operation, for a board that is left alone,
 		// one that is reconfigured now and then, and one that is reconfigured all the time
@@ -355,43 +354,7 @@ done:   RET
 
 		private readonly Random rng = rng;
 
-		// A prescaler change is applied by the count event that follows it: the one a TCCRB
-		// write queues for its Tick, or after Reset() the one of the next timer clock. A
-		// TCNT read before that event applies the change itself and, with the per-clock
-		// schedule, queues a second count event next to the pending one. Only a host can
-		// read there, firmware cannot. From then on Reset() is applied by whichever of the
-		// two events comes first, which the lazy schedule, with its one event, cannot
-		// follow. So one seed in four reads there and leaves Reset() out once it has, and
-		// the others do not read there.
-		private readonly bool[] _tccrbWritten = new bool[reference.Timers.Length];
-		private readonly ulong[] _resetApplied = new ulong[reference.Timers.Length];
-		private readonly bool[] _twoCountEvents = new bool[reference.Timers.Length];
-
-		public bool PrescalerChangePending (int timer) => _tccrbWritten[timer] || reference.Cpu.Cycles < _resetApplied[timer];
-
 		public Op Next ()
-		{
-			var op = Pick ();
-			if (op.Kind == OpKind.ResetTimer && _twoCountEvents[op.Timer]) op = Step ();
-			var reads = op.Kind is OpKind.ReadTcnt or OpKind.ReadThenStep or OpKind.Capture or OpKind.CaptureThenStep;
-			if (reads && PrescalerChangePending (op.Timer)) {
-				if (hostReads) _twoCountEvents[op.Timer] = true;
-				else op = Step ();
-			}
-
-			if (op.Instructions > 0 || op.Kind == OpKind.ResetCpu) Array.Clear (_tccrbWritten);
-			if (op.Kind == OpKind.Write8 && op.A == Config (op.Timer).TCCRB) _tccrbWritten[op.Timer] = true;
-			if (op.Kind == OpKind.ResetTimer) _resetApplied[op.Timer] = reference.Cpu.Cycles + 1024 + TimerPeripheral.MaxStep;
-			if (op.Kind == OpKind.ResetCpu) {
-				// Cpu.Reset() drops every clock event
-				Array.Clear (_resetApplied);
-				Array.Clear (_twoCountEvents);
-			}
-
-			return op;
-		}
-
-		private Op Pick ()
 		{
 			var roll = rng.Next (10000);
 			var timer = rng.Next (reference.Timers.Length);
