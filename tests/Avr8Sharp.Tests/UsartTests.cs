@@ -43,17 +43,17 @@ public class Usart : AvrTestBase
 	const int UCSZ1 = 4;
 	const int UCSZ2 = 4;
 
-	private AvrUsart _usart;
+	private UsartPeripheral _usart;
 
 	protected override void SetupPeripherals()
 	{
-		_usart = new AvrUsart(Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+		_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 	}
 
 	[Test(Description = "Should correctly calculate the baudRate from UBRR")]
 	public void BaudRateCalculation()
 	{
-		_usart = new AvrUsart(Cpu,  AvrUsart.Usart0Config, FREQ_11_0529MHZ);
+		_usart = new UsartPeripheral(Cpu,  UsartPeripheral.Usart0Config, FREQ_11_0529MHZ);
 
 		Cpu.WriteData (UBRR0H, 0);
 		Cpu.WriteData (UBRR0L, 5);
@@ -119,11 +119,11 @@ public class Usart : AvrTestBase
 	[TestFixture]
 	public class BitsPerChar : AvrTestBase
 	{
-		private AvrUsart _usart;
+		private UsartPeripheral _usart;
 
 		protected override void SetupPeripherals()
 		{
-			_usart = new AvrUsart(Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
 		[Test(Description = "Should return 5-bits per byte when UCSZ = 0")]
@@ -188,11 +188,11 @@ public class Usart : AvrTestBase
 	[TestFixture]
 	public class StopBits : AvrTestBase
 	{
-		private AvrUsart _usart;
+		private UsartPeripheral _usart;
 
 		protected override void SetupPeripherals()
 		{
-			_usart = new AvrUsart(Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
 		[Test(Description = "Should return 1 when USBS = 0")]
@@ -213,11 +213,11 @@ public class Usart : AvrTestBase
 	[TestFixture]
 	public class Parity : AvrTestBase
 	{
-		private AvrUsart _usart;
+		private UsartPeripheral _usart;
 
 		protected override void SetupPeripherals()
 		{
-			_usart = new AvrUsart(Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
 		[Test(Description = "Should return false when UPM1 = 0")]
@@ -252,11 +252,11 @@ public class Usart : AvrTestBase
 	[TestFixture]
 	public class TxEnableRxEnable : AvrTestBase
 	{
-		private AvrUsart _usart;
+		private UsartPeripheral _usart;
 
 		protected override void SetupPeripherals()
 		{
-			_usart = new AvrUsart(Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
 		[Test(Description = "TxEnable should equal true when the transitter is enabled")]
@@ -283,11 +283,11 @@ public class Usart : AvrTestBase
 	[TestFixture]
 	public class Tick : AvrTestBase
 	{
-		private AvrUsart _usart;
+		private UsartPeripheral _usart;
 
 		protected override void SetupPeripherals()
 		{
-			_usart = new AvrUsart(Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
 		[Test(Description = "Should trigger data register empty interrupt if UDRE is set")]
@@ -299,7 +299,7 @@ public class Usart : AvrTestBase
             Assert.Multiple(() =>
             {
                 Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE));
-                Assert.That(Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoAvrInterrupt (4 total incl. instruction)
+                Assert.That(Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
                 Assert.That((Cpu.Mmio.Data[UCSR0A] & UDRE), Is.EqualTo(0));
             });
         }
@@ -315,7 +315,7 @@ public class Usart : AvrTestBase
             Assert.Multiple(() =>
             {
                 Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_TXC));
-                Assert.That(Cpu.Cycles, Is.EqualTo(1_000_000 + 3)); // 3 cycles from DoAvrInterrupt
+                Assert.That(Cpu.Cycles, Is.EqualTo(1_000_000 + 3)); // 3 cycles from DoInterrupt
                 Assert.That((Cpu.Mmio.Data[UCSR0A] & TXC), Is.EqualTo(0));
             });
         }
@@ -353,11 +353,11 @@ public class Usart : AvrTestBase
 	[TestFixture]
 	public class OnLineTransmit : AvrTestBase
 	{
-		private AvrUsart _usart;
+		private UsartPeripheral _usart;
 
 		protected override void SetupPeripherals()
 		{
-			_usart = new AvrUsart(Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
 		[Test(Description = "Should call onLineTransmit with the current line buffer after every newline")]
@@ -420,7 +420,7 @@ public class Usart : AvrTestBase
 		[Test(Description = "Should return false if called when RX is busy")]
 		public void RxBusy()
 		{
-			var usart = new AvrUsart(Cpu,  AvrUsart.Usart0Config, FREQ_16MHZ);
+			var usart = new UsartPeripheral(Cpu,  UsartPeripheral.Usart0Config, FREQ_16MHZ);
 			
 			Cpu.WriteData (UCSR0B, RXEN);
 			Cpu.WriteData (UBRR0L, 103); // baud: 9600
@@ -437,11 +437,11 @@ public class Usart : AvrTestBase
 	[TestFixture]
 	public class ReceiveErrors : AvrTestBase
 	{
-		private AvrUsart _usart;
+		private UsartPeripheral _usart;
 
 		protected override void SetupPeripherals()
 		{
-			_usart = new AvrUsart(Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
 		[Test(Description = "Frame Error (FE) is set for a malformed frame and cleared after UDR is read")]
@@ -492,11 +492,11 @@ public class Usart : AvrTestBase
 	[TestFixture]
 	public class Integration : AvrTestBase
 	{
-		private AvrUsart _usart;
+		private UsartPeripheral _usart;
 
 		protected override void SetupPeripherals()
 		{
-			_usart = new AvrUsart(Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
 		[Test(Description = "Should set the TXC bit after ~1.04mS when baud rate set to 9600")]
@@ -557,14 +557,14 @@ public class Usart : AvrTestBase
 		[Test (Description = "RxMasks[9] must be 0x1ff so the 9th data bit is not silently discarded")]
 		public void RxMask_NineBit_Is_0x1ff ()
 		{
-			Assert.That(AvrUsart.RxMasks[9], Is.EqualTo(0x1ff),
+			Assert.That(UsartPeripheral.RxMasks[9], Is.EqualTo(0x1ff),
 				"9-bit RX mask must be 0x1ff so bit 8 survives; was incorrectly 0xff before fix");
 		}
 
 		[Test (Description = "BitsPerChar returns 9 when UCSZ2:0 = 7")]
 		public void BitsPerChar_Nine ()
 		{
-			var usart = new AvrUsart (Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			var usart = new UsartPeripheral (Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 
 			Cpu.WriteData (UCSR0C, UCSZ0 | UCSZ1);
 			Cpu.WriteData (UCSR0B, UCSZ2);
@@ -589,7 +589,7 @@ public class Usart : AvrTestBase
 		const int RXEN = 16;
 		const int RXC  = 0x80;
 
-		private static readonly AvrUsartConfig Usart3Config = new AvrUsartConfig
+		private static readonly UsartConfig Usart3Config = new UsartConfig
 		{
 			RxCompleteInterrupt        = 0xD8,
 			DataRegisterEmptyInterrupt = 0xDC,
@@ -598,13 +598,13 @@ public class Usart : AvrTestBase
 			UBRRL = UBRR3L, UBRRH = UBRR3H, UDR = UDR3,
 		};
 
-		private AvrUsart? _usart3;
+		private UsartPeripheral? _usart3;
 
 		protected override void SetupPeripherals()
 		{
 			try
 			{
-				_usart3 = new AvrUsart (Cpu, Usart3Config, FREQ_16MHZ);
+				_usart3 = new UsartPeripheral (Cpu, Usart3Config, FREQ_16MHZ);
 			}
 			catch (Exception e)
 			{
@@ -668,11 +668,11 @@ public class Usart : AvrTestBase
 	[TestFixture]
 	public class UcsraStatusBits : AvrTestBase
 	{
-		private AvrUsart _usart;
+		private UsartPeripheral _usart;
 
 		protected override void SetupPeripherals ()
 		{
-			_usart = new AvrUsart (Cpu, AvrUsart.Usart0Config, FREQ_16MHZ);
+			_usart = new UsartPeripheral (Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
 		[Test (Description = "Writing UCSRA must leave the read-only status bits alone (datasheet 19.10.2)")]

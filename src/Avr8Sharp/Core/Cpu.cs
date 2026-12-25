@@ -15,7 +15,7 @@ public unsafe class Cpu
 	#endregion
 
 	#region Private Properties
-	readonly AvrInterruptConfig?[] _pendingInterrupts = new AvrInterruptConfig?[MaxInterrupts];
+	readonly InterruptConfig?[] _pendingInterrupts = new InterruptConfig?[MaxInterrupts];
 	// Ring buffer; its length stays a power of two (64, then doubling) so indices wrap with a mask.
 	private ClockEventEntry[] _clockEvents = new ClockEventEntry[64];
 	private int _clockEventCount = 0;
@@ -81,8 +81,8 @@ public unsafe class Cpu
 	public uint Pc;
 	public ulong Cycles;
 
-	public List<AvrIoPort> GpioPorts { get; } = [];
-	public Dictionary<uint, AvrIoPort> GpioByPort { get; } = [];
+	public List<GpioPort> GpioPorts { get; } = [];
+	public Dictionary<uint, GpioPort> GpioByPort { get; } = [];
 	#endregion
 
 	public Cpu (ushort[] program, int sramBytes = 8192)
@@ -215,7 +215,7 @@ public unsafe class Cpu
 		Mmio.WriteData(address, value, mask);
 	}
 	
-	public void SetInterruptFlag (AvrInterruptConfig interrupt)
+	public void SetInterruptFlag (InterruptConfig interrupt)
 	{
 		if (interrupt.InverseFlag) {
 			Mmio.Data[interrupt.FlagRegister] &= (byte)~interrupt.FlagMask;
@@ -228,7 +228,7 @@ public unsafe class Cpu
 		}
 	}
 	
-	public void UpdateInterruptEnable (AvrInterruptConfig interrupt, byte registerValue)
+	public void UpdateInterruptEnable (InterruptConfig interrupt, byte registerValue)
 	{
 		if ((registerValue & interrupt.EnableMask) != 0) {
 			var bitSet = (Mmio.Data[interrupt.FlagRegister] & interrupt.FlagMask) != 0;
@@ -240,7 +240,7 @@ public unsafe class Cpu
 		}
 	}
 	
-	public void QueueInterrupt (AvrInterruptConfig interrupt)
+	public void QueueInterrupt (InterruptConfig interrupt)
 	{
 		_pendingInterrupts[interrupt.Address] = interrupt;
 		if (_nextInterrupt == -1 || _nextInterrupt > interrupt.Address) {
@@ -251,7 +251,7 @@ public unsafe class Cpu
 		}
 	}
 	
-	public void ClearInterrupt (AvrInterruptConfig interrupt, bool clearFlag = true)
+	public void ClearInterrupt (InterruptConfig interrupt, bool clearFlag = true)
 	{
 		if (clearFlag) {
 			Mmio.Data[interrupt.FlagRegister] &= (byte)~interrupt.FlagMask;
@@ -269,7 +269,7 @@ public unsafe class Cpu
 		}
 	}
 	
-	public void ClearInterruptByFlag (AvrInterruptConfig interrupt, byte registerValue)
+	public void ClearInterruptByFlag (InterruptConfig interrupt, byte registerValue)
 	{
 		if ((registerValue & interrupt.FlagMask) == 0) return;
 		Mmio.Data[interrupt.FlagRegister] &= (byte)~interrupt.FlagMask;
@@ -351,7 +351,7 @@ public unsafe class Cpu
 		var interrupt = _pendingInterrupts[_nextInterrupt];
 		if (interrupt == null) return;
     
-		AvrInterrupt.DoAvrInterrupt(this, interrupt.Address);
+		Interrupt.DoInterrupt(this, interrupt.Address);
 		if (!interrupt.Constant) {
 			ClearInterrupt(interrupt);
 		}
@@ -372,7 +372,7 @@ public unsafe class Cpu
 	}
 }
 
-public class AvrInterruptConfig (byte address, ushort enableRegister, int enableMask, ushort flagRegister, int flagMask, bool constant = false, bool inverseFlag = false)
+public class InterruptConfig (byte address, ushort enableRegister, int enableMask, ushort flagRegister, int flagMask, bool constant = false, bool inverseFlag = false)
 {
 	public readonly byte Address = address;
 	public readonly ushort EnableRegister = enableRegister;

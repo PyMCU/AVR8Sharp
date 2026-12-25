@@ -12,7 +12,7 @@ namespace Avr8Sharp.TestKit;
 public static class AssertionExtensions
 {
     /// <summary>Returns CPU assertions for <paramref name="cpu"/>.</summary>
-    public static AvrCpuAssertions Should(this AvrCpu cpu)
+    public static CpuAssertions Should(this AvrCpu cpu)
         => new(cpu);
 
     /// <summary>Returns serial-output assertions for <paramref name="probe"/>.</summary>
@@ -20,10 +20,10 @@ public static class AssertionExtensions
         => new(probe);
 
     /// <summary>Returns GPIO pin assertions for <paramref name="port"/>.</summary>
-    public static AvrGpioAssertions Should(this AvrIoPort port)
+    public static GpioAssertions Should(this GpioPort port)
         => new(port);
 
     /// <summary>Returns data-memory assertions for <paramref name="memory"/>.</summary>
-    public static AvrMemoryAssertions Should(this AvrMemoryView memory)
+    public static MemoryAssertions Should(this MemoryView memory)
         => new(memory);
 }

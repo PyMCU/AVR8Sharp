@@ -40,7 +40,7 @@
 
     <ItemGroup>
         <!-- The FluentAssertions layer and the C-ABI/Python layer need access to internal
-             members (e.g. AvrMemoryView.Data) of the shared harness. -->
+             members (e.g. MemoryView.Data) of the shared harness. -->
         <InternalsVisibleTo Include="Avr8Sharp.TestKit" />
         <InternalsVisibleTo Include="Avr8Sharp.Native" />
     </ItemGroup>

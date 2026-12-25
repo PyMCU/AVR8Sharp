@@ -204,7 +204,7 @@ If the firmware reads a sensor, inject the simulated value before running:
 ```csharp
 var uno = new ArduinoUnoSimulation()
     .WithHex(hex)
-    .AddAdc(AvrAdc.AdcConfig, out var adc);
+    .AddAdc(AdcPeripheral.AdcConfig, out var adc);
 
 // Simulate a temperature sensor reading ~25 °C (500 mV on a TMP36)
 adc.ChannelValues[0] = 500;   // millivolts on A0

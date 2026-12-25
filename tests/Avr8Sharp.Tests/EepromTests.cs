@@ -22,24 +22,24 @@ public class Eeprom : AvrTestBase
 	const int EEPM1 = 32;
 
 	private EepromMemoryBackend _backend;
-	private AvrEeprom _eeprom;
+	private EepromPeripheral _eeprom;
 
 	protected override void SetupPeripherals()
 	{
 		_backend = new EepromMemoryBackend(1024);
-		_eeprom = new AvrEeprom(Cpu, _backend);
+		_eeprom = new EepromPeripheral(Cpu, _backend);
 	}
 
 	[TestFixture]
 	public class Read : AvrTestBase
 	{
 		private EepromMemoryBackend _backend;
-		private AvrEeprom _eeprom;
+		private EepromPeripheral _eeprom;
 
 		protected override void SetupPeripherals()
 		{
 			_backend = new EepromMemoryBackend(1024);
-			_eeprom = new AvrEeprom(Cpu, _backend);
+			_eeprom = new EepromPeripheral(Cpu, _backend);
 		}
 
 		[Test (Description = "Should return 0xff when reading from an empty location")]
@@ -77,12 +77,12 @@ public class Eeprom : AvrTestBase
 	public class Write : AvrTestBase
 	{
 		private EepromMemoryBackend _backend;
-		private AvrEeprom _eeprom;
+		private EepromPeripheral _eeprom;
 
 		protected override void SetupPeripherals()
 		{
 			_backend = new EepromMemoryBackend(1024);
-			_eeprom = new AvrEeprom(Cpu, _backend);
+			_eeprom = new EepromPeripheral(Cpu, _backend);
 		}
 
 		[Test (Description = "Should write a byte to the given EEPROM address")]
@@ -439,12 +439,12 @@ public class Eeprom : AvrTestBase
 	public class Reset : AvrTestBase
 	{
 		private EepromMemoryBackend _backend;
-		private AvrEeprom _eeprom;
+		private EepromPeripheral _eeprom;
 
 		protected override void SetupPeripherals()
 		{
 			_backend = new EepromMemoryBackend(1024);
-			_eeprom = new AvrEeprom(Cpu, _backend);
+			_eeprom = new EepromPeripheral(Cpu, _backend);
 		}
 
 		[Test(Description = "After CPU reset during a write-in-progress, EEPE must be clear and a new write must succeed")]

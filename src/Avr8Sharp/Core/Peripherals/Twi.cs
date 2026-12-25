@@ -2,7 +2,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrTwi
+public class TwiPeripheral
 {
     // Register bits
     const int TWCR_TWINT = 0x80; // TWI Interrupt Flag
@@ -45,7 +45,7 @@ public class AvrTwi
     // Slave transmit states
     const int STATUS_SLAVE_SLAR_ACK = 0xA8;      // SLA+R received, ACK returned
 
-    public static readonly AvrTwiConfig TwiConfig = new()
+    public static readonly TwiConfig TwiConfig = new()
     {
         TwiInterrupt = 0x30,
 
@@ -58,10 +58,10 @@ public class AvrTwi
     };
 
     private readonly Cpu _cpu;
-    private readonly AvrTwiConfig _config;
+    private readonly TwiConfig _config;
     private readonly uint _freqHz;
 
-    private readonly AvrInterruptConfig _twi;
+    private readonly InterruptConfig _twi;
 
     private bool _busy = false;
 
@@ -148,7 +148,7 @@ public class AvrTwi
     /// </summary>
     public event Action<byte>? SlaveAddressChanged;
 
-    public AvrTwi(Cpu cpu, AvrTwiConfig config, uint freqHz)
+    public TwiPeripheral(Cpu cpu, TwiConfig config, uint freqHz)
     {
         _cpu = cpu;
         _config = config;
@@ -156,7 +156,7 @@ public class AvrTwi
 
         EventHandler = new NoopTwiEventHandler(this);
 
-        _twi = new AvrInterruptConfig(
+        _twi = new InterruptConfig(
             address: _config.TwiInterrupt,
             flagRegister: _config.TWCR,
             flagMask: TWCR_TWINT,
@@ -388,7 +388,7 @@ public class AvrTwi
     }
 }
 
-public class NoopTwiEventHandler(AvrTwi twi) : ITwiEventHandler
+public class NoopTwiEventHandler(TwiPeripheral twi) : ITwiEventHandler
 {
     public void Start(bool repeated)
     {
@@ -417,7 +417,7 @@ public class NoopTwiEventHandler(AvrTwi twi) : ITwiEventHandler
     }
 }
 
-public struct AvrTwiConfig
+public struct TwiConfig
 {
     public byte TwiInterrupt { get; init; }
 

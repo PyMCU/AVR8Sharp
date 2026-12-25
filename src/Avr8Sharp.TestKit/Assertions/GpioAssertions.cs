@@ -6,19 +6,19 @@ using FluentAssertions.Primitives;
 namespace Avr8Sharp.TestKit.Assertions;
 
 /// <summary>
-/// FluentAssertions assertion class for <see cref="AvrIoPort"/> state inspection.
+/// FluentAssertions assertion class for <see cref="GpioPort"/> state inspection.
 /// Obtain via <c>portB.Should()</c>.
 /// </summary>
-public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAssertions>
+public class GpioAssertions : ReferenceTypeAssertions<GpioPort, GpioAssertions>
 {
-    public AvrGpioAssertions(AvrIoPort port) : base(port) { }
+    public GpioAssertions(GpioPort port) : base(port) { }
 
     protected override string Identifier => "GPIO port";
 
     // ── Single-pin assertions ─────────────────────────────────────────────────
 
     /// <summary>Asserts that pin <paramref name="pin"/> is driven <c>High</c> (output).</summary>
-    public AndConstraint<AvrGpioAssertions> HavePinHigh(
+    public AndConstraint<GpioAssertions> HavePinHigh(
         int pin, string because = "", params object[] becauseArgs)
     {
         var state = Subject.GetPinState((byte)pin);
@@ -29,11 +29,11 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
                 "Expected pin {0} to be High{reason}, but its state was {1}.",
                 pin, state);
 
-        return new AndConstraint<AvrGpioAssertions>(this);
+        return new AndConstraint<GpioAssertions>(this);
     }
 
     /// <summary>Asserts that pin <paramref name="pin"/> is driven <c>Low</c> (output).</summary>
-    public AndConstraint<AvrGpioAssertions> HavePinLow(
+    public AndConstraint<GpioAssertions> HavePinLow(
         int pin, string because = "", params object[] becauseArgs)
     {
         var state = Subject.GetPinState((byte)pin);
@@ -44,11 +44,11 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
                 "Expected pin {0} to be Low{reason}, but its state was {1}.",
                 pin, state);
 
-        return new AndConstraint<AvrGpioAssertions>(this);
+        return new AndConstraint<GpioAssertions>(this);
     }
 
     /// <summary>Asserts that pin <paramref name="pin"/> is configured as input (floating).</summary>
-    public AndConstraint<AvrGpioAssertions> HavePinInput(
+    public AndConstraint<GpioAssertions> HavePinInput(
         int pin, string because = "", params object[] becauseArgs)
     {
         var state = Subject.GetPinState((byte)pin);
@@ -59,11 +59,11 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
                 "Expected pin {0} to be Input{reason}, but its state was {1}.",
                 pin, state);
 
-        return new AndConstraint<AvrGpioAssertions>(this);
+        return new AndConstraint<GpioAssertions>(this);
     }
 
     /// <summary>Asserts that pin <paramref name="pin"/> is configured as input with pull-up enabled.</summary>
-    public AndConstraint<AvrGpioAssertions> HavePinInputPullup(
+    public AndConstraint<GpioAssertions> HavePinInputPullup(
         int pin, string because = "", params object[] becauseArgs)
     {
         var state = Subject.GetPinState((byte)pin);
@@ -74,11 +74,11 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
                 "Expected pin {0} to be InputPullup{reason}, but its state was {1}.",
                 pin, state);
 
-        return new AndConstraint<AvrGpioAssertions>(this);
+        return new AndConstraint<GpioAssertions>(this);
     }
 
     /// <summary>Asserts that pin <paramref name="pin"/> has the given <paramref name="expected"/> state.</summary>
-    public AndConstraint<AvrGpioAssertions> HavePinState(
+    public AndConstraint<GpioAssertions> HavePinState(
         int pin, PinState expected, string because = "", params object[] becauseArgs)
     {
         var state = Subject.GetPinState((byte)pin);
@@ -89,7 +89,7 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
                 "Expected pin {0} to have state {1}{reason}, but found {2}.",
                 pin, expected, state);
 
-        return new AndConstraint<AvrGpioAssertions>(this);
+        return new AndConstraint<GpioAssertions>(this);
     }
 
     // ── Multi-pin assertions ──────────────────────────────────────────────────
@@ -98,7 +98,7 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
     /// Asserts that every pin in <paramref name="pins"/> is driven <c>High</c>.
     /// All failures are reported in a single assertion scope.
     /// </summary>
-    public AndConstraint<AvrGpioAssertions> HavePinsHigh(
+    public AndConstraint<GpioAssertions> HavePinsHigh(
         IEnumerable<int> pins, string because = "", params object[] becauseArgs)
     {
         using var scope = new AssertionScope();
@@ -113,14 +113,14 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
                 .FailWith("Expected pin {0} to be High{reason}, but its state was {1}.", pin, state);
         }
 
-        return new AndConstraint<AvrGpioAssertions>(this);
+        return new AndConstraint<GpioAssertions>(this);
     }
 
     /// <summary>
     /// Asserts that every pin in <paramref name="pins"/> is driven <c>Low</c>.
     /// All failures are reported in a single assertion scope.
     /// </summary>
-    public AndConstraint<AvrGpioAssertions> HavePinsLow(
+    public AndConstraint<GpioAssertions> HavePinsLow(
         IEnumerable<int> pins, string because = "", params object[] becauseArgs)
     {
         using var scope = new AssertionScope();
@@ -135,7 +135,7 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
                 .FailWith("Expected pin {0} to be Low{reason}, but its state was {1}.", pin, state);
         }
 
-        return new AndConstraint<AvrGpioAssertions>(this);
+        return new AndConstraint<GpioAssertions>(this);
     }
 
     // ── Port-wide assertions ──────────────────────────────────────────────────
@@ -144,7 +144,7 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
     /// Asserts the bitmask of output-pins that are currently driven <c>High</c>.
     /// Only output pins (DDR bit = 1) are considered; input pins are treated as 0.
     /// </summary>
-    public AndConstraint<AvrGpioAssertions> HaveOutputValue(
+    public AndConstraint<GpioAssertions> HaveOutputValue(
         byte expected, string because = "", params object[] becauseArgs)
     {
         byte actual = 0;
@@ -161,6 +161,6 @@ public class AvrGpioAssertions : ReferenceTypeAssertions<AvrIoPort, AvrGpioAsser
                 "Expected port output value to be 0x{0:X2} (0b{0:B8}){reason}, but found 0x{1:X2} (0b{1:B8}).",
                 expected, actual);
 
-        return new AndConstraint<AvrGpioAssertions>(this);
+        return new AndConstraint<GpioAssertions>(this);
     }
 }

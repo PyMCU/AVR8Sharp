@@ -132,13 +132,13 @@ public static class Program
         var runner = AvrBuilder.Create()
             .SetSpeed(Speed)
             .SetHex(hex)
-            .AddGpioPort(AvrIoPort.PortBConfig, out _)
-            .AddGpioPort(AvrIoPort.PortCConfig, out _)
-            .AddGpioPort(AvrIoPort.PortDConfig, out _)
-            .AddUsart(AvrUsart.Usart0Config, out _)
-            .AddTimer(AvrTimer.Timer0Config, out _)
-            .AddTimer(AvrTimer.Timer1Config, out _)
-            .AddTimer(AvrTimer.Timer2Config, out _)
+            .AddGpioPort(GpioPort.PortBConfig, out _)
+            .AddGpioPort(GpioPort.PortCConfig, out _)
+            .AddGpioPort(GpioPort.PortDConfig, out _)
+            .AddUsart(UsartPeripheral.Usart0Config, out _)
+            .AddTimer(TimerPeripheral.Timer0Config, out _)
+            .AddTimer(TimerPeripheral.Timer1Config, out _)
+            .AddTimer(TimerPeripheral.Timer2Config, out _)
             .Build();
         return runner.Cpu;
     }

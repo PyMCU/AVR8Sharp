@@ -5,19 +5,19 @@ using FluentAssertions.Primitives;
 namespace Avr8Sharp.TestKit.Assertions;
 
 /// <summary>
-/// FluentAssertions assertion class for <see cref="AvrMemoryView"/> (SRAM / register space).
+/// FluentAssertions assertion class for <see cref="MemoryView"/> (SRAM / register space).
 /// Obtain via <c>sim.Memory.Should()</c>.
 /// </summary>
-public class AvrMemoryAssertions : ReferenceTypeAssertions<AvrMemoryView, AvrMemoryAssertions>
+public class MemoryAssertions : ReferenceTypeAssertions<MemoryView, MemoryAssertions>
 {
-    public AvrMemoryAssertions(AvrMemoryView memory) : base(memory) { }
+    public MemoryAssertions(MemoryView memory) : base(memory) { }
 
     protected override string Identifier => "memory";
 
     // ── Byte assertions ───────────────────────────────────────────────────────
 
     /// <summary>Asserts that the byte at <paramref name="address"/> equals <paramref name="expected"/>.</summary>
-    public AndConstraint<AvrMemoryAssertions> HaveByteAt(
+    public AndConstraint<MemoryAssertions> HaveByteAt(
         int address, byte expected, string because = "", params object[] becauseArgs)
     {
         var actual = Subject[address];
@@ -28,7 +28,7 @@ public class AvrMemoryAssertions : ReferenceTypeAssertions<AvrMemoryView, AvrMem
                 "Expected memory[0x{0:X4}] to be 0x{1:X2} ({1}){reason}, but found 0x{2:X2} ({2}).",
                 address, expected, actual);
 
-        return new AndConstraint<AvrMemoryAssertions>(this);
+        return new AndConstraint<MemoryAssertions>(this);
     }
 
     // ── Word assertions ───────────────────────────────────────────────────────
@@ -36,7 +36,7 @@ public class AvrMemoryAssertions : ReferenceTypeAssertions<AvrMemoryView, AvrMem
     /// <summary>
     /// Asserts that the 16-bit little-endian word at <paramref name="address"/> equals <paramref name="expected"/>.
     /// </summary>
-    public AndConstraint<AvrMemoryAssertions> HaveWordAt(
+    public AndConstraint<MemoryAssertions> HaveWordAt(
         int address, ushort expected, string because = "", params object[] becauseArgs)
     {
         var actual = Subject.ReadUInt16LE(address);
@@ -47,13 +47,13 @@ public class AvrMemoryAssertions : ReferenceTypeAssertions<AvrMemoryView, AvrMem
                 "Expected memory word (LE) at 0x{0:X4} to be 0x{1:X4} ({1}){reason}, but found 0x{2:X4} ({2}).",
                 address, expected, actual);
 
-        return new AndConstraint<AvrMemoryAssertions>(this);
+        return new AndConstraint<MemoryAssertions>(this);
     }
 
     /// <summary>
     /// Asserts that the 16-bit big-endian word at <paramref name="address"/> equals <paramref name="expected"/>.
     /// </summary>
-    public AndConstraint<AvrMemoryAssertions> HaveWordBEAt(
+    public AndConstraint<MemoryAssertions> HaveWordBEAt(
         int address, ushort expected, string because = "", params object[] becauseArgs)
     {
         var actual = Subject.ReadUInt16BE(address);
@@ -64,7 +64,7 @@ public class AvrMemoryAssertions : ReferenceTypeAssertions<AvrMemoryView, AvrMem
                 "Expected memory word (BE) at 0x{0:X4} to be 0x{1:X4} ({1}){reason}, but found 0x{2:X4} ({2}).",
                 address, expected, actual);
 
-        return new AndConstraint<AvrMemoryAssertions>(this);
+        return new AndConstraint<MemoryAssertions>(this);
     }
 
     // ── Block assertions ──────────────────────────────────────────────────────
@@ -72,7 +72,7 @@ public class AvrMemoryAssertions : ReferenceTypeAssertions<AvrMemoryView, AvrMem
     /// <summary>
     /// Asserts that the bytes at <paramref name="address"/> match <paramref name="expected"/> exactly.
     /// </summary>
-    public AndConstraint<AvrMemoryAssertions> HaveBytesAt(
+    public AndConstraint<MemoryAssertions> HaveBytesAt(
         int address, byte[] expected, string because = "", params object[] becauseArgs)
     {
         var memory = Subject.Data;
@@ -100,6 +100,6 @@ public class AvrMemoryAssertions : ReferenceTypeAssertions<AvrMemoryView, AvrMem
                 isMatch ? string.Empty : string.Join(", ", expected.Select(b => $"0x{b:X2}")),
                 isMatch ? string.Empty : string.Join(", ", actual.ToArray().Select(b => $"0x{b:X2}")));
 
-        return new AndConstraint<AvrMemoryAssertions>(this);
+        return new AndConstraint<MemoryAssertions>(this);
     }
 }

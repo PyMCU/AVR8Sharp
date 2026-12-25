@@ -34,33 +34,33 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
 
     // ── ATmega2560 Timer interrupt vectors (JMP/4-byte vectors) ──────────────
     // ATmega2560 uses 4-byte JMP entries; vector N sits at byte address (N-1)×4.
-    // Interrupt addresses are WORD indices (byte_address / 2) because DoAvrInterrupt
+    // Interrupt addresses are WORD indices (byte_address / 2) because DoInterrupt
     // sets cpu.Pc = address directly and Pc is a word index into ProgramMemory[].
 
-    private static readonly AvrTimerConfig Mega2560Timer0Config =
-        AvrTimer.Timer0Config.CreateNew(
+    private static readonly TimerConfig Mega2560Timer0Config =
+        TimerPeripheral.Timer0Config.CreateNew(
             comparatorAInterrupt: 0x2A,   // vector 22 — word addr (byte 0x54)
             comparatorBInterrupt: 0x2C,   // vector 23 — word addr (byte 0x58)
             overflowInterrupt:    0x2E);  // vector 24 — word addr (byte 0x5C)
 
-    private static readonly AvrTimerConfig Mega2560Timer1Config =
-        AvrTimer.Timer1Config.CreateNew(
+    private static readonly TimerConfig Mega2560Timer1Config =
+        TimerPeripheral.Timer1Config.CreateNew(
             captureInterrupt:     0x20,   // vector 17 — word addr (byte 0x40)
             comparatorAInterrupt: 0x22,   // vector 18 — word addr (byte 0x44)
             comparatorBInterrupt: 0x24,   // vector 19 — word addr (byte 0x48)
             comparatorCInterrupt: 0x26,   // vector 20 — word addr (byte 0x4C)
             overflowInterrupt:    0x28);  // vector 21 — word addr (byte 0x50)
 
-    private static readonly AvrTimerConfig Mega2560Timer2Config =
-        AvrTimer.Timer2Config.CreateNew(
+    private static readonly TimerConfig Mega2560Timer2Config =
+        TimerPeripheral.Timer2Config.CreateNew(
             comparatorAInterrupt: 0x1A,   // vector 14 — word addr (byte 0x34)
             comparatorBInterrupt: 0x1C,   // vector 15 — word addr (byte 0x38)
             overflowInterrupt:    0x1E);  // vector 16 — word addr (byte 0x3C)
 
     // Timer 3 — 16-bit, registers 0x90–0x9C, TIMSK3 0x71, TIFR3 0x38
-    private static readonly AvrTimerConfig Mega2560Timer3Config = new AvrTimerConfig(
+    private static readonly TimerConfig Mega2560Timer3Config = new TimerConfig(
         bits:                 16,
-        dividers:             AvrTimer.Timer01Dividers,
+        dividers:             TimerPeripheral.Timer01Dividers,
         captureInterrupt:     0x3E,   // vector 32 — word addr (byte 0x7C)
         comparatorAInterrupt: 0x40,   // vector 33 — word addr (byte 0x80)
         comparatorBInterrupt: 0x42,   // vector 34 — word addr (byte 0x84)
@@ -69,17 +69,17 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         tccra: 0x90, tccrb: 0x91, tccrc: 0x92,
         tcnt:  0x94, ocra:  0x98, ocrb: 0x9A, ocrc: 0x9C, icr: 0x96,
         timsk: 0x71, tifr:  0x38,
-        comparatorPortA: AvrIoPort.PortEConfig.PORT, comparatorPinA: 3,
-        comparatorPortB: AvrIoPort.PortEConfig.PORT, comparatorPinB: 4,
-        comparatorPortC: AvrIoPort.PortEConfig.PORT, comparatorPinC: 5,
-        externalClockPort: AvrIoPort.PortEConfig.PORT, externalClockPin: 6,
+        comparatorPortA: GpioPort.PortEConfig.PORT, comparatorPinA: 3,
+        comparatorPortB: GpioPort.PortEConfig.PORT, comparatorPinB: 4,
+        comparatorPortC: GpioPort.PortEConfig.PORT, comparatorPinC: 5,
+        externalClockPort: GpioPort.PortEConfig.PORT, externalClockPin: 6,
         tov: 1, ocfa: 2, ocfb: 4, ocfc: 8,
         toie: 1, ociea: 2, ocieb: 4, ociec: 8);
 
     // Timer 4 — 16-bit, registers 0xA0–0xAC, TIMSK4 0x72, TIFR4 0x39
-    private static readonly AvrTimerConfig Mega2560Timer4Config = new AvrTimerConfig(
+    private static readonly TimerConfig Mega2560Timer4Config = new TimerConfig(
         bits:                 16,
-        dividers:             AvrTimer.Timer01Dividers,
+        dividers:             TimerPeripheral.Timer01Dividers,
         captureInterrupt:     0x52,   // vector 42 — word addr (byte 0xA4)
         comparatorAInterrupt: 0x54,   // vector 43 — word addr (byte 0xA8)
         comparatorBInterrupt: 0x56,   // vector 44 — word addr (byte 0xAC)
@@ -88,17 +88,17 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         tccra: 0xA0, tccrb: 0xA1, tccrc: 0xA2,
         tcnt:  0xA4, ocra:  0xA8, ocrb: 0xAA, ocrc: 0xAC, icr: 0xA6,
         timsk: 0x72, tifr:  0x39,
-        comparatorPortA: AvrIoPort.PortHConfig.PORT, comparatorPinA: 3,
-        comparatorPortB: AvrIoPort.PortHConfig.PORT, comparatorPinB: 4,
-        comparatorPortC: AvrIoPort.PortHConfig.PORT, comparatorPinC: 5,
-        externalClockPort: AvrIoPort.PortHConfig.PORT, externalClockPin: 3,
+        comparatorPortA: GpioPort.PortHConfig.PORT, comparatorPinA: 3,
+        comparatorPortB: GpioPort.PortHConfig.PORT, comparatorPinB: 4,
+        comparatorPortC: GpioPort.PortHConfig.PORT, comparatorPinC: 5,
+        externalClockPort: GpioPort.PortHConfig.PORT, externalClockPin: 3,
         tov: 1, ocfa: 2, ocfb: 4, ocfc: 8,
         toie: 1, ociea: 2, ocieb: 4, ociec: 8);
 
     // Timer 5 — 16-bit, registers 0x120–0x12D, TIMSK5 0x73, TIFR5 0x3A
-    private static readonly AvrTimerConfig Mega2560Timer5Config = new AvrTimerConfig(
+    private static readonly TimerConfig Mega2560Timer5Config = new TimerConfig(
         bits:                 16,
-        dividers:             AvrTimer.Timer01Dividers,
+        dividers:             TimerPeripheral.Timer01Dividers,
         captureInterrupt:     0x5C,   // vector 47 — word addr (byte 0xB8)
         comparatorAInterrupt: 0x5E,   // vector 48 — word addr (byte 0xBC)
         comparatorBInterrupt: 0x60,   // vector 49 — word addr (byte 0xC0)
@@ -108,16 +108,16 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         tcnt:  0x124, icr:   0x126,
         ocra:  0x128, ocrb:  0x12A, ocrc: 0x12C,
         timsk: 0x73,  tifr:  0x3A,
-        comparatorPortA: AvrIoPort.PortLConfig.PORT, comparatorPinA: 3,
-        comparatorPortB: AvrIoPort.PortLConfig.PORT, comparatorPinB: 4,
-        comparatorPortC: AvrIoPort.PortLConfig.PORT, comparatorPinC: 5,
-        externalClockPort: AvrIoPort.PortLConfig.PORT, externalClockPin: 2,
+        comparatorPortA: GpioPort.PortLConfig.PORT, comparatorPinA: 3,
+        comparatorPortB: GpioPort.PortLConfig.PORT, comparatorPinB: 4,
+        comparatorPortC: GpioPort.PortLConfig.PORT, comparatorPinC: 5,
+        externalClockPort: GpioPort.PortLConfig.PORT, externalClockPin: 2,
         tov: 1, ocfa: 2, ocfb: 4, ocfc: 8,
         toie: 1, ociea: 2, ocieb: 4, ociec: 8,
         icf: 0x20, icie: 0x20);
 
     // USART0 — same I/O registers as ATmega328P (0xC0–0xC6) but different interrupt vectors
-    private static readonly AvrUsartConfig Mega2560Usart0Config = new AvrUsartConfig
+    private static readonly UsartConfig Mega2560Usart0Config = new UsartConfig
     {
         RxCompleteInterrupt        = 0x32,  // Vector 26 — byte addr 0x0064
         DataRegisterEmptyInterrupt = 0x34,  // Vector 27
@@ -127,7 +127,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
     };
 
     // USART1 — registers 0xC8–0xCE
-    private static readonly AvrUsartConfig Mega2560Usart1Config = new AvrUsartConfig
+    private static readonly UsartConfig Mega2560Usart1Config = new UsartConfig
     {
         RxCompleteInterrupt        = 0x48,  // Vector 37
         DataRegisterEmptyInterrupt = 0x4A,  // Vector 38
@@ -137,7 +137,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
     };
 
     // USART2 — registers 0xD0–0xD6
-    private static readonly AvrUsartConfig Mega2560Usart2Config = new AvrUsartConfig
+    private static readonly UsartConfig Mega2560Usart2Config = new UsartConfig
     {
         RxCompleteInterrupt        = 0x66,  // Vector 52 — word addr (byte 0xCC)
         DataRegisterEmptyInterrupt = 0x68,  // Vector 53 — word addr (byte 0xD0)
@@ -147,7 +147,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
     };
 
     // USART3 — registers 0x130–0x136
-    private static readonly AvrUsartConfig Mega2560Usart3Config = new AvrUsartConfig
+    private static readonly UsartConfig Mega2560Usart3Config = new UsartConfig
     {
         RxCompleteInterrupt        = 0x6C,  // Vector 55
         DataRegisterEmptyInterrupt = 0x6E,  // Vector 56
@@ -159,27 +159,27 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
     // EEPROM — same I/O register addresses as ATmega328P; interrupt vector differs
     // ATmega2560 EE_READY: avr-libc vect_num 30 → word addr 30×2 = 0x3C (byte 0x78).
     // (0x3A is the ADC vector, vect_num 29 — do not confuse the two.)
-    private static readonly AvrEepromConfig Mega2560EepromConfig = new AvrEepromConfig(
+    private static readonly EepromConfig Mega2560EepromConfig = new EepromConfig(
         eepromReadyInterrupt: 0x3C,
         eecr: 0x3F, eedr: 0x40, eearl: 0x41, eearh: 0x42,
         eraseCycles: 28800, writeCycles: 28800, atomicCycles: 54400);
 
     // SPI — same I/O registers as ATmega328P (0x4C-0x4E); SPI STC is avr-libc vector 24 -> word 0x30
-    private static readonly AvrSpiConfig Mega2560SpiConfig = new AvrSpiConfig
+    private static readonly SpiConfig Mega2560SpiConfig = new SpiConfig
     {
         SpiInterrupt = 0x30,
         SPCR = 0x4c, SPSR = 0x4d, SPDR = 0x4e,
     };
 
     // TWI — same I/O registers as ATmega328P (0xB8-0xBD); TWI is avr-libc vector 39 -> word 0x4E
-    private static readonly AvrTwiConfig Mega2560TwiConfig = new()
+    private static readonly TwiConfig Mega2560TwiConfig = new()
     {
         TwiInterrupt = 0x4e,
         TWBR = 0xb8, TWSR = 0xb9, TWAR = 0xba, TWDR = 0xbb, TWCR = 0xbc, TWAMR = 0xbd,
     };
 
     // Watchdog — MCUSR 0x54 and WDTCSR 0x60 as on the ATmega328P; WDT is avr-libc vector 12 -> word 0x18
-    private static readonly AvrWatchdogConfig Mega2560WatchdogConfig = new AvrWatchdogConfig
+    private static readonly WatchdogConfig Mega2560WatchdogConfig = new WatchdogConfig
     {
         WatchdogInterrupt = 0x18,
         MCUSR = 0x54,
@@ -188,41 +188,41 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
 
     // ── GPIO ports ────────────────────────────────────────────────────────────
     /// <summary>Port A — digital pins 22–29.</summary>
-    public AvrIoPort PortA { get; }
+    public GpioPort PortA { get; }
     /// <summary>Port B — digital pins 10–13, 50–53 (SPI).</summary>
-    public AvrIoPort PortB { get; }
+    public GpioPort PortB { get; }
     /// <summary>Port C — digital pins 30–37.</summary>
-    public AvrIoPort PortC { get; }
+    public GpioPort PortC { get; }
     /// <summary>Port D — digital pins 18–21 (USART1/3), external interrupts.</summary>
-    public AvrIoPort PortD { get; }
+    public GpioPort PortD { get; }
     /// <summary>Port E — digital pins 0–3 (USART0, PWM).</summary>
-    public AvrIoPort PortE { get; }
+    public GpioPort PortE { get; }
     /// <summary>Port F — analog pins A0–A7.</summary>
-    public AvrIoPort PortF { get; }
+    public GpioPort PortF { get; }
     /// <summary>Port G — digital pins 39–41.</summary>
-    public AvrIoPort PortG { get; }
+    public GpioPort PortG { get; }
     /// <summary>Port H — digital pins 6–9, 16–17 (USART2, PWM).</summary>
-    public AvrIoPort PortH { get; }
+    public GpioPort PortH { get; }
     /// <summary>Port J — digital pins 14–15 (USART3).</summary>
-    public AvrIoPort PortJ { get; }
+    public GpioPort PortJ { get; }
     /// <summary>Port K — analog pins A8–A15.</summary>
-    public AvrIoPort PortK { get; }
+    public GpioPort PortK { get; }
     /// <summary>Port L — digital pins 42–49 (PWM).</summary>
-    public AvrIoPort PortL { get; }
+    public GpioPort PortL { get; }
 
     // ── Timers ────────────────────────────────────────────────────────────────
     /// <summary>Timer 0 — 8-bit, configured with ATmega2560 interrupt vectors.</summary>
-    public AvrTimer Timer0 { get; }
+    public TimerPeripheral Timer0 { get; }
     /// <summary>Timer 1 — 16-bit (with OC1C), configured with ATmega2560 interrupt vectors.</summary>
-    public AvrTimer Timer1 { get; }
+    public TimerPeripheral Timer1 { get; }
     /// <summary>Timer 2 — 8-bit async, configured with ATmega2560 interrupt vectors.</summary>
-    public AvrTimer Timer2 { get; }
+    public TimerPeripheral Timer2 { get; }
     /// <summary>Timer 3 — 16-bit, OC3A/B/C on Port E pins 3/4/5.</summary>
-    public AvrTimer Timer3 { get; }
+    public TimerPeripheral Timer3 { get; }
     /// <summary>Timer 4 — 16-bit, OC4A/B/C on Port H pins 3/4/5.</summary>
-    public AvrTimer Timer4 { get; }
+    public TimerPeripheral Timer4 { get; }
     /// <summary>Timer 5 — 16-bit, OC5A/B/C on Port L pins 3/4/5.</summary>
-    public AvrTimer Timer5 { get; }
+    public TimerPeripheral Timer5 { get; }
 
     // ── USART ─────────────────────────────────────────────────────────────────
     /// <summary>Captures USART0 output (TX = PE1, "Serial" in Arduino IDE).</summary>
@@ -236,24 +236,24 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
 
     // ── EEPROM ────────────────────────────────────────────────────────────────
     /// <summary>ATmega2560 internal EEPROM — 4096 bytes, volatile (in-memory backend).</summary>
-    public AvrEeprom Eeprom { get; }
+    public EepromPeripheral Eeprom { get; }
 
     // ── SPI / TWI / ADC / watchdog ────────────────────────────────────────────
     /// <summary>SPI peripheral (MOSI = PB2, MISO = PB3, SCK = PB1). Transfers are answered by <see cref="SpiBus"/>.</summary>
-    public AvrSpi Spi { get; }
+    public SpiPeripheral Spi { get; }
     /// <summary>Scripted SPI slave: records MOSI bytes, answers with queued responses or 0xFF.</summary>
     public SpiDeviceStub SpiBus { get; }
     /// <summary>TWI (I²C) peripheral (SCL = PD0, SDA = PD1). Transactions are answered by <see cref="TwiBus"/>.</summary>
-    public AvrTwi Twi { get; }
+    public TwiPeripheral Twi { get; }
     /// <summary>Scripted I²C slave; NACKs every address until one is added to <see cref="TwiDeviceStub.Addresses"/>.</summary>
     public TwiDeviceStub TwiBus { get; }
     /// <summary>
     /// 10-bit ADC with 16 single-ended channels (A0-A15; channels 8-15 via MUX5), the 1.1 V bandgap
-    /// and GND. Differential inputs are not modelled. Channels read 0 V until set via <see cref="AvrAdc.ChannelValues"/>.
+    /// and GND. Differential inputs are not modelled. Channels read 0 V until set via <see cref="AdcPeripheral.ChannelValues"/>.
     /// </summary>
-    public AvrAdc Adc { get; }
+    public AdcPeripheral Adc { get; }
     /// <summary>Watchdog timer. It also owns MCUSR, which reads PORF (0x01) after construction.</summary>
-    public AvrWatchdog Watchdog { get; }
+    public WatchdogPeripheral Watchdog { get; }
 
     public ArduinoMegaSimulation() : base(Flash, Sram)
     {
@@ -263,17 +263,17 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         // PUSH/CALL below it has overflowed the stack into the I/O/register space.
         Cpu.StackLowLimit = 0x200;
 
-        AddGpio(AvrIoPort.PortAConfig, out var pA); PortA = pA;
-        AddGpio(AvrIoPort.PortBConfig, out var pB); PortB = pB;
-        AddGpio(AvrIoPort.PortCConfig, out var pC); PortC = pC;
-        AddGpio(AvrIoPort.PortDConfig, out var pD); PortD = pD;
-        AddGpio(AvrIoPort.PortEConfig, out var pE); PortE = pE;
-        AddGpio(AvrIoPort.PortFConfig, out var pF); PortF = pF;
-        AddGpio(AvrIoPort.PortGConfig, out var pG); PortG = pG;
-        AddGpio(AvrIoPort.PortHConfig, out var pH); PortH = pH;
-        AddGpio(AvrIoPort.PortJConfig, out var pJ); PortJ = pJ;
-        AddGpio(AvrIoPort.PortKConfig, out var pK); PortK = pK;
-        AddGpio(AvrIoPort.PortLConfig, out var pL); PortL = pL;
+        AddGpio(GpioPort.PortAConfig, out var pA); PortA = pA;
+        AddGpio(GpioPort.PortBConfig, out var pB); PortB = pB;
+        AddGpio(GpioPort.PortCConfig, out var pC); PortC = pC;
+        AddGpio(GpioPort.PortDConfig, out var pD); PortD = pD;
+        AddGpio(GpioPort.PortEConfig, out var pE); PortE = pE;
+        AddGpio(GpioPort.PortFConfig, out var pF); PortF = pF;
+        AddGpio(GpioPort.PortGConfig, out var pG); PortG = pG;
+        AddGpio(GpioPort.PortHConfig, out var pH); PortH = pH;
+        AddGpio(GpioPort.PortJConfig, out var pJ); PortJ = pJ;
+        AddGpio(GpioPort.PortKConfig, out var pK); PortK = pK;
+        AddGpio(GpioPort.PortLConfig, out var pL); PortL = pL;
 
         AddTimer(Mega2560Timer0Config, out var t0); Timer0 = t0;
         AddTimer(Mega2560Timer1Config, out var t1); Timer1 = t1;
@@ -297,7 +297,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         TwiBus = new TwiDeviceStub(twi);
         twi.EventHandler = TwiBus;
 
-        AddAdc(AvrAdc.Atmega2560AdcConfig, out var adc); Adc = adc;
+        AddAdc(AdcPeripheral.Atmega2560AdcConfig, out var adc); Adc = adc;
 
         AddWatchdog(Mega2560WatchdogConfig, out var watchdog); Watchdog = watchdog;
     }

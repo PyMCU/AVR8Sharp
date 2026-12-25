@@ -2,7 +2,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrEeprom
+public class EepromPeripheral
 {
     public const byte EERE = 1 << 0;
     public const byte EEPE = 1 << 1;
@@ -12,7 +12,7 @@ public class AvrEeprom
     public const byte EEPM1 = 1 << 5;
     public const byte EECR_WRITE_MASK = EEPE | EEMPE | EERIE | EEPM0 | EEPM1;
 
-    public static readonly AvrEepromConfig EepromConfig = new AvrEepromConfig(
+    public static readonly EepromConfig EepromConfig = new EepromConfig(
         eepromReadyInterrupt: 0x2c,
         eecr: 0x3f,
         eedr: 0x40,
@@ -34,17 +34,17 @@ public class AvrEeprom
     private byte _pendingData;
     private bool _completionQueued;
     private readonly Action _completeWriteAction;
-    readonly AvrEepromConfig _config;
-    readonly AvrInterruptConfig _eer;
+    readonly EepromConfig _config;
+    readonly InterruptConfig _eer;
     readonly IEepromBackend _backend;
     readonly Cpu _cpu;
 
-    public AvrEeprom(Cpu cpu, IEepromBackend backend, AvrEepromConfig? config = null)
+    public EepromPeripheral(Cpu cpu, IEepromBackend backend, EepromConfig? config = null)
     {
         _cpu = cpu;
         _backend = backend;
         _config = config ?? EepromConfig;
-        _eer = new AvrInterruptConfig(
+        _eer = new InterruptConfig(
             address: _config.EepromReadyInterrupt,
             flagRegister: _config.EECR,
             flagMask: EEPE,
@@ -219,7 +219,7 @@ public class EepromMemoryBackend : IEepromBackend
     }
 }
 
-public class AvrEepromConfig(
+public class EepromConfig(
     byte eepromReadyInterrupt = 0,
     byte eecr = 0,
     byte eedr = 0,

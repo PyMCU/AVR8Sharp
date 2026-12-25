@@ -659,14 +659,14 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void BREAK(Cpu cpu, ushort opcode)
     {
-        AvrInterrupt.OnBreakpoint?.Invoke(cpu.Pc);
+        Interrupt.OnBreakpoint?.Invoke(cpu.Pc);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SLEEP(Cpu cpu, ushort opcode)
     {
         // Invoke OnSleep with SM2:SM1:SM0 bits from SMCR register (0x53), bits 3:1
-        AvrInterrupt.OnSleep?.Invoke((byte)((cpu._data[0x53] >> 1) & 0x07));
+        Interrupt.OnSleep?.Invoke((byte)((cpu._data[0x53] >> 1) & 0x07));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

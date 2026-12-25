@@ -41,15 +41,15 @@ public class Gpio : AvrTestBase
 	const int PC_INT_INT0 = 2;
 	const int PC_INT_PCINT0 = 6;
 
-	private AvrIoPort portB;
-	private AvrIoPort portC;
-	private AvrIoPort portD;
+	private GpioPort portB;
+	private GpioPort portC;
+	private GpioPort portD;
 
 	protected override void SetupPeripherals()
 	{
-		portB = new AvrIoPort (Cpu, AvrIoPort.PortBConfig);
-		portC = new AvrIoPort (Cpu, AvrIoPort.PortCConfig);
-		portD = new AvrIoPort (Cpu, AvrIoPort.PortDConfig);
+		portB = new GpioPort (Cpu, GpioPort.PortBConfig);
+		portC = new GpioPort (Cpu, GpioPort.PortCConfig);
+		portD = new GpioPort (Cpu, GpioPort.PortDConfig);
 	}
 
 
@@ -203,11 +203,11 @@ public class Gpio : AvrTestBase
 	[TestFixture]
 	public class PinState : AvrTestBase
 	{
-		private AvrIoPort portB;
+		private GpioPort portB;
 
 		protected override void SetupPeripherals()
 		{
-			portB = new AvrIoPort (Cpu, AvrIoPort.PortBConfig);
+			portB = new GpioPort (Cpu, GpioPort.PortBConfig);
 		}
 
 		[Test (Description = "Should return PinState.High when the pin set to output and HIGH")]
@@ -272,11 +272,11 @@ public class Gpio : AvrTestBase
 	[TestFixture]
 	public class SetPin : AvrTestBase
 	{
-		private AvrIoPort portB;
+		private GpioPort portB;
 
 		protected override void SetupPeripherals()
 		{
-			portB = new AvrIoPort (Cpu, AvrIoPort.PortBConfig);
+			portB = new GpioPort (Cpu, GpioPort.PortBConfig);
 		}
 
 		[Test (Description = "Should set the value of the given pin")]
@@ -309,11 +309,11 @@ public class Gpio : AvrTestBase
 	[TestFixture]
 	public class PinPullUp : AvrTestBase
 	{
-		private AvrIoPort portB;
+		private GpioPort portB;
 
 		protected override void SetupPeripherals()
 		{
-			portB = new AvrIoPort (Cpu, AvrIoPort.PortBConfig);
+			portB = new GpioPort (Cpu, GpioPort.PortBConfig);
 		}
 
 		[Test (Description = "A floating input with the pull-up enabled should read 1")]
@@ -378,11 +378,11 @@ public class Gpio : AvrTestBase
 	[TestFixture]
 	public class ExternalInterrupts : AvrTestBase
 	{
-		private AvrIoPort portD;
+		private GpioPort portD;
 
 		protected override void SetupPeripherals()
 		{
-			portD = new AvrIoPort (Cpu, AvrIoPort.PortDConfig);
+			portD = new GpioPort (Cpu, GpioPort.PortDConfig);
 		}
 
 		[Test (Description = "Should generate INT0 interrupt on rising edge")]
@@ -400,7 +400,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo (3)); // 3 cycles from DoAvrInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo (3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
 				Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0));
 			});
 			
@@ -425,7 +425,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo (3)); // 3 cycles from DoAvrInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo (3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
 				Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0));
 			});
 		}
@@ -467,7 +467,7 @@ public class Gpio : AvrTestBase
 			Cpu.Tick ();
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo (3)); // 3 cycles from DoAvrInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo (3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
 			});
 			
 			// Flag shouldn't be cleared, as the interrupt is sticky
@@ -482,11 +482,11 @@ public class Gpio : AvrTestBase
 	[TestFixture]
 	public class PinChangeInterrupts : AvrTestBase
 	{
-		private AvrIoPort portB;
+		private GpioPort portB;
 
 		protected override void SetupPeripherals()
 		{
-			portB = new AvrIoPort (Cpu, AvrIoPort.PortBConfig);
+			portB = new GpioPort (Cpu, GpioPort.PortBConfig);
 		}
 
 		[Test (Description = "Should generate a pin change interrupt when PB3 (PCINT3) goes high")]
@@ -503,7 +503,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_PCINT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoAvrInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
 				Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0));
 			});
 		}
@@ -524,7 +524,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_PCINT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoAvrInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
 				Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0));
 			});
 		}
@@ -546,13 +546,13 @@ public class Gpio : AvrTestBase
 	[TestFixture]
 	public class PcmskIsolation : AvrTestBase
 	{
-		private AvrIoPort portB;
-		private AvrIoPort portC;
+		private GpioPort portB;
+		private GpioPort portC;
 
 		protected override void SetupPeripherals()
 		{
-			portB = new AvrIoPort (Cpu, AvrIoPort.PortBConfig);
-			portC = new AvrIoPort (Cpu, AvrIoPort.PortCConfig);
+			portB = new GpioPort (Cpu, GpioPort.PortBConfig);
+			portC = new GpioPort (Cpu, GpioPort.PortCConfig);
 		}
 
 		// PCMSK addresses

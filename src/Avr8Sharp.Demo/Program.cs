@@ -174,13 +174,13 @@ void loop() {
 			.SetSpeed (16_000_000)
 			.SetWorkUnitCycles (1_000)
 			.SetHex (hex)
-			.AddGpioPort (AvrIoPort.PortBConfig, out var portB)
-			.AddGpioPort (AvrIoPort.PortCConfig, out _)
-			.AddGpioPort (AvrIoPort.PortDConfig, out _)
-			.AddUsart (AvrUsart.Usart0Config, out var usart)
-			.AddTimer (AvrTimer.Timer0Config, out _)
-			.AddTimer (AvrTimer.Timer1Config, out _)
-			.AddTimer (AvrTimer.Timer2Config, out _)
+			.AddGpioPort (GpioPort.PortBConfig, out var portB)
+			.AddGpioPort (GpioPort.PortCConfig, out _)
+			.AddGpioPort (GpioPort.PortDConfig, out _)
+			.AddUsart (UsartPeripheral.Usart0Config, out var usart)
+			.AddTimer (TimerPeripheral.Timer0Config, out _)
+			.AddTimer (TimerPeripheral.Timer1Config, out _)
+			.AddTimer (TimerPeripheral.Timer2Config, out _)
 			.Build ();
 		// Add a listener to the port B to print the state of pins 4 and 5
 		portB.AddListener ((newVal, prevVal) => {

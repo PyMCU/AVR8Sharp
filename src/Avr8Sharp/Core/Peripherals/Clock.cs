@@ -2,11 +2,11 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrClock
+public class ClockPeripheral
 {
     public const int CLKPCE = 128;
 
-    public static readonly AvrClockConfig ClockConfig = new AvrClockConfig(0x61);
+    public static readonly ClockConfig ClockConfig = new ClockConfig(0x61);
 
     // CLKPS3:0 → system clock division factor. Indices 0..8 are the datasheet-defined
     // factors 1,2,4,…,256 (ATmega328P Table 13-12). Indices 9..15 are marked "Reserved" by
@@ -52,7 +52,7 @@ public class AvrClock
         get { return (uint)(((double)_cpu.Cycles + _cyclesDelta) / Frequency * 1e3); }
     }
 
-    public AvrClock(Cpu cpu, uint baseFreqHz, AvrClockConfig clockConfig)
+    public ClockPeripheral(Cpu cpu, uint baseFreqHz, ClockConfig clockConfig)
     {
         _baseFreqHz = baseFreqHz;
         _cpu = cpu;
@@ -81,7 +81,7 @@ public class AvrClock
     }
 }
 
-public class AvrClockConfig(byte clkpr)
+public class ClockConfig(byte clkpr)
 {
     public readonly byte CLKPR = clkpr;
 }

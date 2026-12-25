@@ -1,6 +1,6 @@
 namespace AVR8Sharp.Core;
 
-public static class AvrInterrupt
+public static class Interrupt
 {
 	public static Action<int, uint>? OnInterruptDispatch { get; set; }
 
@@ -17,7 +17,7 @@ public static class AvrInterrupt
 	/// </summary>
 	public static Action<byte>? OnSleep { get; set; }
 
-	public static unsafe void DoAvrInterrupt (Cpu cpu, int address)
+	public static unsafe void DoInterrupt (Cpu cpu, int address)
 	{
 		OnInterruptDispatch?.Invoke(address, cpu.Pc);
 		var sp = cpu.GetReg16(93);

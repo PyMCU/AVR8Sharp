@@ -22,11 +22,11 @@ public class Watchdog : AvrTestBase
 
 	const int INT_WDT = 0xc;
 
-	private AvrWatchdog _watchdog;
+	private WatchdogPeripheral _watchdog;
 
 	protected override void SetupPeripherals()
 	{
-		_watchdog = new AvrWatchdog(Cpu, AvrWatchdog.WatchdogConfig, Clock);
+		_watchdog = new WatchdogPeripheral(Cpu, WatchdogPeripheral.WatchdogConfig, Clock);
 	}
 	
 	[Test(Description = "Should correctly calculate the prescaler from WDTCSR")]

@@ -9,7 +9,7 @@ namespace Avr8Sharp.Tests;
 /// <summary>
 /// The timer schedules its count clock event for the next timer clock on which something
 /// other than the counter changes, instead of for every clock. These tests hold that
-/// schedule against the per-clock one, which <see cref="AvrTimer.EagerScheduling"/> keeps
+/// schedule against the per-clock one, which <see cref="TimerPeripheral.EagerScheduling"/> keeps
 /// available: two CPUs that differ in nothing else get the same random sequence of
 /// instructions, register writes and reads, and have to stay equal after every step.
 /// </summary>
@@ -31,21 +31,21 @@ public class TimerLazyScheduling
 	private const int StepsPerSeed = 20_000;
 
 	// Timer 1 with the third compare channel the ATmega2560 timers have
-	private static readonly AvrTimerConfig Timer1WithChannelC = AvrTimer.Timer1Config.CreateNew (
+	private static readonly TimerConfig Timer1WithChannelC = TimerPeripheral.Timer1Config.CreateNew (
 		ocrc: 0x8c,
 		ocfc: 8,
 		ociec: 8,
 		comparatorCInterrupt: 0x22,
-		comparatorPortC: AvrIoPort.PortBConfig.PORT,
+		comparatorPortC: GpioPort.PortBConfig.PORT,
 		comparatorPinC: 3
 	);
 
-	private static readonly Dictionary<string, AvrTimerConfig[]> Boards = new () {
-		["Timer0"] = [AvrTimer.Timer0Config],
-		["Timer2"] = [AvrTimer.Timer2Config],
-		["Timer1"] = [AvrTimer.Timer1Config],
+	private static readonly Dictionary<string, TimerConfig[]> Boards = new () {
+		["Timer0"] = [TimerPeripheral.Timer0Config],
+		["Timer2"] = [TimerPeripheral.Timer2Config],
+		["Timer1"] = [TimerPeripheral.Timer1Config],
 		["Timer1 with channel C"] = [Timer1WithChannelC],
-		["Timer0 + Timer1 + Timer2"] = [AvrTimer.Timer0Config, AvrTimer.Timer1Config, AvrTimer.Timer2Config],
+		["Timer0 + Timer1 + Timer2"] = [TimerPeripheral.Timer0Config, TimerPeripheral.Timer1Config, TimerPeripheral.Timer2Config],
 	};
 
 	private static IEnumerable<TestCaseData> FuzzCases ()
@@ -81,18 +81,18 @@ public class TimerLazyScheduling
 		var events = new int[2];
 		var overflows = new int[2];
 		for (var eager = 0; eager < 2; eager++) {
-			var rig = new Rig ([AvrTimer.Timer0Config], eager == 1);
+			var rig = new Rig ([TimerPeripheral.Timer0Config], eager == 1);
 			var timer = rig.Timers[0];
-			rig.Cpu.WriteData (AvrTimer.Timer0Config.TCCRA, 0x03); // Fast PWM, as the Arduino core sets it up
-			rig.Cpu.WriteData (AvrTimer.Timer0Config.TCCRB, 0x03); // Prescaler 64
+			rig.Cpu.WriteData (TimerPeripheral.Timer0Config.TCCRA, 0x03); // Fast PWM, as the Arduino core sets it up
+			rig.Cpu.WriteData (TimerPeripheral.Timer0Config.TCCRB, 0x03); // Prescaler 64
 			rig.Step (0);
 
 			var before = timer.CountEvents;
 			for (var cycle = 0; cycle < periods * period; cycle++) {
 				rig.Step (0);
-				if ((rig.Cpu.Mmio.Data[AvrTimer.Timer0Config.TIFR] & AvrTimer.Timer0Config.TOV) == 0) continue;
+				if ((rig.Cpu.Mmio.Data[TimerPeripheral.Timer0Config.TIFR] & TimerPeripheral.Timer0Config.TOV) == 0) continue;
 				overflows[eager]++;
-				rig.Cpu.WriteData (AvrTimer.Timer0Config.TIFR, AvrTimer.Timer0Config.TOV);
+				rig.Cpu.WriteData (TimerPeripheral.Timer0Config.TIFR, TimerPeripheral.Timer0Config.TOV);
 			}
 
 			events[eager] = timer.CountEvents - before;
@@ -195,7 +195,7 @@ done:   RET
 	public void LazyEqualsEagerForFirmware ()
 	{
 		var firmware = new AsmProgram (Firmware).Compile ().Program;
-		var configs = new[] { AvrTimer.Timer0Config, AvrTimer.Timer1Config };
+		var configs = new[] { TimerPeripheral.Timer0Config, TimerPeripheral.Timer1Config };
 		var eager = new Rig (configs, true, firmware);
 		var lazy = new Rig (configs, false, firmware);
 
@@ -214,7 +214,7 @@ done:   RET
 		});
 	}
 
-	private static void Fuzz (AvrTimerConfig[] configs, int seed, int steps, bool readEveryStep, Coverage coverage)
+	private static void Fuzz (TimerConfig[] configs, int seed, int steps, bool readEveryStep, Coverage coverage)
 	{
 		var rng = new Random (seed);
 		var eager = new Rig (configs, true);
@@ -272,7 +272,7 @@ done:   RET
 			_ => 0,
 		};
 
-		public string Describe (AvrTimerConfig[] configs)
+		public string Describe (TimerConfig[] configs)
 		{
 			var c = configs[Timer];
 			return Kind switch {
@@ -295,7 +295,7 @@ done:   RET
 			};
 		}
 
-		private static string Name (int address, AvrTimerConfig[] configs)
+		private static string Name (int address, TimerConfig[] configs)
 		{
 			for (var i = 0; i < configs.Length; i++) {
 				var c = configs[i];
@@ -337,7 +337,7 @@ done:   RET
 			([30, 60, 150], (g, t) => new Op (OpKind.Write8, t, g.Config (t).TIFR, g.rng.Next (256))),
 			([30, 50, 100], (g, t) => new Op (OpKind.Write8, t, SREG, g.rng.Next (2) * 0x80)),
 			// Long enough to cross a period of an 8-bit timer at the slow prescalers too
-			([40, 40, 40], (g, _) => new Op (OpKind.Run, 0, g.rng.Next (20, 400), g.rng.Next (AvrTimer.MaxStep))),
+			([40, 40, 40], (g, _) => new Op (OpKind.Run, 0, g.rng.Next (20, 400), g.rng.Next (TimerPeripheral.MaxStep))),
 			([200, 300, 400], (_, t) => new Op (OpKind.ReadTcnt, t, 0, 0)),
 			([200, 200, 200], (g, t) => new Op (OpKind.ReadThenStep, t, g.rng.Next (1, 4), g.rng.Next (4))),
 			([20, 50, 100], (g, t) => new Op (OpKind.CaptureThenStep, t, g.rng.Next (1, 4), g.rng.Next (4))),
@@ -381,7 +381,7 @@ done:   RET
 
 			if (op.Instructions > 0 || op.Kind == OpKind.ResetCpu) Array.Clear (_tccrbWritten);
 			if (op.Kind == OpKind.Write8 && op.A == Config (op.Timer).TCCRB) _tccrbWritten[op.Timer] = true;
-			if (op.Kind == OpKind.ResetTimer) _resetApplied[op.Timer] = reference.Cpu.Cycles + 1024 + AvrTimer.MaxStep;
+			if (op.Kind == OpKind.ResetTimer) _resetApplied[op.Timer] = reference.Cpu.Cycles + 1024 + TimerPeripheral.MaxStep;
 			if (op.Kind == OpKind.ResetCpu) {
 				// Cpu.Reset() drops every clock event
 				Array.Clear (_resetApplied);
@@ -402,14 +402,14 @@ done:   RET
 			return Step ();
 		}
 
-		private AvrTimerConfig Config (int timer) => reference.Configs[timer];
+		private TimerConfig Config (int timer) => reference.Configs[timer];
 
 		// Mostly the 1 to 4 cycles of an instruction, now and then up to the longest step
 		// the lazy schedule is specified for
 		private Op Step ()
 		{
 			var roll = rng.Next (100);
-			return new Op (OpKind.Step, 0, roll < 70 ? rng.Next (4) : roll < 93 ? rng.Next (16) : roll < 97 ? rng.Next (AvrTimer.MaxStep) : AvrTimer.MaxStep - 1, 0);
+			return new Op (OpKind.Step, 0, roll < 70 ? rng.Next (4) : roll < 93 ? rng.Next (16) : roll < 97 ? rng.Next (TimerPeripheral.MaxStep) : TimerPeripheral.MaxStep - 1, 0);
 		}
 
 		// The fast prescalers come up more often: they are the ones that count
@@ -427,7 +427,7 @@ done:   RET
 		private Op LateWrite (int timer)
 		{
 			var config = Config (timer);
-			var mode = (config.Bits == 16 ? AvrTimer.WgmModes16Bits : AvrTimer.WgmModes8Bit)[reference.Timers[timer].WGM];
+			var mode = (config.Bits == 16 ? TimerPeripheral.WgmModes16Bits : TimerPeripheral.WgmModes8Bit)[reference.Timers[timer].WGM];
 			var op = rng.Next (mode.OCRUpdateMode == OcrUpdateMode.Immediate ? 3 : 6) switch {
 				0 => new Op (OpKind.Write8, timer, config.TIMSK, rng.Next (256) & rng.Next (256)),
 				1 => new Op (OpKind.Write8, timer, config.TIFR, rng.Next (256)),
@@ -440,7 +440,7 @@ done:   RET
 		}
 
 		// An edge on T0 or T1. Not on T0 while timer 0 drives OC0A or OC0B: they share port D
-		// with T0, and a count that changes them makes AvrIoPort.UpdatePinRegister call
+		// with T0, and a count that changes them makes GpioPort.UpdatePinRegister call
 		// the timer again for the same edge, whatever the schedule.
 		private Op Pin ()
 		{
@@ -468,7 +468,7 @@ done:   RET
 				3 => reference.Timers[timer].TOP + rng.Next (-2, 3),
 				4 or 5 => reference.Timers[timer].DebugTCNT + rng.Next (-3, 7),
 				// The shortest period that is scheduled lazily
-				6 => AvrTimer.MaxStep / Math.Max (divider, 1) + rng.Next (-1, 2),
+				6 => TimerPeripheral.MaxStep / Math.Max (divider, 1) + rng.Next (-1, 2),
 				7 or 8 or 9 => rng.Next (wide ? 0x240 : 0x100),
 				_ => rng.Next (max + 1),
 			};
@@ -483,9 +483,9 @@ done:   RET
 	private sealed class Rig
 	{
 		public readonly AvrCpu Cpu;
-		public readonly AvrTimerConfig[] Configs;
-		public readonly AvrTimer[] Timers;
-		public readonly AvrIoPort PortD;
+		public readonly TimerConfig[] Configs;
+		public readonly TimerPeripheral[] Timers;
+		public readonly GpioPort PortD;
 
 		// Every compare output change with its cycle, one list per pin: PB0..PB7, PD0..PD7
 		private readonly List<(ulong Cycle, PinOverrideMode Mode)>[] _pins = new List<(ulong, PinOverrideMode)>[16];
@@ -496,25 +496,25 @@ done:   RET
 
 		public int InterruptsTaken => _interrupts.Count;
 
-		public Rig (AvrTimerConfig[] configs, bool eager, byte[]? firmware = null)
+		public Rig (TimerConfig[] configs, bool eager, byte[]? firmware = null)
 		{
 			var program = new ushort[FlashWords];
 			Array.Fill (program, RETI, 0, (int)SledStart);
 			Cpu = firmware != null ? new AvrCpu (firmware, 256) : new AvrCpu (program, 256) { Pc = SledStart };
 			Configs = configs;
 
-			Watch (new AvrIoPort (Cpu, AvrIoPort.PortBConfig), 0);
-			PortD = Watch (new AvrIoPort (Cpu, AvrIoPort.PortDConfig), 8);
+			Watch (new GpioPort (Cpu, GpioPort.PortBConfig), 0);
+			PortD = Watch (new GpioPort (Cpu, GpioPort.PortDConfig), 8);
 			// Compare outputs drive their pins. The external clock inputs T0 and T1 are
 			// driven from outside, so they do not follow the pull-up PORTD sets.
 			Cpu.WriteData (DDRB, 0xff);
 			Cpu.WriteData (DDRD, 0xcf);
 			PortD.SetPinValue (4, false);
 			PortD.SetPinValue (5, false);
-			Timers = configs.Select (config => new AvrTimer (Cpu, config) { EagerScheduling = eager }).ToArray ();
+			Timers = configs.Select (config => new TimerPeripheral (Cpu, config) { EagerScheduling = eager }).ToArray ();
 		}
 
-		private AvrIoPort Watch (AvrIoPort port, int firstPin)
+		private GpioPort Watch (GpioPort port, int firstPin)
 		{
 			var apply = port.TimerOverridePin;
 			for (var pin = 0; pin < 8; pin++) _pins[firstPin + pin] = [];
@@ -672,7 +672,7 @@ done:   RET
 	/// Counts, per timer, the instructions that ran in each waveform generation mode, with
 	/// each clock select and with each compare output mode.
 	/// </summary>
-	private sealed class Coverage (AvrTimerConfig[] configs)
+	private sealed class Coverage (TimerConfig[] configs)
 	{
 		private const int Enough = 2000;
 

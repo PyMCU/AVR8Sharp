@@ -3,7 +3,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrUsart
+public class UsartPeripheral
 {
     const int UCSRA_RXC = 0x80; // USART Receive Complete
     const int UCSRA_TXC = 0x40; // USART Transmit Complete
@@ -37,7 +37,7 @@ public class AvrUsart
     const int UCSRC_UCPOL = 0x01; // Clock Polarity
 
 
-    public static readonly AvrUsartConfig Usart0Config = new AvrUsartConfig
+    public static readonly UsartConfig Usart0Config = new UsartConfig
     {
         RxCompleteInterrupt = 0x24,
         DataRegisterEmptyInterrupt = 0x26,
@@ -60,16 +60,16 @@ public class AvrUsart
     };
 
     private readonly Cpu _cpu;
-    private readonly AvrUsartConfig _config;
+    private readonly UsartConfig _config;
     private readonly uint _freqHz;
 
     private bool _rxBusyValue = false;
     private ushort _rxBuffer = 0;
     private readonly StringBuilder _lineBuffer = new StringBuilder();
 
-    private readonly AvrInterruptConfig _rxc;
-    private readonly AvrInterruptConfig _udre;
-    private readonly AvrInterruptConfig _txc;
+    private readonly InterruptConfig _rxc;
+    private readonly InterruptConfig _udre;
+    private readonly InterruptConfig _txc;
     
     private int _cachedCyclesPerChar;
     private int _cachedRxMask;
@@ -177,13 +177,13 @@ public class AvrUsart
         get { return (_cpu.Mmio.Data[_config.UCSRC] & UCSRC_UPM0) != 0; }
     }
 
-    public AvrUsart(Cpu cpu, AvrUsartConfig config, uint freqHz)
+    public UsartPeripheral(Cpu cpu, UsartConfig config, uint freqHz)
     {
         _cpu = cpu;
         _config = config;
         _freqHz = freqHz;
 
-        _rxc = new AvrInterruptConfig(
+        _rxc = new InterruptConfig(
             address: _config.RxCompleteInterrupt,
             flagRegister: _config.UCSRA,
             flagMask: UCSRA_RXC,
@@ -192,7 +192,7 @@ public class AvrUsart
             constant: true
         );
 
-        _udre = new AvrInterruptConfig(
+        _udre = new InterruptConfig(
             address: _config.DataRegisterEmptyInterrupt,
             flagRegister: _config.UCSRA,
             flagMask: UCSRA_UDRE,
@@ -200,7 +200,7 @@ public class AvrUsart
             enableMask: UCSRB_UDRIE
         );
 
-        _txc = new AvrInterruptConfig(
+        _txc = new InterruptConfig(
             address: _config.TxCompleteInterrupt,
             flagRegister: _config.UCSRA,
             flagMask: UCSRA_TXC,
@@ -408,7 +408,7 @@ public class AvrUsart
     }
 }
 
-public class AvrUsartConfig
+public class UsartConfig
 {
     public byte RxCompleteInterrupt { get; set; }
     public byte DataRegisterEmptyInterrupt { get; set; }

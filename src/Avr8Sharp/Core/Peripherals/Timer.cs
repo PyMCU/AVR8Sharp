@@ -2,7 +2,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrTimer
+public class TimerPeripheral
 {
     // Force Output Compare (FOC) bits
     const int FOCA = 1 << 7;
@@ -26,7 +26,7 @@ public class AvrTimer
         0, // Ditto
     };
 
-    public static readonly AvrTimerConfig DefaultTimerBits = new AvrTimerConfig(
+    public static readonly TimerConfig DefaultTimerBits = new TimerConfig(
         // TIFR bits
         tov: 1,
         ocfa: 2,
@@ -40,7 +40,7 @@ public class AvrTimer
         ociec: 0 // Unused
     );
 
-    public static readonly AvrTimerConfig Timer0Config = new AvrTimerConfig(
+    public static readonly TimerConfig Timer0Config = new TimerConfig(
         bits: 8,
         dividers: Timer01Dividers,
         captureInterrupt: 0, // Not Available
@@ -58,13 +58,13 @@ public class AvrTimer
         tccrb: 0x45,
         tccrc: 0, // Not Available
         timsk: 0x6e,
-        comparatorPortA: AvrIoPort.PortDConfig.PORT,
+        comparatorPortA: GpioPort.PortDConfig.PORT,
         comparatorPinA: 6,
-        comparatorPortB: AvrIoPort.PortDConfig.PORT,
+        comparatorPortB: GpioPort.PortDConfig.PORT,
         comparatorPinB: 5,
         comparatorPortC: 0, // Not Available
         comparatorPinC: 0,
-        externalClockPort: AvrIoPort.PortDConfig.PORT,
+        externalClockPort: GpioPort.PortDConfig.PORT,
         externalClockPin: 4,
         // Apply default bits
         tov: DefaultTimerBits.TOV,
@@ -77,7 +77,7 @@ public class AvrTimer
         ociec: DefaultTimerBits.OCIEC
     );
 
-    public static readonly AvrTimerConfig Timer1Config = new AvrTimerConfig(
+    public static readonly TimerConfig Timer1Config = new TimerConfig(
         bits: 16,
         dividers: Timer01Dividers,
         captureInterrupt: 0x14,
@@ -95,13 +95,13 @@ public class AvrTimer
         tccrb: 0x81,
         tccrc: 0x82,
         timsk: 0x6f,
-        comparatorPortA: AvrIoPort.PortBConfig.PORT,
+        comparatorPortA: GpioPort.PortBConfig.PORT,
         comparatorPinA: 1,
-        comparatorPortB: AvrIoPort.PortBConfig.PORT,
+        comparatorPortB: GpioPort.PortBConfig.PORT,
         comparatorPinB: 2,
         comparatorPortC: 0, // Not Available
         comparatorPinC: 0,
-        externalClockPort: AvrIoPort.PortDConfig.PORT,
+        externalClockPort: GpioPort.PortDConfig.PORT,
         externalClockPin: 5,
         // Apply default bits
         tov: DefaultTimerBits.TOV,
@@ -116,7 +116,7 @@ public class AvrTimer
         icie: 0x20  // ICIE1 = TIMSK1 bit 5 (ATmega328P datasheet)
     );
 
-    public static readonly AvrTimerConfig Timer2Config = new AvrTimerConfig(
+    public static readonly TimerConfig Timer2Config = new TimerConfig(
         bits: 8,
         dividers:
         [
@@ -144,9 +144,9 @@ public class AvrTimer
         tccrb: 0xb1,
         tccrc: 0, // Not Available
         timsk: 0x70,
-        comparatorPortA: AvrIoPort.PortBConfig.PORT,
+        comparatorPortA: GpioPort.PortBConfig.PORT,
         comparatorPinA: 3,
-        comparatorPortB: AvrIoPort.PortDConfig.PORT,
+        comparatorPortB: GpioPort.PortDConfig.PORT,
         comparatorPinB: 3,
         comparatorPortC: 0, // Not Available
         comparatorPinC: 0,
@@ -220,7 +220,7 @@ public class AvrTimer
     ];
 
     private readonly Cpu _cpu;
-    private readonly AvrTimerConfig _config;
+    private readonly TimerConfig _config;
 
     private readonly int _max;
     private readonly bool _hasCaptureInterrupt;
@@ -266,7 +266,7 @@ public class AvrTimer
     private bool _countingUp = true;
     private int _divider = 0;
     private int _cachedTop;
-    private AvrIoPort? _externalClockPort;
+    private GpioPort? _externalClockPort;
     private bool _externalClockRisingEdge = false;
     private readonly Action _countAction;
     private readonly Action<bool> _externalClockAction;
@@ -275,11 +275,11 @@ public class AvrTimer
     private byte _highByteTemp = 0;
 
     // Interrupts
-    private readonly AvrInterruptConfig _ovf;
-    private readonly AvrInterruptConfig _ocfa;
-    private readonly AvrInterruptConfig _ocfb;
-    private readonly AvrInterruptConfig _ocfc;
-    private readonly AvrInterruptConfig? _capt; // Input Capture — only for 16-bit timers
+    private readonly InterruptConfig _ovf;
+    private readonly InterruptConfig _ocfa;
+    private readonly InterruptConfig _ocfb;
+    private readonly InterruptConfig _ocfc;
+    private readonly InterruptConfig? _capt; // Input Capture — only for 16-bit timers
 
     public byte TCCRA
     {
@@ -350,7 +350,7 @@ public class AvrTimer
         }
     }
 
-    public AvrTimer(Cpu cpu, AvrTimerConfig config)
+    public TimerPeripheral(Cpu cpu, TimerConfig config)
     {
         _cpu = cpu;
         _config = config;
@@ -362,7 +362,7 @@ public class AvrTimer
         _countAction = () => Count(true, false);
         _externalClockAction = ExternalClockCallback;
 
-        _ovf = new AvrInterruptConfig(
+        _ovf = new InterruptConfig(
             address: config.OverflowInterrupt,
             enableRegister: config.TIMSK,
             enableMask: config.TOIE,
@@ -370,7 +370,7 @@ public class AvrTimer
             flagMask: config.TOV
         );
 
-        _ocfa = new AvrInterruptConfig(
+        _ocfa = new InterruptConfig(
             address: config.ComparatorAInterrupt,
             enableRegister: config.TIMSK,
             enableMask: config.OCIEA,
@@ -378,7 +378,7 @@ public class AvrTimer
             flagMask: config.OCFA
         );
 
-        _ocfb = new AvrInterruptConfig(
+        _ocfb = new InterruptConfig(
             address: config.ComparatorBInterrupt,
             enableRegister: config.TIMSK,
             enableMask: config.OCIEB,
@@ -386,7 +386,7 @@ public class AvrTimer
             flagMask: config.OCFB
         );
 
-        _ocfc = new AvrInterruptConfig(
+        _ocfc = new InterruptConfig(
             address: config.ComparatorCInterrupt,
             enableRegister: config.TIMSK,
             enableMask: config.OCIEC,
@@ -396,7 +396,7 @@ public class AvrTimer
 
         if (_hasCaptureInterrupt)
         {
-            _capt = new AvrInterruptConfig(
+            _capt = new InterruptConfig(
                 address: config.CaptureInterrupt,
                 enableRegister: config.TIMSK,
                 enableMask: config.ICIE,
@@ -1247,7 +1247,7 @@ public class AvrTimer
     }
 }
 
-public class AvrTimerConfig
+public class TimerConfig
 {
     public byte Bits { get; set; }
     public int[]? Dividers { get; set; }
@@ -1297,7 +1297,7 @@ public class AvrTimerConfig
     public readonly ushort ExternalClockPort;
     public readonly byte ExternalClockPin;
 
-    public AvrTimerConfig(
+    public TimerConfig(
         byte bits = 0,
         int[]? dividers = null,
         byte captureInterrupt = 0,
@@ -1372,7 +1372,7 @@ public class AvrTimerConfig
         ExternalClockPin = externalClockPin;
     }
 
-    public AvrTimerConfig CreateNew(byte bits = 0,
+    public TimerConfig CreateNew(byte bits = 0,
         int[]? dividers = null,
         byte captureInterrupt = 0,
         byte comparatorAInterrupt = 0,
@@ -1408,8 +1408,8 @@ public class AvrTimerConfig
         ushort externalClockPort = 0,
         byte externalClockPin = 0)
     {
-        // The create new function should be used to create a new instance of the AvrTimerConfig class reusing the same values and replacing only the ones that are different
-        return new AvrTimerConfig(
+        // The create new function should be used to create a new instance of the TimerConfig class reusing the same values and replacing only the ones that are different
+        return new TimerConfig(
             bits: bits == 0 ? Bits : bits,
             dividers: dividers ?? Dividers,
             captureInterrupt: captureInterrupt == 0 ? CaptureInterrupt : captureInterrupt,

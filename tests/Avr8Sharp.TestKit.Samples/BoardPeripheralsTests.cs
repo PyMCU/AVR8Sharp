@@ -208,8 +208,8 @@ public class BoardPeripheralsTests
     public void AvrRunnerMachineWithWatchdogGetsPorfOnConstruction()
     {
         var runner = new AVR8Sharp.Core.Utils.AvrRunner(new byte[0x8000], 2048);
-        var clock = new AvrClock(runner.Cpu, 16_000_000, AvrClock.ClockConfig);
-        _ = new AvrWatchdog(runner.Cpu, AvrWatchdog.WatchdogConfig, clock);
+        var clock = new ClockPeripheral(runner.Cpu, 16_000_000, ClockPeripheral.ClockConfig);
+        _ = new WatchdogPeripheral(runner.Cpu, WatchdogPeripheral.WatchdogConfig, clock);
 
         Assert.That(runner.Cpu.ReadData(McusrAddress), Is.EqualTo(Porf));
     }
@@ -310,11 +310,11 @@ public class BoardPeripheralsTests
     public void Strict_On_MountedPortDoesNotThrow_WhetherMountedBeforeOrAfter()
     {
         var before = AvrTestSimulation.Create()
-            .AddGpio(AvrIoPort.PortDConfig, out _).WithStrict().WithAsm(ReadPind);
+            .AddGpio(GpioPort.PortDConfig, out _).WithStrict().WithAsm(ReadPind);
         Assert.DoesNotThrow(() => before.RunToBreak());
 
         var after = AvrTestSimulation.Create().WithStrict();
-        after.AddGpio(AvrIoPort.PortDConfig, out var portD).WithAsm(ReadPind);
+        after.AddGpio(GpioPort.PortDConfig, out var portD).WithAsm(ReadPind);
         Assert.DoesNotThrow(() => after.RunToBreak());
         Assert.That(portD, Is.Not.Null);
     }

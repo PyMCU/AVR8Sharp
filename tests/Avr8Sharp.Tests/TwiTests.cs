@@ -28,11 +28,11 @@ public class Twi : AvrTestBase
     const int TWEA = 0x40;
     const int TWINT = 0x80;
 
-    private AvrTwi _twi;
+    private TwiPeripheral _twi;
 
     protected override void SetupPeripherals()
     {
-        _twi = new AvrTwi(Cpu, AvrTwi.TwiConfig, FREQ_16MHZ);
+        _twi = new TwiPeripheral(Cpu, TwiPeripheral.TwiConfig, FREQ_16MHZ);
     }
 
     [Test]
@@ -66,7 +66,7 @@ public class Twi : AvrTestBase
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.Pc, Is.EqualTo(0x30)); // 2-wire Serial Interface Vector
-            Assert.That(Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoAvrInterrupt (4 total incl. instruction)
+            Assert.That(Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
             Assert.That(Cpu.ReadData(TWCR) & TWINT, Is.EqualTo(0));
         });
     }
@@ -74,12 +74,12 @@ public class Twi : AvrTestBase
     [TestFixture]
     public class MasterMode : AvrTestBase
     {
-        private AvrTwi _twi;
+        private TwiPeripheral _twi;
         private Mock<ITwiEventHandler> _mockTwiEventHandler;
 
         protected override void SetupPeripherals()
         {
-            _twi = new AvrTwi(Cpu, AvrTwi.TwiConfig, FREQ_16MHZ);
+            _twi = new TwiPeripheral(Cpu, TwiPeripheral.TwiConfig, FREQ_16MHZ);
 
             _mockTwiEventHandler = new Mock<ITwiEventHandler>();
 
@@ -509,11 +509,11 @@ public class Twi : AvrTestBase
     [TestFixture]
     public class BusTiming : AvrTestBase
     {
-        private AvrTwi _twi;
+        private TwiPeripheral _twi;
         private DeferredHandler _handler;
 
         // Handler that only records the events; the test completes them when it wants.
-        private class DeferredHandler(Func<AvrTwi> twi) : ITwiEventHandler
+        private class DeferredHandler(Func<TwiPeripheral> twi) : ITwiEventHandler
         {
             public int Starts;
             public bool CompleteStartInline = true;
@@ -524,7 +524,7 @@ public class Twi : AvrTestBase
             public void ReadByte(bool ack) { }
         }
 
-        private class AckingHandler(Func<AvrTwi> twi) : ITwiEventHandler
+        private class AckingHandler(Func<TwiPeripheral> twi) : ITwiEventHandler
         {
             public void Start(bool repeated) => twi().CompleteStart();
             public void Stop() => twi().CompleteStop();
@@ -535,7 +535,7 @@ public class Twi : AvrTestBase
 
         protected override void SetupPeripherals()
         {
-            _twi = new AvrTwi(Cpu, AvrTwi.TwiConfig, FREQ_16MHZ);
+            _twi = new TwiPeripheral(Cpu, TwiPeripheral.TwiConfig, FREQ_16MHZ);
             _handler = new DeferredHandler(() => _twi);
             _twi.EventHandler = _handler;
         }
@@ -706,12 +706,12 @@ public class Twi : AvrTestBase
         const int STATUS_SLAVE_SLAR_ACK = 0xA8;
         const int TWSR_TWS_MASK = 0xf8;
 
-        private AvrTwi _twi;
+        private TwiPeripheral _twi;
         private Mock<ITwiEventHandler> _mockTwiEventHandler;
 
         protected override void SetupPeripherals()
         {
-            _twi = new AvrTwi(Cpu, AvrTwi.TwiConfig, FREQ_16MHZ);
+            _twi = new TwiPeripheral(Cpu, TwiPeripheral.TwiConfig, FREQ_16MHZ);
 
             _mockTwiEventHandler = new Mock<ITwiEventHandler>();
 

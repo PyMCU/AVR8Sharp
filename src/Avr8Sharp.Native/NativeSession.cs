@@ -13,12 +13,12 @@ namespace Avr8Sharp.Native;
 internal sealed class NativeSession(AvrTestSimulation sim)
 {
     public readonly AvrTestSimulation Sim = sim;
-    public readonly List<AvrIoPort> Ports = new();
+    public readonly List<GpioPort> Ports = new();
     public readonly List<SerialProbe> Serials = new();
-    public readonly List<AvrTimer> Timers = new();
+    public readonly List<TimerPeripheral> Timers = new();
 
     /// <summary>ADC peripheral (Uno and Mega board sessions only); null otherwise.</summary>
-    public AvrAdc? Adc;
+    public AdcPeripheral? Adc;
 
     /// <summary>SPI master-bus stub: captures MOSI, replays a canned response queue.</summary>
     public SpiDeviceStub? Spi;
@@ -27,7 +27,7 @@ internal sealed class NativeSession(AvrTestSimulation sim)
     public TwiDeviceStub? Twi;
 
     /// <summary>Watchdog (owns MCUSR); present on the Uno and Mega board sessions.</summary>
-    public AvrWatchdog? Watchdog;
+    public WatchdogPeripheral? Watchdog;
 
     /// <summary>Power-on snapshot of the Data array, captured by <c>a8s_snapshot</c>.</summary>
     public byte[]? Snapshot;

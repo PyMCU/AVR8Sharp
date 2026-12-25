@@ -69,7 +69,7 @@ sim.Cpu.Should().HaveInterruptsEnabled();
 
 ## GPIO assertions — `port.Should()`
 
-Obtained from any `AvrIoPort` via `port.Should()`.
+Obtained from any `GpioPort` via `port.Should()`.
 
 | Assertion | What it checks |
 |---|---|
@@ -98,7 +98,7 @@ uno.PortA.Should().HaveOutputValue(0b00001111);       // lower nibble high
 
 ## Memory assertions — `sim.Memory.Should()`
 
-Obtained from `sim.Memory` (an `AvrMemoryView` over the full `_ram` array).
+Obtained from `sim.Memory` (an `MemoryView` over the full `_ram` array).
 
 | Assertion | What it checks |
 |---|---|

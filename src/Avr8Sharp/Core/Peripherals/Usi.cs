@@ -2,7 +2,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrUsi
+public class UsiPeripheral
 {
     const int USICR = 0x2d;
     const int USISR = 0x2e;
@@ -26,7 +26,7 @@ public class AvrUsi
     const int USIOIE = 1 << 6;
     const int USISIE = 1 << 7;
 
-    private static readonly AvrInterruptConfig _start = new AvrInterruptConfig(
+    private static readonly InterruptConfig _start = new InterruptConfig(
         address: 0xd,
         flagRegister: USISR,
         flagMask: USISIF,
@@ -34,7 +34,7 @@ public class AvrUsi
         enableMask: USISIE
     );
 
-    private static readonly AvrInterruptConfig _overflow = new AvrInterruptConfig(
+    private static readonly InterruptConfig _overflow = new InterruptConfig(
         address: 0xe,
         flagRegister: USISR,
         flagMask: USIOIF,
@@ -43,7 +43,7 @@ public class AvrUsi
     );
 
     private readonly Cpu _cpu;
-    private readonly AvrIoPort _port;
+    private readonly GpioPort _port;
     private readonly int _dataPin;
     private readonly int _clockPin;
 
@@ -56,7 +56,7 @@ public class AvrUsi
     private readonly ushort _PIN;
     private readonly ushort _PORT;
 
-    public AvrUsi(Cpu cpu, AvrIoPort port, int portPin, int dataPin, int clockPin)
+    public UsiPeripheral(Cpu cpu, GpioPort port, int portPin, int dataPin, int clockPin)
     {
         _cpu = cpu;
         _port = port;

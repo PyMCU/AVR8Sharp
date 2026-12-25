@@ -39,12 +39,12 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     // ── ATtiny85 Port B config ────────────────────────────────────────────────
     // Registers: PIN 0x36, DDR 0x37, PORT 0x38
     // INT0 on PB2, PCINT0 on all pins
-    private static readonly AvrExternalInterrupt Tiny85Int0 = new(
+    private static readonly ExternalInterrupt Tiny85Int0 = new(
         eicr: 0x55, iscOffset: 0, eimsk: 0x5B, eifr: 0x5A, index: 6, interrupt: 1);
 
-    private static readonly AvrPortConfig Tiny85PortBConfig = new(
+    private static readonly GpioPortConfig Tiny85PortBConfig = new(
         pin: 0x36, ddr: 0x37, port: 0x38,
-        pinChange: new AvrPinChangeInterrupt(
+        pinChange: new PinChangeInterrupt(
             pcie: 5, pcicr: 0x5B, pcifr: 0x5A, pcmsk: 0x35,
             pinChangeInterrupt: 2, mask: 0x3F, offset: 0),
         externalInterrupts: [null, null, Tiny85Int0]);
@@ -52,9 +52,9 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     // ── ATtiny85 Timer 0 config ───────────────────────────────────────────────
     // 8-bit, registers at 0x48–0x53 area; interrupt vectors use 2-byte entries.
     // TIFR 0x58, TIMSK 0x59; OVF vector 5, COMPA 0xA, COMPB 0xB
-    private static readonly AvrTimerConfig Tiny85Timer0Config = new(
+    private static readonly TimerConfig Tiny85Timer0Config = new(
         bits: 8,
-        dividers: AvrTimer.Timer01Dividers,
+        dividers: TimerPeripheral.Timer01Dividers,
         captureInterrupt:     0,
         comparatorAInterrupt: 0x0A,  // vector 5
         comparatorBInterrupt: 0x0B,  // but COMPB shares the pin set—B is absent; 0xB kept for compat
@@ -81,7 +81,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     // allows both timers to handle their own bits in the same register.
     // ATtiny85 datasheet interrupt vectors (word addresses):
     //   TIMER1_OVF  = 0x004, TIMER1_COMPA = 0x003, TIMER1_COMPB = 0x009
-    private static readonly AvrTimerConfig Tiny85Timer1Config = new(
+    private static readonly TimerConfig Tiny85Timer1Config = new(
         bits: 8,
         dividers: [0, 1, 2, 4, 8, 16, 32, 64], // CS10:CS12 → /1../64
         captureInterrupt:     0,
@@ -115,7 +115,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     // ── EEPROM ────────────────────────────────────────────────────────────────
     // ATtiny85: EECR=0x3C, EEDR=0x3D, EEARL=0x3E; no EEARH (9-bit address, 512 bytes)
     // EE_RDY: vector 7, word address 0x06
-    private static readonly AvrEepromConfig Tiny85EepromConfig = new AvrEepromConfig(
+    private static readonly EepromConfig Tiny85EepromConfig = new EepromConfig(
         eepromReadyInterrupt: 0x06,
         eecr: 0x3C, eedr: 0x3D, eearl: 0x3E, eearh: 0x00,
         eraseCycles: 28800, writeCycles: 28800, atomicCycles: 54400);
@@ -125,20 +125,20 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     /// Port B — the only I/O port on the ATtiny85.
     /// Pins: PB0–PB5 (PB3=RESET by default).
     /// </summary>
-    public AvrIoPort PortB { get; }
+    public GpioPort PortB { get; }
 
     // ── Timers ────────────────────────────────────────────────────────────────
     /// <summary>Timer 0 — 8-bit, OC0A on PB0, OC0B on PB1.</summary>
-    public AvrTimer Timer0 { get; }
+    public TimerPeripheral Timer0 { get; }
 
     /// <summary>
     /// Timer 1 — 8-bit TC1 (ATtiny85-specific). Normal mode only; prescalers /1–/64.
     /// OC1A on PB1, OC1B on PB4.
     /// </summary>
-    public AvrTimer Timer1 { get; }
+    public TimerPeripheral Timer1 { get; }
 
     /// <summary>ATtiny85 internal EEPROM — 512 bytes, volatile (in-memory backend).</summary>
-    public AvrEeprom Eeprom { get; }
+    public EepromPeripheral Eeprom { get; }
 
     // The low I/O space holds ADC/USI/timer registers here, so a missing ATmega port is not detectable.
     protected override bool ChecksUnmountedPorts => false;

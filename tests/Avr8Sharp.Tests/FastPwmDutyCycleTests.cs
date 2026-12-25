@@ -45,19 +45,19 @@ public class FastPwmDutyCycle : AvrTestBase
     private const int FAST_PWM_8BIT = 0x03;       // WGM01 | WGM00
     private const int CS_1 = 0x01;
 
-    private AvrTimer _timer0;
-    private AvrTimer _timer1;
-    private AvrTimer _timer2;
-    private AvrIoPort _portB;
-    private AvrIoPort _portD;
+    private TimerPeripheral _timer0;
+    private TimerPeripheral _timer1;
+    private TimerPeripheral _timer2;
+    private GpioPort _portB;
+    private GpioPort _portD;
 
     protected override void SetupPeripherals()
     {
-        _timer0 = new AvrTimer(Cpu, AvrTimer.Timer0Config);
-        _timer1 = new AvrTimer(Cpu, AvrTimer.Timer1Config);
-        _timer2 = new AvrTimer(Cpu, AvrTimer.Timer2Config);
-        _portB = new AvrIoPort(Cpu, AvrIoPort.PortBConfig);
-        _portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig);
+        _timer0 = new TimerPeripheral(Cpu, TimerPeripheral.Timer0Config);
+        _timer1 = new TimerPeripheral(Cpu, TimerPeripheral.Timer1Config);
+        _timer2 = new TimerPeripheral(Cpu, TimerPeripheral.Timer2Config);
+        _portB = new GpioPort(Cpu, GpioPort.PortBConfig);
+        _portD = new GpioPort(Cpu, GpioPort.PortDConfig);
     }
 
     [TestCase(128, 129, TestName = "OC0A high for 129 counts when OCR0A is 128 (the value the scope read)")]
@@ -151,7 +151,7 @@ public class FastPwmDutyCycle : AvrTestBase
     /// counts of the second period leave the pin high. The first period is discarded so
     /// the measurement starts from a settled waveform, exactly as a scope trigger would.
     /// </summary>
-    private int MeasureHighCounts(AvrIoPort port, byte pin, int periodCounts)
+    private int MeasureHighCounts(GpioPort port, byte pin, int periodCounts)
     {
         var cycle = Cpu.Cycles;
 

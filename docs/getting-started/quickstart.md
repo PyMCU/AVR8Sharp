@@ -13,7 +13,7 @@ runner.SetSpeed(16_000_000);
 runner.LoadHex(File.ReadAllText("firmware.hex"));
 
 // Add a USART and capture its output
-var usart = new AvrUsart(runner.Cpu, AvrUsart.Usart0Config, runner.Speed);
+var usart = new UsartPeripheral(runner.Cpu, UsartPeripheral.Usart0Config, runner.Speed);
 usart.OnByteTransmit = b => Console.Write((char)b);
 
 // Run 16 000 cycles (1 ms at 16 MHz)

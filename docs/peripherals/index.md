@@ -36,7 +36,7 @@ board-maps
 
 ## GPIO
 
-All I/O ports expose `AvrIoPort`, which mirrors the hardware PIN/DDR/PORT triple:
+All I/O ports expose `GpioPort`, which mirrors the hardware PIN/DDR/PORT triple:
 
 ```csharp
 // Drive PB5 high from the test host
@@ -53,7 +53,7 @@ uno.PortB.AddListener(pin => Console.WriteLine($"PB{pin} changed"));
 
 ```csharp
 // Capture all TX bytes in a SerialProbe (done automatically by board presets)
-sim.AddUsart(AvrUsart.Usart0Config, out var serial);
+sim.AddUsart(UsartPeripheral.Usart0Config, out var serial);
 serial.OnByte = b => Console.Write((char)b);
 
 // Inject a byte into the RX FIFO (simulates host → firmware)
@@ -66,14 +66,14 @@ Timer peripherals fire output-compare events that toggle OC pins automatically.
 You can also hook the compare match callback:
 
 ```csharp
-sim.AddTimer(AvrTimer.Timer1Config, out var timer1);
+sim.AddTimer(TimerPeripheral.Timer1Config, out var timer1);
 timer1.OnOutputCompareMatch += channel => Console.WriteLine($"OC1{(char)('A' + channel)}");
 ```
 
 ## EEPROM
 
 ```csharp
-sim.AddEeprom(AvrEeprom.EepromConfig, out var eeprom, eepromSize: 1024);
+sim.AddEeprom(EepromPeripheral.EepromConfig, out var eeprom, eepromSize: 1024);
 
 // Pre-load EEPROM content before running firmware
 eeprom.Backend.Data[0] = 0xCA;
@@ -83,7 +83,7 @@ eeprom.Backend.Data[1] = 0xFE;
 ## ADC
 
 ```csharp
-sim.AddAdc(AvrAdc.AdcConfig, out var adc);
+sim.AddAdc(AdcPeripheral.AdcConfig, out var adc);
 
 // Set the voltage on channel 0 (in millivolts, 0–5000)
 adc.ChannelValues[0] = 2500;   // 2.5 V → mid-scale

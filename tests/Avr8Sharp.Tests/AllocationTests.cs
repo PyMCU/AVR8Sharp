@@ -63,26 +63,26 @@ public class Allocations : AvrTestBase
 	const int CS02 = 4;
 	const int T0 = 4; // PD4
 
-	private AvrSpi _spi = null!;
-	private AvrTwi _twi = null!;
+	private SpiPeripheral _spi = null!;
+	private TwiPeripheral _twi = null!;
 	private TwiSlave _twiSlave = null!;
 	private int _twiStatusErrors;
-	private AvrEeprom _eeprom = null!;
+	private EepromPeripheral _eeprom = null!;
 	private EepromMemoryBackend _eepromBackend = null!;
-	private AvrIoPort _portD = null!;
+	private GpioPort _portD = null!;
 
 	protected override void SetupPeripherals ()
 	{
-		_spi = new AvrSpi (Cpu, AvrSpi.SpiConfig, DefaultFreq);
-		_twi = new AvrTwi (Cpu, AvrTwi.TwiConfig, DefaultFreq);
+		_spi = new SpiPeripheral (Cpu, SpiPeripheral.SpiConfig, DefaultFreq);
+		_twi = new TwiPeripheral (Cpu, TwiPeripheral.TwiConfig, DefaultFreq);
 		_twiSlave = new TwiSlave (_twi);
 		_twi.EventHandler = _twiSlave;
 		_twiStatusErrors = 0;
 		_eepromBackend = new EepromMemoryBackend (1024);
-		_eeprom = new AvrEeprom (Cpu, _eepromBackend);
-		_ = new AvrWatchdog (Cpu, AvrWatchdog.WatchdogConfig, Clock);
-		_ = new AvrTimer (Cpu, AvrTimer.Timer0Config);
-		_portD = new AvrIoPort (Cpu, AvrIoPort.PortDConfig);
+		_eeprom = new EepromPeripheral (Cpu, _eepromBackend);
+		_ = new WatchdogPeripheral (Cpu, WatchdogPeripheral.WatchdogConfig, Clock);
+		_ = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
+		_portD = new GpioPort (Cpu, GpioPort.PortDConfig);
 	}
 
 	private static void AssertNoAllocations (Action repetition, int warmup = Warmup)
@@ -108,7 +108,7 @@ public class Allocations : AvrTestBase
 	}
 
 	// Acknowledges the address, refuses the data byte and sends 0x66, completing every event at once
-	private sealed class TwiSlave (AvrTwi twi) : ITwiEventHandler
+	private sealed class TwiSlave (TwiPeripheral twi) : ITwiEventHandler
 	{
 		public int Events;
 		public int ConnectedTo = -1;
@@ -375,7 +375,7 @@ public class Allocations : AvrTestBase
 		var cpu = new AVR8Sharp.Core.Cpu (new ushort[FlashByteCount]);
 		cpu.OnPeripheralReset += () => StartEepromWrite (cpu, 5, 0x11);
 		var backend = new EepromMemoryBackend (1024);
-		_ = new AvrEeprom (cpu, backend);
+		_ = new EepromPeripheral (cpu, backend);
 
 		cpu.Reset ();
 		StartEepromWrite (cpu, 6, 0x22);

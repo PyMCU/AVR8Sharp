@@ -2,13 +2,13 @@ namespace Avr8Sharp.TestKit;
 
 /// <summary>
 /// A read-only view over the AVR data memory (registers + SRAM), used as the
-/// subject for <see cref="Assertions.AvrMemoryAssertions"/>.
+/// subject for <see cref="Assertions.MemoryAssertions"/>.
 /// </summary>
-public class AvrMemoryView
+public class MemoryView
 {
     internal readonly byte[] Data;
 
-    internal AvrMemoryView(byte[] data) => Data = data;
+    internal MemoryView(byte[] data) => Data = data;
 
     /// <summary>Returns the byte stored at <paramref name="address"/>.</summary>
     public byte this[int address] => Data[address];
