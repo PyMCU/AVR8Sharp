@@ -92,11 +92,6 @@ public class EepromPeripheral
             cpu.Mmio.Data[_config.EECR] = (byte)((cpu.Mmio.Data[_config.EECR] & ~EECR_WRITE_MASK) | (eecr & EECR_WRITE_MASK) | keepEepe);
             cpu.UpdateInterruptEnable(_eer, eecr);
 
-            if ((eecr & EERE) != 0)
-            {
-                cpu.ClearInterrupt(_eer);
-            }
-
             if ((eecr & EEMPE) != 0)
             {
                 var eempeCycles = 4;
@@ -107,6 +102,8 @@ public class EepromPeripheral
             // Read
             if ((eecr & EERE) != 0)
             {
+                // "If a write operation is in progress, it is neither possible to read the EEPROM" (8.6.3)
+                if (cpu.Cycles < _writeCompleteCycles) return true;
                 cpu.Mmio.Data[_config.EEDR] = _backend.ReadMemory(addr);
                 // When the EEPROM is read, the CPU is halted for four cycles before the
                 // next instruction is executed.

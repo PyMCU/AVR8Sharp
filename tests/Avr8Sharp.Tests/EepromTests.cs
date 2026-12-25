@@ -274,6 +274,57 @@ public class Eeprom : AvrTestBase
 			Assert.That (Cpu.Pc, Is.EqualTo (0x2c), "EE READY again after the RETI");
 		}
 
+		// A read strobe leaves the constant EE READY request alone: it is generated "when EEPE is
+		// cleared" (8.6.3), whatever else EECR is written with
+		[Test]
+		public void ReadStrobeKeepsEeReadyRequest ()
+		{
+			Cpu.WriteData (EECR, EERIE);
+			Cpu.WriteData (EECR, EERIE | EERE);
+			Cpu.Pc = 0x40;
+			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I-------
+			Cpu.Cycles++;
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (0x2c), "EE READY after a read with EERIE set and no write running");
+		}
+
+		// "If a write operation is in progress, it is neither possible to read the EEPROM, nor to
+		// change the EEAR Register" (8.6.3, EERE)
+		[Test]
+		public void ReadDuringWriteIsIgnored ()
+		{
+			Cpu.WriteData (EEARL, 3);
+			Cpu.WriteData (EEDR, 0x12);
+			Cpu.WriteData (EECR, EEMPE);
+			Cpu.WriteData (EECR, EEPE);
+			Cpu.Cycles += 100;
+			Cpu.Tick ();
+
+			var cycles = Cpu.Cycles;
+			Cpu.WriteData (EECR, EERE);
+			Assert.Multiple (() => {
+				Assert.That (Cpu.Mmio.Data[EECR] & EEPE, Is.EqualTo (EEPE), "EEPE after a read strobe during the write");
+				Assert.That (Cpu.Mmio.Data[EEDR], Is.EqualTo (0x12), "EEDR after a read strobe during the write");
+				Assert.That (Cpu.Cycles - cycles, Is.Zero, "cycles the read strobe took");
+			});
+
+			// The firmware waits for EEPE, then writes the next byte
+			while ((Cpu.ReadData (EECR) & EEPE) != 0) {
+				Cpu.Cycles += 1000;
+				Cpu.Tick ();
+			}
+			Cpu.WriteData (EEARL, 4);
+			Cpu.WriteData (EEDR, 0x34);
+			Cpu.WriteData (EECR, EEMPE);
+			Cpu.WriteData (EECR, EEPE);
+			Cpu.Cycles += 100_000;
+			Cpu.Tick ();
+			Assert.Multiple (() => {
+				Assert.That (_backend.ReadMemory (3), Is.EqualTo (0x12), "the write in progress at the read");
+				Assert.That (_backend.ReadMemory (4), Is.EqualTo (0x34), "the write started after it");
+			});
+		}
+
 		[Test (Description = "Should skip the write if EEMPE is clear")]
 		public void NoWrite ()
 		{
