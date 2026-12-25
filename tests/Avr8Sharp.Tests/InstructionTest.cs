@@ -250,6 +250,23 @@ public class Instruction : AvrTestBase
 		Assert.Throws<AVR8Sharp.Core.AvrStackUnderflowException> (() => decoder.Decode (Cpu));
 	}
 
+	[Test (Description = "Should throw AvrStackUnderflowException on POP with an empty stack, and leave SP where it was")]
+	public void POP_StackUnderflow ()
+	{
+		LoadProgram ([
+			"pop r0",
+		]);
+		var top = (ushort)(Cpu.Mmio.Data.Length - 1);
+		Cpu.Mmio.DataView.SetUint16 (93, top, true);
+		var ex = Assert.Throws<AVR8Sharp.Core.AvrStackUnderflowException> (() => decoder.Decode (Cpu));
+		Assert.Multiple (() =>
+		{
+			Assert.That (ex!.StackPointer, Is.EqualTo (top));
+			Assert.That (ex.Message, Does.Contain ("POP"));
+			Assert.That (Cpu.Mmio.DataView.GetUint16 (93, true), Is.EqualTo (top));
+		});
+	}
+
 	[Test (Description = "Should throw AvrStackOverflowException when a PUSH crosses the stack limit")]
 	public void PUSH_StackOverflow ()
 	{

@@ -629,6 +629,8 @@ public static unsafe class Opcodes
     public static void POP(Cpu cpu, ushort opcode)
     {
         var value = cpu.GetReg16(93) + 1;
+        if (value >= cpu._ram.Length)
+            throw new AvrStackUnderflowException(cpu.Pc, value - 1, "POP");
         cpu.SetReg16(93, (ushort)value);
         cpu._data[(opcode & 0x1f0) >> 4] = cpu._ram[value];
         cpu.Cycles++;
