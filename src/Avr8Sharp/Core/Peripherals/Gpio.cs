@@ -532,7 +532,10 @@ public class GpioPort
 						break;
 				}
 				external.Constant = configuration == InterruptMode.LowLevel;
-				if (generateInterrupt) {
+				if (generateInterrupt && external.Constant) {
+					// INTFn always reads 0 in level mode (datasheet 13.2.3): the request has no flag
+					_cpu.QueueInterrupt (external);
+				} else if (generateInterrupt) {
 					_cpu.SetInterruptFlag (external!);
 				} else if (external!.Constant) {
 					_cpu.ClearInterrupt (external, true);
@@ -609,8 +612,9 @@ public class GpioPort
 			var iscOffset = external.IscOffset;
 			var request = _externalInts[pin]!;
 			var lowLevel = ((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3) == (int)InterruptMode.LowLevel;
-			// A level request lasts only as long as the level is selected: switching away withdraws it
-			if (request.Constant && !lowLevel) _cpu.ClearInterrupt (request);
+			// A level request lasts only as long as the level is selected: switching away withdraws it.
+			// In level mode the flag reads 0, so an edge request left from before goes too.
+			if (request.Constant || lowLevel) _cpu.ClearInterrupt (request);
 			request.Constant = lowLevel;
 			if ((_cpu.Mmio.Data[eimsk] & (1 << index)) == 0 || pinValue) continue;
 			if (lowLevel) {
