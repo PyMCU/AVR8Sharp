@@ -336,7 +336,8 @@ public class GpioPort
 	/// <summary>
 	/// Returns the port to its reset state: every pin an input without pull-up, timer
 	/// overrides released. The register bytes were already zeroed by <see cref="Cpu.Reset"/>.
-	/// Listeners are notified so embedders see the pins go back to input. Pins held by
+	/// <see cref="OnGpioChange"/> listeners are notified so embedders see the pins go back to
+	/// input; the edge callbacks (interrupts, timer clock and capture inputs) are not. Pins held by
 	/// <see cref="SetPinValue"/> belong to the outside world and stay driven.
 	/// </summary>
 	private void ResetState ()
@@ -347,7 +348,8 @@ public class GpioPort
 			if (external != null) external.Constant = false;
 		}
 		WriteGpio (0, 0);
-		UpdatePinRegister (0);
+		// Not through UpdatePinRegister: the pins take their reset level, no edge reaches the peripherals
+		_lastPin = _cpu.Mmio.Data[_portConfig.PIN] = (byte)(_pinValue & _driven);
 	}
 
 	private void AssignExternalInterrupts (ExternalInterrupt?[] externalInts)
