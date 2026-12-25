@@ -920,7 +920,7 @@ public class TimerPeripheral
             int newVal;
             if (phasePwm) 
             {
-                newVal = PhasePwmCount(val, (byte)counterDelta);
+                newVal = PhasePwmCount(val, (int)counterDelta);
             }
             else
             {
@@ -1162,7 +1162,7 @@ public class TimerPeripheral
         }
     }
 
-    private int PhasePwmCount(ushort value, byte delta)
+    private int PhasePwmCount(ushort value, int delta)
     {
         if (value == 0 && TOP == 0)
         {
