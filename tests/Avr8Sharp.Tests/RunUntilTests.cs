@@ -48,6 +48,8 @@ sub:    ADD r18, r17
 		var actual = Build (program);
 		var decoder = new NativeLutDecoder ();
 		var rng = new Random (1);
+		var interrupts = 0;
+		expected.OnInterruptDispatch += (_, _) => interrupts++;
 
 		for (var chunk = 0; chunk < 50_000; chunk++) {
 			var target = expected.Cycles + (ulong)rng.Next (0, 300);
@@ -64,7 +66,8 @@ sub:    ADD r18, r17
 				Assert.Fail ($"Chunk {chunk} up to cycle {target}: RunUntil ran {executed} instructions to PC {actual.Pc}, " +
 				             $"cycle {actual.Cycles}; Decode + Tick ran {instructions} to PC {expected.Pc}, cycle {expected.Cycles}.");
 		}
-		Assert.That (expected.Mmio.Data[17], Is.Not.Zero, "the timer interrupt ran");
+		// Counted by dispatch, not by r17: that 8-bit counter can wrap to 0 for any timing
+		Assert.That (interrupts, Is.Not.Zero, "the timer interrupt ran");
 	}
 
 	[Test (Description = "Out of flash RunUntil throws where Decode + Tick throws, and not at all once the target is reached")]
