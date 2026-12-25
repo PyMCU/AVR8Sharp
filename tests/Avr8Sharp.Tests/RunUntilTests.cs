@@ -12,7 +12,9 @@ namespace Avr8Sharp.Tests;
 [TestFixture]
 public class RunUntilTests
 {
-	// Timer 0 overflows every 256 cycles into an ISR, around a busy loop and a call
+	// Timer 0 overflows every 256 cycles into an ISR, around two busy loops and a call. The second loop
+	// runs with interrupts off: an overflow in it stays pending and is taken after the SEI, with no
+	// clock event due.
 	private const string Firmware = @"
         RJMP main
 .org 0x40               ; TIMER0 OVF
@@ -27,6 +29,11 @@ loop:   LDI r24, 0x37
         LDI r25, 0x00
 spin:   SBIW r24, 1
         BRNE spin
+        CLI
+        LDI r24, 0x37
+spin2:  SBIW r24, 1
+        BRNE spin2
+        SEI
         RCALL sub
         RJMP loop
 sub:    ADD r18, r17
