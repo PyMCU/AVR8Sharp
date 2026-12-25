@@ -18,12 +18,14 @@ public class TimerMultiClockCount
 	private const ushort TCCR0B = 0x45;
 	private const ushort TCNT0 = 0x46;
 	private const ushort OCR0A = 0x47;
+	private const ushort OCR0B = 0x48;
 	private const byte TOV0 = 1;
 	private const byte OCF0A = 2;
 	private const byte WGM00 = 1;
 	private const byte WGM01 = 2;
 	private const byte WGM02 = 8;
 	private const byte COM0A0 = 0x40;
+	private const byte COM0B1 = 0x20;
 	private const byte CS00 = 1;
 	private const ushort PIND = 0x29;
 	private const ushort DDRD = 0x2a;
@@ -161,6 +163,71 @@ public class TimerMultiClockCount
 			}
 		});
 	}
+
+	// Fast PWM sets OC0B at BOTTOM and clears it on the match (15.7.3): a count that covers
+	// both has to leave the pin as the later of the two did, and a count of several periods
+	// as the last one did
+	[Test]
+	public void FastPwmCountAcrossBottomMatchesOneClockAtATime ([Values] bool eager)
+	{
+		var wrong = new List<string> ();
+		foreach (var (wgm2, top) in new[] { (false, 255), (true, 1), (true, 2), (true, 3), (true, 5), (true, 9) }) {
+			foreach (var ocrB in new[] { 0, 1, 2, 3, 5, 8 }) {
+				if (ocrB > top) continue;
+				for (var clocksPerCount = 2; clocksPerCount <= 12; clocksPerCount++) {
+					var reference = StartFastPwm (wgm2, top, ocrB, eager);
+					var cpu = StartFastPwm (wgm2, top, ocrB, eager);
+					for (var clock = clocksPerCount; clock <= 600; clock += clocksPerCount) {
+						for (var i = 0; i < clocksPerCount; i++) Step (reference, 1);
+						Step (cpu, clocksPerCount);
+						var got = (cpu.ReadData (TCNT0), cpu.Mmio.Data[TIFR0] & 7, Oc0b (cpu));
+						var expected = (reference.ReadData (TCNT0), reference.Mmio.Data[TIFR0] & 7, Oc0b (reference));
+						if (got != expected) {
+							wrong.Add ($"TOP {top}, OCR0B {ocrB}, {clocksPerCount} clocks per count, clock {clock}: (TCNT0, TIFR0, OC0B) {got}, one clock at a time {expected}");
+							break;
+						}
+						cpu.WriteData (TIFR0, 7);
+						reference.WriteData (TIFR0, 7);
+					}
+				}
+			}
+		}
+		Assert.That (wrong, Is.Empty, $"{wrong.Count} runs differ, first ones");
+	}
+
+	// "Whenever TCNT0 equals OCR0A or OCR0B, the comparator signals a match" (15.5): below a TOP
+	// lower than OCR0B the counter never equals it, so OCF0B stays clear (16.9.3: "a compare match
+	// will never occur")
+	[Test]
+	public void CompareAboveTopNeverMatches ([Values] bool fastPwm, [Values] bool eager)
+	{
+		var cpu = NewCpu (eager);
+		cpu.WriteData (OCR0A, 9);
+		cpu.WriteData (OCR0B, 200);
+		cpu.WriteData (TCCR0A, (byte)(fastPwm ? WGM01 | WGM00 : WGM01));
+		cpu.WriteData (TCCR0B, (byte)((fastPwm ? WGM02 : 0) | CS00));
+		for (var clock = 1; clock <= 100; clock++) {
+			Step (cpu, 1);
+			if ((cpu.Mmio.Data[TIFR0] & 4) == 0) continue;
+			Assert.Fail ($"OCF0B set at clock {clock}, TCNT0 {cpu.ReadData (TCNT0)}");
+		}
+	}
+
+	// Timer 0 in fast PWM, TOP = 0xFF or OCR0A, OC0B (PD5, an output) non-inverting
+	private static AvrCpu StartFastPwm (bool wgm2, int top, int ocrB, bool eager)
+	{
+		var cpu = NewCpu (eager);
+		_ = new GpioPort (cpu, GpioPort.PortDConfig);
+		cpu.WriteData (DDRD, 0x20);
+		cpu.WriteData (OCR0A, (byte)top);
+		cpu.WriteData (OCR0B, (byte)ocrB);
+		cpu.WriteData (TCCR0A, COM0B1 | WGM01 | WGM00);
+		cpu.WriteData (TCCR0B, (byte)((wgm2 ? WGM02 : 0) | CS00));
+		Step (cpu, 1); // The count event applies the clock select: TCNT0 counts from 0 now
+		return cpu;
+	}
+
+	private static bool Oc0b (AvrCpu cpu) => (cpu.Mmio.Data[PIND] & 0x20) != 0;
 
 	// Timer 0 in CTC with TOP = OCR0A = top, toggling OC0A (PD6, an output) on compare match
 	private static AvrCpu StartCtcToggle (int top, bool eager)

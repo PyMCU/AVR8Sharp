@@ -915,67 +915,46 @@ public class TimerPeripheral
             var counterDelta = external ? 1UL : delta / (ulong)_divider;
             _lastCycle += counterDelta * (ulong)_divider;
             counterDelta -= (ulong)SkipBoring(counterDelta);
-            var val = _tcnt;
+            int val = _tcnt;
+            var clocks = (int)counterDelta;
             var phasePwm = _timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect;
-            int newVal;
-            if (phasePwm) 
+            if (phasePwm)
             {
-                newVal = PhasePwmCount(val, (int)counterDelta);
+                var newVal = PhasePwmCount(_tcnt, clocks);
+                // A CPU write overrides (has priority over) all counter clear or count operations.
+                if (!_tcntUpdated) _tcnt = (ushort)newVal;
             }
-            else
+            else if (val > _cachedTop)
             {
-                newVal = val + (int)counterDelta;
+                var newVal = val + clocks;
                 while (newVal > _cachedTop)
                 {
                     newVal -= (_cachedTop + 1);
                 }
+
+                Advance(newVal, val, (ulong)clocks);
+                Bottom(_tovUpdateMode == TovUpdateMode.Top || _cachedTop == _max);
             }
-            var overflow = val + (int)counterDelta > _cachedTop;
-            // A CPU write overrides (has priority over) all counter clear or count operations.
-            if (!_tcntUpdated)
+            else if (clocks > _cachedTop - val)
             {
-                _tcnt = (ushort)newVal;
-                if (!phasePwm)
-                {
-                    TimerUpdated(newVal, val, counterDelta);
-                }
-            }
-
-            if (!phasePwm)
-            {
-                if (_timerMode == TimerMode.FastPWM && overflow)
-                {
-                    if (_compA != 0)
-                    {
-                        UpdateCompPin(_compA, 'A', true);
-                    }
-
-                    if (_compB != 0)
-                    {
-                        UpdateCompPin(_compB, 'B', true);
-                    }
-
-                    if (_hasOcrC && _compC != 0)
-                    {
-                        UpdateCompPin(_compC, 'C', true);
-                    }
-                }
-
-                if (_ocrUpdateMode == OcrUpdateMode.Bottom && overflow)
-                {
-                    // OCRUpdateMode.Top only occurs in Phase Correct modes, handled by phasePwmCount()
-                    _ocrA = _nextOcrA;
-                    _ocrB = _nextOcrB;
-                    _ocrC = _nextOcrC;
-                    UpdateCachedTop();
-                }
-
                 // OCRUpdateMode.Bottom only occurs in Phase Correct modes, handled by phasePwmCount().
                 // Thus we only handle TOVUpdateMode.Top or TOVUpdateMode.Max here.
-                if (overflow && (_tovUpdateMode == TovUpdateMode.Top || _cachedTop == _max))
+                clocks = Wrap(val, _cachedTop, clocks, _tovUpdateMode == TovUpdateMode.Top || _cachedTop == _max);
+                if (clocks <= _cachedTop)
                 {
-                    _cpu.SetInterruptFlag(_ovf);
+                    Advance(clocks, 0, (ulong)clocks);
                 }
+                else
+                {
+                    // Whole periods more: the last wrap came after every match but those up to where the count ends
+                    var end = clocks % (_cachedTop + 1);
+                    Advance(end, 0, (ulong)clocks);
+                    if (_timerMode == TimerMode.FastPWM) BottomPins(end);
+                }
+            }
+            else
+            {
+                Advance(val + clocks, val, (ulong)clocks);
             }
         }
 
@@ -1028,6 +1007,75 @@ public class TimerPeripheral
             Schedule(false);
         }
     }
+
+    // A CPU write overrides (has priority over) all counter clear or count operations.
+    private void Advance(int value, int prevNumber, ulong clocks)
+    {
+        if (_tcntUpdated) return;
+        _tcnt = (ushort)value;
+        TimerUpdated(value, prevNumber, clocks);
+    }
+
+    /// <summary>
+    /// Counts a single-slope count up to <paramref name="from"/> and through the wrap to BOTTOM, in
+    /// that order, so the compare matches see neither the values past the wrap point nor the
+    /// compare registers loaded at BOTTOM.
+    /// </summary>
+    /// <returns>The clocks left after the wrap</returns>
+    private int Wrap(int val, int from, int clocks, bool overflow)
+    {
+        Advance(from, val, (ulong)(from - val));
+        Advance(0, -1, 1);
+        Bottom(overflow);
+        return clocks - (from + 1 - val);
+    }
+
+    /// <summary>
+    /// The clock on which a single-slope count wraps to BOTTOM: the fast PWM outputs take their
+    /// BOTTOM level and the buffered compare registers are loaded (Table 15-8 "Update of OCRx at").
+    /// </summary>
+    private void Bottom(bool overflow)
+    {
+        if (_timerMode == TimerMode.FastPWM) BottomPins(0);
+
+        if (_ocrUpdateMode == OcrUpdateMode.Bottom)
+        {
+            // OCRUpdateMode.Top only occurs in Phase Correct modes, handled by phasePwmCount()
+            _ocrA = _nextOcrA;
+            _ocrB = _nextOcrB;
+            _ocrC = _nextOcrC;
+            UpdateCachedTop();
+        }
+
+        if (overflow)
+        {
+            _cpu.SetInterruptFlag(_ovf);
+        }
+    }
+
+    /// <summary>
+    /// The fast PWM outputs at BOTTOM, but for a channel whose match came after it, by the
+    /// count reaching <paramref name="end"/>: that output keeps the level of its match.
+    /// </summary>
+    private void BottomPins(int end)
+    {
+        if (_compA != 0 && !MatchedBy(PinCompareValue(_ocrA, _compA), end))
+        {
+            UpdateCompPin(_compA, 'A', true);
+        }
+
+        if (_compB != 0 && !MatchedBy(PinCompareValue(_ocrB, _compB), end))
+        {
+            UpdateCompPin(_compB, 'B', true);
+        }
+
+        if (_hasOcrC && _compC != 0 && !MatchedBy(PinCompareValue(_ocrC, _compC), end))
+        {
+            UpdateCompPin(_compC, 'C', true);
+        }
+    }
+
+    private static bool MatchedBy(int compare, int end) => compare > 0 && compare <= end;
 
     /// <summary>
     /// Schedules the count event for the first timer clock that is not a plain count.
