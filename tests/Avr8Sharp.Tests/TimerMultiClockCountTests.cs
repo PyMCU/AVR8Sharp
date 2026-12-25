@@ -94,6 +94,27 @@ public class TimerMultiClockCount
 		}
 	}
 
+	// Phase correct PWM "counts repeatedly from BOTTOM to TOP and then from TOP to BOTTOM"
+	// (ATmega328P datasheet 15.7.4): from BOTTOM, where Reset() leaves TCNT0, it counts up
+	[TestCase (false)]
+	[TestCase (true)]
+	public void PhaseCorrectAfterResetCountsUpFromBottom (bool eager)
+	{
+		var cpu = NewCpu (eager, out var timer);
+		cpu.WriteData (TCCR0A, WGM00); // Phase correct PWM, TOP = 0xFF
+		cpu.WriteData (TCCR0B, CS00);
+		for (var i = 0; i < 5; i++) Step (cpu, 1);
+
+		timer.Reset ();
+		Step (cpu, 1); // The count event takes TCCR0B up again
+		var counts = new int[4];
+		for (var i = 0; i < counts.Length; i++) {
+			Step (cpu, 1);
+			counts[i] = cpu.ReadData (TCNT0);
+		}
+		Assert.That (counts, Is.EqualTo (new[] { 1, 2, 3, 4 }), "TCNT0 on the clocks after Reset()");
+	}
+
 	[TestCase (false)]
 	[TestCase (true)]
 	public void CtcWithTopZeroMatchesEveryClock (bool eager)

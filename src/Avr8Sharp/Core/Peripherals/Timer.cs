@@ -688,7 +688,6 @@ public class TimerPeripheral
         // Reset() must not queue the event again for them
         _boring = 0;
         Reset();
-        _countingUp = true;
         _highByteTemp = 0;
         _compA = 0;
         _compB = 0;
@@ -819,7 +818,7 @@ public class TimerPeripheral
         _tcnt = 0;
         _tcntNext = 0;
         _tcntUpdated = false;
-        _countingUp = false;
+        _countingUp = true;
         _updateDivider = true;
     }
 
