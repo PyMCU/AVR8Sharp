@@ -41,7 +41,9 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
     /// Runs instructions until <c>cpu.Cycles</c> reaches <paramref name="targetCycles"/>: the same as
     /// calling <see cref="Decode"/> and <see cref="Cpu.Tick"/> in a loop, with less work per instruction.
     /// The table, the flash and its length stay in registers, and Tick only runs when a clock event is
-    /// due or an interrupt is pending.
+    /// due or an interrupt is pending. SEI, RETI and a write that sets I hold interrupts for one
+    /// instruction (<see cref="Cpu.HoldInterrupts"/>) by making a clock event due at once, so the Tick
+    /// that ends the hold runs here too.
     /// </summary>
     /// <returns>The number of instructions executed.</returns>
     public long RunUntil(Cpu cpu, ulong targetCycles)

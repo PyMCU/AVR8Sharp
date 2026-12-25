@@ -187,6 +187,9 @@ public class CpuCoreAuditTests
 		body (cpu => Step (ref native, cpu));
 		var counting = new CountingDecoder (new ExecutionCounts (0x100));
 		body (cpu => Step (ref counting, cpu));
+		// The native run loop, one instruction per call: every instruction takes a cycle at least
+		var runLoop = new NativeLutDecoder ();
+		body (cpu => runLoop.RunUntil (cpu, cpu.Cycles + 1));
 	}
 
 	private static readonly InterruptConfig Irq = new (4, 0x60, 1, 0x61, 1);
