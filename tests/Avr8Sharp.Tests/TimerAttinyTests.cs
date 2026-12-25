@@ -396,6 +396,19 @@ public class TimerAttiny : AvrTestBase
         });
     }
 
+    [Test(Description = "A register write between a TCCR1 write and its first count leaves one count event queued, not two")]
+    public void OneCountEventAfterAWriteBeforeTheFirstCount()
+    {
+        Cpu.WriteData(TCCR1, CS10);
+        var queued = QueuedClockEvents();
+        Cpu.WriteData(GTCCR, FOC1A);
+        Assert.That(QueuedClockEvents(), Is.EqualTo(queued));
+    }
+
+    private int QueuedClockEvents() => (int)typeof(AVR8Sharp.Core.Cpu)
+        .GetField("_clockEventCount", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+        .GetValue(Cpu)!;
+
     [Test(Description = "COM1B in GTCCR drives OC1B (PB4) on compare match")]
     public void CompareMatchPinB()
     {

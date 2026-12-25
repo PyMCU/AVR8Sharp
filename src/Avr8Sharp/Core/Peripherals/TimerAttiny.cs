@@ -309,6 +309,8 @@ public class AttinyTimer1Peripheral
             _lastCycle = newDivider != 0 ? _cpu.Cycles : 0;
             _updateDivider = false;
             _divider = newDivider;
+            // The TCCR1 write that asked for the new divider queued a count of its own: keep one
+            _cpu.CancelClockEvent(_countEvent);
             if (newDivider != 0)
             {
                 _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)(_lastCycle + (ulong)newDivider - _cpu.Cycles));
