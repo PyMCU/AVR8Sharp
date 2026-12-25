@@ -24,7 +24,6 @@ public class CpuResetPeripherals
 	private const byte CS00 = 1;
 
 	[Test (Description = "An SPI transfer started after a reset runs, though the reset dropped the one in flight")]
-	[Explicit ("Expected to fail until PR #30 makes Cpu.Reset() reset the SPI")]
 	public void SpiTransfersAfterResetMidTransfer ()
 	{
 		var cpu = new AvrCpu (new ushort[0x400]);
@@ -44,7 +43,6 @@ public class CpuResetPeripherals
 
 	[TestCase (false)]
 	[TestCase (true)]
-	[Explicit ("Expected to fail until PR #30 makes Cpu.Reset() reset the timers")]
 	public void TimerRestartedAfterResetCountsLikeAtPowerOn (bool eager)
 	{
 		var reset = NewTimer0Cpu (eager);

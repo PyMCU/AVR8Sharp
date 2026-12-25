@@ -39,7 +39,6 @@ public class FastPwmChannelC : AvrTestBase
 	}
 
 	[Test (Description = "OC1C in non-inverting fast PWM is high for OCR1C + 1 counts of every period")]
-	[Explicit ("Expected to fail until PR #30 adds channel C to the fast PWM action at BOTTOM")]
 	public void NonInvertingHighForOcrPlusOne ()
 	{
 		Cpu.WriteData (DDRB, 0x08); // PB3 (OC1C) as output
