@@ -1164,9 +1164,9 @@ public class TimerPeripheral
         else
         {
             // What a count that spans a whole period does depends on where it started: how
-            // often it comes up on a compare value, and in fast PWM the BOTTOM action comes
-            // after the compare ones. Only the per-clock schedule knows where counts start,
-            // so periods a single CPU step can cover keep it.
+            // often it comes up on a compare value, and in fast PWM whether a match comes
+            // after the last wrap to BOTTOM. Only the per-clock schedule knows where counts
+            // start, so periods a single CPU step can cover keep it.
             if (val > _cachedTop || (long)_cachedTop * _divider < MaxStep) return 0;
             next = _cachedTop + 1;
             if (_compA != 0) next = Nearer(PinCompareValue(_ocrA, _compA), val, next);
