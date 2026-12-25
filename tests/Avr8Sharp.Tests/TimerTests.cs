@@ -204,10 +204,10 @@ public class Timer : AvrTestBase
 		var tcnt = Cpu.ReadData(TCNT0);
         Assert.Multiple(() =>
         {
-            Assert.That(tcnt, Is.EqualTo(3)); // TCNT = 3 (one tick + 3 interrupt-dispatch cycles, AVR spec)
+            Assert.That(tcnt, Is.EqualTo(4)); // TCNT = 4 (one tick + 4 interrupt-dispatch cycles, AVR spec)
             Assert.That(Cpu.ReadData(TIFR0) & TOV0, Is.Zero);
             Assert.That(Cpu.Pc, Is.EqualTo(0x20));
-            Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoInterrupt) = 5
+            Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 2 (tick) + 4 (DoInterrupt) = 6
         });
     }
 	
@@ -230,10 +230,10 @@ public class Timer : AvrTestBase
 		var tcnt = Cpu.ReadData(TCNT0);
 		Assert.Multiple(() =>
 		{
-			Assert.That(tcnt, Is.EqualTo(3)); // TCNT = 3 (one tick + 3 interrupt-dispatch cycles, AVR spec)
+			Assert.That(tcnt, Is.EqualTo(4)); // TCNT = 4 (one tick + 4 interrupt-dispatch cycles, AVR spec)
 			Assert.That(Cpu.ReadData(TIFR0) & 2, Is.Zero);
 			Assert.That(Cpu.Pc, Is.EqualTo(0x20));
-			Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoInterrupt) = 5
+			Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 2 (tick) + 4 (DoInterrupt) = 6
 		});
 	}
 	
@@ -465,10 +465,10 @@ public class Timer : AvrTestBase
 		var tcnt = Cpu.ReadData(TCNT0);
 		Assert.Multiple(() =>
 		{
-			Assert.That(tcnt, Is.EqualTo(0x24)); // TCNT = 0x24 (one tick + 3 interrupt-dispatch cycles, AVR spec)
+			Assert.That(tcnt, Is.EqualTo(0x25)); // TCNT = 0x25 (one tick + 4 interrupt-dispatch cycles, AVR spec)
 			Assert.That(Cpu.ReadData(TIFR0) & OCF0A, Is.Zero);
 			Assert.That(Cpu.Pc, Is.EqualTo(0x1c));
-			Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoInterrupt) = 5
+			Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 2 (tick) + 4 (DoInterrupt) = 6
 		});
 	}
 	
@@ -507,10 +507,10 @@ public class Timer : AvrTestBase
 		var tcnt = Cpu.ReadData(TCNT0);
 		Assert.Multiple(() =>
 		{
-			Assert.That(tcnt, Is.EqualTo(0x24)); // TCNT = 0x24 (one tick + 3 interrupt-dispatch cycles, AVR spec)
+			Assert.That(tcnt, Is.EqualTo(0x25)); // TCNT = 0x25 (one tick + 4 interrupt-dispatch cycles, AVR spec)
 			Assert.That(Cpu.ReadData(TIFR0) & OCF0B, Is.Zero);
 			Assert.That(Cpu.Pc, Is.EqualTo(0x1e));
-			Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoInterrupt) = 5
+			Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 2 (tick) + 4 (DoInterrupt) = 6
 		});
 	}
 	
@@ -1273,10 +1273,10 @@ public class Timer : AvrTestBase
 			Cpu.ReadData(TCNT1); // Refresh TCNT1
 			Assert.Multiple(() =>
 			{
-				Assert.That(Cpu.Mmio.DataView.GetUint16(TCNT1, true), Is.EqualTo(3)); // TCNT = 3 (3 interrupt-dispatch cycles)
+				Assert.That(Cpu.Mmio.DataView.GetUint16(TCNT1, true), Is.EqualTo(4)); // TCNT = 4 (4 interrupt-dispatch cycles)
 				Assert.That(Cpu.ReadData(TIFR1) & TOV1, Is.Zero);
 				Assert.That(Cpu.Pc, Is.EqualTo(0x1a));
-				Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 3 (pre-interrupt) + 3 (DoInterrupt) = 6
+				Assert.That(Cpu.Cycles, Is.EqualTo(7)); // cycles: 3 (pre-interrupt) + 4 (DoInterrupt) = 7
 			});
 		}
 		
@@ -1654,6 +1654,63 @@ public class Timer : AvrTestBase
 			Cpu.Cycles = 3;
 			Cpu.Tick();
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1));
+		}
+
+		[Test (Description = "One edge on T0 counts once when the count toggles OC0A on the same port")]
+		public void T0EdgeCountsOnceWithCompareOutput ()
+		{
+			const int DDRD = 0x2a;
+			const int PCICR = 0x68;
+			const int PCIFR = 0x3b;
+			const int PCMSK2 = 0x6d;
+			const int PCIF2 = 1 << 2;
+			const int COM0A0 = 1 << 6;
+			Cpu.WriteData(DDRD, 1 << 6); // OC0A (PD6) is an output
+			Cpu.WriteData(PCICR, PCIF2);
+			Cpu.WriteData(PCMSK2, 1 << 6); // PCINT22 is PD6
+			Cpu.WriteData(OCR0A, 1);
+			Cpu.WriteData(TCCR0A, COM0A0); // Toggle OC0A on compare match
+			Cpu.WriteData(TCCR0B, CS02 | CS01 | CS00); // Count on rising edge
+			Cpu.Cycles = 1;
+			Cpu.Tick();
+
+			Assert.Multiple (() => {
+				_portD.SetPinValue (T0, true); // TCNT0 0 -> 1 matches OCR0A and toggles PD6
+				Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1), "TCNT0 after one rising edge");
+				Assert.That(Cpu.Mmio.Data[PCIFR] & PCIF2, Is.EqualTo(PCIF2), "PCIF2 after PD6 toggled");
+
+				Cpu.WriteData(PCIFR, PCIF2);
+				_portD.SetPinValue (7, true); // PD7 is not in PCMSK2
+				Assert.That(Cpu.Mmio.Data[PCIFR] & PCIF2, Is.Zero, "PCIF2 after PD7 changed");
+			});
+		}
+
+		[Test (Description = "One edge on T0 does not re-enter the timer when every count drives a compare output")]
+		public void T0EdgeDoesNotReenterTimer ()
+		{
+			const int WGM02 = 1 << 3;
+			var apply = _portD.TimerOverridePin;
+			var depth = 0;
+			var calls = 0;
+			_portD.TimerOverridePin = (pin, mode) => {
+				calls++;
+				// Unbounded, the recursion would end the whole test run with a stack overflow
+				if (++depth > 10) throw new InvalidOperationException ($"TimerOverridePin re-entered {depth} deep for one edge");
+				try {
+					apply (pin, mode);
+				} finally {
+					depth--;
+				}
+			};
+			// Fast PWM with TOP = OCR0A = 0: every count is an overflow, which sets OC0B
+			Cpu.WriteData(TCCR0A, COM0B1 | WGM01 | WGM00);
+			Cpu.WriteData(TCCR0B, WGM02 | CS02 | CS01 | CS00); // Count on rising edge
+			Cpu.Cycles = 1;
+			Cpu.Tick();
+			calls = 0;
+
+			Assert.DoesNotThrow (() => _portD.SetPinValue (T0, true));
+			Assert.That (calls, Is.EqualTo (1), "compare output updates for one count");
 		}
 	}
 
@@ -2050,5 +2107,17 @@ public class Timer : AvrTestBase
 				Assert.That (Cpu.Mmio.Data[TIFR5] & ICF5, Is.EqualTo (ICF5), "ICF5 must be set after capture");
 			});
 		}
+	}
+
+
+	[Test (Description = "TIFR is write-one-to-clear: writing zero keeps flags, writing one clears only that flag")]
+	public void TifrWriteOneToClear ()
+	{
+		Cpu.Mmio.Data[TIFR0] = TOV0 | OCF0A;
+		Cpu.WriteData(TIFR0, 0);
+		Assert.That(Cpu.Mmio.Data[TIFR0], Is.EqualTo(TOV0 | OCF0A));
+
+		Cpu.WriteData(TIFR0, OCF0A);
+		Assert.That(Cpu.Mmio.Data[TIFR0], Is.EqualTo(TOV0));
 	}
 }

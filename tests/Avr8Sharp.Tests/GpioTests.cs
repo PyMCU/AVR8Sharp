@@ -400,7 +400,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo (3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo (4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
 				Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0));
 			});
 			
@@ -425,7 +425,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo (3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo (4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
 				Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0));
 			});
 		}
@@ -445,6 +445,8 @@ public class Gpio : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (1 << INT0));
 		}
 		
+		// INTF0 "is always cleared when INT0 is configured as a level interrupt", while the low
+		// level keeps requesting the interrupt (ATmega328P datasheet 13.2.3 and chapter 13)
 		[Test (Description = "Should a sticky INT0 interrupt while the pin level is low")]
 		public void Int0StickyLow ()
 		{
@@ -457,25 +459,103 @@ public class Gpio : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0));
 			
 			portD.SetPinValue (PD2, false);
-			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (1 << INT0));
+			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0), "INTF0 in level mode, pin low");
 			
-			// This is a sticky interrupt, verify we can't clear the flag:
+			// Writing the flag does not withdraw a level request
 			Cpu.WriteData (EIFR, 1 << INT0);
-			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (1 << INT0));
 			
 			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I------- (enable interrupts)
 			Cpu.Tick ();
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo (3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo (4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
+				Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0), "INTF0 once the vector has run");
 			});
 			
-			// Flag shouldn't be cleared, as the interrupt is sticky
-			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (1 << INT0));
+			// Still low after the RETI: taken again
+			Cpu.Pc = 0x40;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0), "taken again while the pin is low");
 			
-			// But it will be cleared as soon as the pin goes high.
+			// Not once the pin is high
 			portD.SetPinValue (PD2, true);
-			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0));
+			Cpu.Pc = 0x40;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (0x40), "taken with the pin high");
+		}
+
+		[Test (Description = "An INTF0 set by an edge reads 0 once INT0 is configured as a level interrupt")]
+		public void Int0FallingEdgeFlagThenLowLevel ()
+		{
+			Cpu.WriteData (EIMSK, 1 << INT0);
+			Cpu.WriteData (EICRA, 1 << ISC01);
+			portD.SetPinValue (PD2, true);
+			portD.SetPinValue (PD2, false);
+			portD.SetPinValue (PD2, true);
+			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (1 << INT0), "INTF0 after a falling edge");
+
+			Cpu.WriteData (EICRA, 0);
+			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0), "INTF0 in level mode");
+
+			// The pin is high: nothing is left to request the interrupt
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (0), "INT0 taken with the pin high in level mode");
+		}
+
+		[Test (Description = "An INT0 switched from low level to falling edge clears its flag when its vector runs")]
+		public void Int0LowLevelThenFallingEdge ()
+		{
+			Cpu.WriteData (EIMSK, 1 << INT0);
+			Cpu.WriteData (EICRA, 0);
+			portD.SetPinValue (PD2, true);
+			portD.SetPinValue (PD2, false);
+			portD.SetPinValue (PD2, true);
+
+			Cpu.WriteData (EICRA, 1 << ISC01);
+			portD.SetPinValue (PD2, false);
+			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (1 << INT0));
+
+			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I------- (enable interrupts)
+			Cpu.Tick ();
+			Assert.Multiple (() => {
+				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
+				Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0), "INTF0 once the vector has run");
+			});
+
+			// After the RETI the interrupt is not taken again
+			Cpu.Pc = 0x40;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (0x40));
+		}
+
+		[Test (Description = "A low-level INT0 request still pending when INT0 is switched to falling edge goes away")]
+		public void Int0PendingLowLevelThenFallingEdge ()
+		{
+			portD.SetPinValue (PD2, false);
+			Cpu.WriteData (EICRA, 0);
+			Cpu.WriteData (EIMSK, 1 << INT0); // the pin is already low: the request is pending
+
+			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I------- (enable interrupts)
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
+
+			// The handler switches INT0 to the falling edge, then the pin goes high
+			Cpu.WriteData (EICRA, 1 << ISC01);
+			portD.SetPinValue (PD2, true);
+
+			var taken = 0;
+			for (var i = 0; i < 3; i++) {
+				Cpu.Pc = 0x40;
+				Cpu.Mmio.Data[SREG] = 0x80;
+				Cpu.Tick ();
+				if (Cpu.Pc == PC_INT_INT0) taken++;
+			}
+
+			Assert.That (taken, Is.Zero, "INT0 taken without a falling edge");
 		}
 	}
 
@@ -503,7 +583,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_PCINT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo(4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
 				Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0));
 			});
 		}
@@ -524,7 +604,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_PCINT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo(3)); // 3 cycles from DoInterrupt (4 total incl. instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo(4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
 				Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0));
 			});
 		}

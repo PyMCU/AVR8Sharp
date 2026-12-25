@@ -236,6 +236,95 @@ public class Eeprom : AvrTestBase
 			});
 		}
 		
+		// "The EEPROM Ready interrupt generates a constant interrupt when EEPE is cleared. The
+		// interrupt will not be generated during EEPROM write or SPM." (ATmega328P datasheet 8.6.3)
+		[TestCase (true, TestName = "EeReadyNotDuringWriteWithEerieSetBefore")]
+		[TestCase (false, TestName = "EeReadyNotDuringWriteWithEerieSetDuring")]
+		public void EeReadyNotDuringWrite (bool eerieBefore)
+		{
+			var eerie = eerieBefore ? EERIE : 0;
+			Cpu.WriteData (EEARL, 15);
+			Cpu.WriteData (EEDR, 0x55);
+			Cpu.WriteData (EECR, (byte)(EEMPE | eerie));
+			Cpu.WriteData (EECR, (byte)(EEPE | eerie));
+			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I-------
+			if (!eerieBefore) {
+				Cpu.Cycles += 100;
+				Cpu.Tick ();
+				Cpu.WriteData (EECR, EERIE);
+			}
+
+			for (var i = 0; i < 10; i++) {
+				Cpu.Cycles += 1000;
+				Cpu.Tick ();
+				Assert.That (Cpu.Pc, Is.EqualTo (0), $"EE READY taken {Cpu.Cycles} cycles in, EECR 0x{Cpu.Mmio.Data[EECR]:x2}");
+			}
+
+			Cpu.Cycles += 100_000;
+			Cpu.Tick ();
+			Assert.Multiple (() => {
+				Assert.That (_backend.ReadMemory (15), Is.EqualTo (0x55));
+				Assert.That (Cpu.Pc, Is.EqualTo (0x2c), "EE READY once the write completes");
+			});
+
+			// Constant while EEPE is clear: requested again after the RETI
+			Cpu.Pc = 0x40;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (0x2c), "EE READY again after the RETI");
+		}
+
+		// A read strobe leaves the constant EE READY request alone: it is generated "when EEPE is
+		// cleared" (8.6.3), whatever else EECR is written with
+		[Test]
+		public void ReadStrobeKeepsEeReadyRequest ()
+		{
+			Cpu.WriteData (EECR, EERIE);
+			Cpu.WriteData (EECR, EERIE | EERE);
+			Cpu.Pc = 0x40;
+			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I-------
+			Cpu.Cycles++;
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (0x2c), "EE READY after a read with EERIE set and no write running");
+		}
+
+		// "If a write operation is in progress, it is neither possible to read the EEPROM, nor to
+		// change the EEAR Register" (8.6.3, EERE)
+		[Test]
+		public void ReadDuringWriteIsIgnored ()
+		{
+			Cpu.WriteData (EEARL, 3);
+			Cpu.WriteData (EEDR, 0x12);
+			Cpu.WriteData (EECR, EEMPE);
+			Cpu.WriteData (EECR, EEPE);
+			Cpu.Cycles += 100;
+			Cpu.Tick ();
+
+			var cycles = Cpu.Cycles;
+			Cpu.WriteData (EECR, EERE);
+			Assert.Multiple (() => {
+				Assert.That (Cpu.Mmio.Data[EECR] & EEPE, Is.EqualTo (EEPE), "EEPE after a read strobe during the write");
+				Assert.That (Cpu.Mmio.Data[EEDR], Is.EqualTo (0x12), "EEDR after a read strobe during the write");
+				Assert.That (Cpu.Cycles - cycles, Is.Zero, "cycles the read strobe took");
+			});
+
+			// The firmware waits for EEPE, then writes the next byte
+			while ((Cpu.ReadData (EECR) & EEPE) != 0) {
+				Cpu.Cycles += 1000;
+				Cpu.Tick ();
+			}
+			Cpu.WriteData (EEARL, 4);
+			Cpu.WriteData (EEDR, 0x34);
+			Cpu.WriteData (EECR, EEMPE);
+			Cpu.WriteData (EECR, EEPE);
+			Cpu.Cycles += 100_000;
+			Cpu.Tick ();
+			Assert.Multiple (() => {
+				Assert.That (_backend.ReadMemory (3), Is.EqualTo (0x12), "the write in progress at the read");
+				Assert.That (_backend.ReadMemory (4), Is.EqualTo (0x34), "the write started after it");
+			});
+		}
+
 		[Test (Description = "Should skip the write if EEMPE is clear")]
 		public void NoWrite ()
 		{
@@ -404,6 +493,30 @@ public class Eeprom : AvrTestBase
 		});
 	}
 
+	[Test(Description = "A write still queued when Reset() is called directly completes with its own address and data")]
+	public void DirectResetKeepsQueuedWrite()
+	{
+		Cpu.WriteData(EEARL, 1);
+		Cpu.WriteData(EEDR, 0x11);
+		Cpu.WriteData(EECR, (byte)EEMPE);
+		Cpu.WriteData(EECR, (byte)EEPE);
+
+		_eeprom.Reset(); // not Cpu.Reset(): the completion event stays queued
+
+		Cpu.WriteData(EEARL, 2);
+		Cpu.WriteData(EEDR, 0x22);
+		Cpu.WriteData(EECR, (byte)EEMPE);
+		Cpu.WriteData(EECR, (byte)EEPE);
+		Cpu.Cycles += 100_000;
+		Cpu.Tick();
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(_backend.ReadMemory(1), Is.EqualTo(0x11));
+			Assert.That(_backend.ReadMemory(2), Is.EqualTo(0x22));
+		});
+	}
+
 	[Test(Description = "Safety: Setting EEPE more than 4 cycles after EEMPE should not trigger a write")]
 	public void EempeTimeout_ShouldFailAfterFourCycles()
 	{
@@ -481,6 +594,52 @@ public class Eeprom : AvrTestBase
 			});
 		}
 
+		// "If a reset occurs while a write operation is in progress, the write operation will be
+		// completed provided that the power supply voltage is sufficient" (ATmega328P datasheet 8.4.2)
+		[Test]
+		public void WriteInProgressAtResetIsStored()
+		{
+			Cpu.WriteData(EEARL, 5);
+			Cpu.WriteData(EEDR, 0xAA);
+			Cpu.WriteData(EECR, (byte)(EERIE | EEMPE));
+			Cpu.WriteData(EECR, (byte)(EERIE | EEPE));
+			Cpu.Cycles += 100;
+
+			Cpu.Reset();
+
+			Assert.Multiple(() =>
+			{
+				Assert.That(_backend.ReadMemory(5), Is.EqualTo(0xAA), "the byte being written at the reset");
+				Assert.That(Cpu.ReadData(EECR), Is.Zero, "EECR after the reset");
+			});
+			Cpu.WriteData(SREG, 0x80);
+			Cpu.Cycles += 100_000;
+			Cpu.Tick();
+			Assert.That(Cpu.Pc, Is.Zero, "no EE READY interrupt: the reset cleared EERIE");
+		}
+
+		[Test]
+		public void WritesStillQueuedAtResetAreAllStored()
+		{
+			Cpu.WriteData(EEARL, 1);
+			Cpu.WriteData(EEDR, 0x11);
+			Cpu.WriteData(EECR, (byte)EEMPE);
+			Cpu.WriteData(EECR, (byte)EEPE);
+			Cpu.Cycles += 100_000; // The first write is done, but no Tick() has applied it yet
+			Cpu.WriteData(EEARL, 2);
+			Cpu.WriteData(EEDR, 0x22);
+			Cpu.WriteData(EECR, (byte)EEMPE);
+			Cpu.WriteData(EECR, (byte)EEPE);
+
+			Cpu.Reset();
+
+			Assert.Multiple(() =>
+			{
+				Assert.That(_backend.ReadMemory(1), Is.EqualTo(0x11), "the write done before the reset");
+				Assert.That(_backend.ReadMemory(2), Is.EqualTo(0x22), "the write in progress at the reset");
+			});
+		}
+
 		[Test(Description = "After CPU reset, the EEMPE write-enable window must be invalidated")]
 		public void WriteEnableWindow_ResetInvalidatesWindow()
 		{
@@ -501,6 +660,67 @@ public class Eeprom : AvrTestBase
 				Assert.That(_backend.ReadMemory(7), Is.EqualTo(0xFF), "Write must be rejected: EEMPE window was invalidated by reset");
 				Assert.That(Cpu.ReadData(EECR) & EEPE, Is.Zero, "EEPE must be automatically cleared after rejected write");
 			});
+		}
+	}
+
+	[TestFixture]
+	public class Timing : AvrTestBase
+	{
+		private EepromMemoryBackend _backend;
+
+		protected override void SetupPeripherals()
+		{
+			_backend = new EepromMemoryBackend(1024);
+			_ = new EepromPeripheral(Cpu, _backend, null, 8_000_000);
+		}
+
+		private void StartWrite(int eecrValue)
+		{
+			Cpu.WriteData(EEDR, 0x55);
+			Cpu.WriteData(EEARL, 15);
+			Cpu.WriteData(EEARH, 0);
+			Cpu.WriteData(EECR, EEMPE);
+			Cpu.WriteData(EECR, (byte)eecrValue);
+		}
+
+		[Test(Description = "At 8 MHz the atomic erase+write takes 3.4 ms = 27200 cycles, not the 16 MHz count")]
+		public void AtomicWriteScalesWithFrequency()
+		{
+			var start = Cpu.Cycles;
+			StartWrite(EEPE);
+			Cpu.Cycles = start + 27199;
+			Cpu.Tick();
+			Assert.That(Cpu.Mmio.Data[EECR] & EEPE, Is.EqualTo(EEPE), "still programming");
+
+			Cpu.Cycles = start + 27200;
+			Cpu.Tick();
+			Assert.Multiple(() =>
+			{
+				Assert.That(Cpu.Mmio.Data[EECR] & EEPE, Is.Zero);
+				Assert.That(_backend.ReadMemory(15), Is.EqualTo(0x55));
+			});
+		}
+
+		[Test(Description = "Erase-only is 1.8 ms = 14400 cycles at 8 MHz")]
+		public void EraseOnlyScalesWithFrequency()
+		{
+			var start = Cpu.Cycles;
+			StartWrite(EEPE | EEPM0);
+			Cpu.Cycles = start + 14399;
+			Cpu.Tick();
+			Assert.That(Cpu.Mmio.Data[EECR] & EEPE, Is.EqualTo(EEPE));
+
+			Cpu.Cycles = start + 14400;
+			Cpu.Tick();
+			Assert.That(Cpu.Mmio.Data[EECR] & EEPE, Is.Zero);
+		}
+
+		[Test(Description = "Writing EECR without EEPE (e.g. toggling EERIE) must not clear EEPE while programming")]
+		public void EepeSurvivesEecrWrite()
+		{
+			StartWrite(EEPE);
+			Cpu.WriteData(EECR, EERIE);
+			Assert.That(Cpu.Mmio.Data[EECR] & EEPE, Is.EqualTo(EEPE));
 		}
 	}
 }

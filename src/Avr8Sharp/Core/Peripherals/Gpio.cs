@@ -138,9 +138,106 @@ public class GpioPort
 		externalInterrupts: []
 	);
 	
+	// ── ATmega2560 ──────────────────────────────────────────────────────────
+	// Naming scheme for every Mega peripheral config in the core: Mega2560<Peripheral>Config
+	// (Mega2560Timer3Config, Mega2560Usart1Config, Mega2560PortBConfig ...). Interrupt "address"
+	// values are word indices = avr-libc vector number x 2 (the ATmega2560 uses 4-byte JMP vectors).
+	// Checked against the ATmega2560 datasheet register summary and interrupt vector table.
+
+	/// <summary>ATmega2560 INT0 (PD0): EICRA ISC00/01, vector 1 -> word 0x02.</summary>
+	public static readonly ExternalInterrupt Mega2560INT0 = new ExternalInterrupt (eicr: 0x69, eimsk: 0x3d, eifr: 0x3c, iscOffset: 0, index: 0, interrupt: 0x02);
+	/// <summary>ATmega2560 INT1 (PD1): EICRA ISC10/11, vector 2 -> word 0x04.</summary>
+	public static readonly ExternalInterrupt Mega2560INT1 = new ExternalInterrupt (eicr: 0x69, eimsk: 0x3d, eifr: 0x3c, iscOffset: 2, index: 1, interrupt: 0x04);
+	/// <summary>ATmega2560 INT2 (PD2): EICRA ISC20/21, vector 3 -> word 0x06.</summary>
+	public static readonly ExternalInterrupt Mega2560INT2 = new ExternalInterrupt (eicr: 0x69, eimsk: 0x3d, eifr: 0x3c, iscOffset: 4, index: 2, interrupt: 0x06);
+	/// <summary>ATmega2560 INT3 (PD3): EICRA ISC30/31, vector 4 -> word 0x08.</summary>
+	public static readonly ExternalInterrupt Mega2560INT3 = new ExternalInterrupt (eicr: 0x69, eimsk: 0x3d, eifr: 0x3c, iscOffset: 6, index: 3, interrupt: 0x08);
+	/// <summary>ATmega2560 INT4 (PE4): EICRB ISC40/41, vector 5 -> word 0x0A.</summary>
+	public static readonly ExternalInterrupt Mega2560INT4 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 0, index: 4, interrupt: 0x0a);
+	/// <summary>ATmega2560 INT5 (PE5): EICRB ISC50/51, vector 6 -> word 0x0C.</summary>
+	public static readonly ExternalInterrupt Mega2560INT5 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 2, index: 5, interrupt: 0x0c);
+	/// <summary>ATmega2560 INT6 (PE6): EICRB ISC60/61, vector 7 -> word 0x0E.</summary>
+	public static readonly ExternalInterrupt Mega2560INT6 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 4, index: 6, interrupt: 0x0e);
+	/// <summary>ATmega2560 INT7 (PE7): EICRB ISC70/71, vector 8 -> word 0x10.</summary>
+	public static readonly ExternalInterrupt Mega2560INT7 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 6, index: 7, interrupt: 0x10);
+
+	/// <summary>PCINT0 group: PORTB (PCINT0-7), PCMSK0 0x6B, vector 9 -> word 0x12.</summary>
+	public static readonly PinChangeInterrupt Mega2560PCINT0 = new PinChangeInterrupt (pcie: 0, pcicr: 0x68, pcifr: 0x3b, pcmsk: 0x6b, pinChangeInterrupt: 0x12, mask: 0xFF, offset: 0);
+	/// <summary>PCINT1 group, PE0 half (PCINT8 = PCMSK1 bit 0), vector 10 -> word 0x14.</summary>
+	public static readonly PinChangeInterrupt Mega2560PCINT1E = new PinChangeInterrupt (pcie: 1, pcicr: 0x68, pcifr: 0x3b, pcmsk: 0x6c, pinChangeInterrupt: 0x14, mask: 0x01, offset: 0);
+	/// <summary>PCINT1 group, PJ0-6 half (PCINT9-15 = PCMSK1 bits 1-7), vector 10 -> word 0x14.</summary>
+	public static readonly PinChangeInterrupt Mega2560PCINT1J = new PinChangeInterrupt (pcie: 1, pcicr: 0x68, pcifr: 0x3b, pcmsk: 0x6c, pinChangeInterrupt: 0x14, mask: 0x7F, offset: 1);
+	/// <summary>PCINT2 group: PORTK (PCINT16-23), PCMSK2 0x6D, vector 11 -> word 0x16.</summary>
+	public static readonly PinChangeInterrupt Mega2560PCINT2 = new PinChangeInterrupt (pcie: 2, pcicr: 0x68, pcifr: 0x3b, pcmsk: 0x6d, pinChangeInterrupt: 0x16, mask: 0xFF, offset: 0);
+
+	/// <summary>ATmega2560 Port A (digital 22-29).</summary>
+	public static readonly GpioPortConfig Mega2560PortAConfig = new GpioPortConfig (
+		pin: 0x20, ddr: 0x21, port: 0x22,
+		externalInterrupts: []
+	);
+
+	/// <summary>ATmega2560 Port B (PCINT0-7, OC0A/OC1C/OC1A/OC1B/OC2A, SPI).</summary>
+	public static readonly GpioPortConfig Mega2560PortBConfig = new GpioPortConfig (
+		pin: 0x23, ddr: 0x24, port: 0x25,
+		pinChange: Mega2560PCINT0
+	);
+
+	/// <summary>ATmega2560 Port C (digital 30-37).</summary>
+	public static readonly GpioPortConfig Mega2560PortCConfig = new GpioPortConfig (
+		pin: 0x26, ddr: 0x27, port: 0x28,
+		externalInterrupts: []
+	);
+
+	/// <summary>ATmega2560 Port D (INT0-3, T0/T1, ICP1).</summary>
+	public static readonly GpioPortConfig Mega2560PortDConfig = new GpioPortConfig (
+		pin: 0x29, ddr: 0x2a, port: 0x2b,
+		externalInterrupts: [Mega2560INT0, Mega2560INT1, Mega2560INT2, Mega2560INT3]
+	);
+
+	/// <summary>ATmega2560 Port E (INT4-7, PCINT8, OC3A/B/C, T3, ICP3).</summary>
+	public static readonly GpioPortConfig Mega2560PortEConfig = new GpioPortConfig (
+		pin: 0x2c, ddr: 0x2d, port: 0x2e,
+		pinChange: Mega2560PCINT1E,
+		externalInterrupts: [null, null, null, null, Mega2560INT4, Mega2560INT5, Mega2560INT6, Mega2560INT7]
+	);
+
+	/// <summary>ATmega2560 Port F (ADC0-7).</summary>
+	public static readonly GpioPortConfig Mega2560PortFConfig = new GpioPortConfig (
+		pin: 0x2f, ddr: 0x30, port: 0x31,
+		externalInterrupts: []
+	);
+
+	/// <summary>ATmega2560 Port G (OC0B).</summary>
+	public static readonly GpioPortConfig Mega2560PortGConfig = new GpioPortConfig (
+		pin: 0x32, ddr: 0x33, port: 0x34,
+		externalInterrupts: []
+	);
+
+	/// <summary>ATmega2560 Port H (OC4A/B/C, OC2B, T4).</summary>
+	public static readonly GpioPortConfig Mega2560PortHConfig = new GpioPortConfig (
+		pin: 0x100, ddr: 0x101, port: 0x102,
+		externalInterrupts: []
+	);
+
+	/// <summary>ATmega2560 Port J (PCINT9-15).</summary>
+	public static readonly GpioPortConfig Mega2560PortJConfig = new GpioPortConfig (
+		pin: 0x103, ddr: 0x104, port: 0x105,
+		pinChange: Mega2560PCINT1J
+	);
+
+	/// <summary>ATmega2560 Port K (ADC8-15, PCINT16-23).</summary>
+	public static readonly GpioPortConfig Mega2560PortKConfig = new GpioPortConfig (
+		pin: 0x106, ddr: 0x107, port: 0x108,
+		pinChange: Mega2560PCINT2
+	);
+
+	/// <summary>ATmega2560 Port L (OC5A/B/C, T5, ICP4/5).</summary>
+	public static readonly GpioPortConfig Mega2560PortLConfig = new GpioPortConfig (
+		pin: 0x109, ddr: 0x10a, port: 0x10b,
+		externalInterrupts: []
+	);
+
 	private readonly List<InterruptConfig?> _externalInts = [];
-	// Constant (level-triggered) twin of each pin's external interrupt, created on first use
-	private readonly InterruptConfig?[] _lowLevelInts = new InterruptConfig?[8];
 	public event Action<byte, byte>? OnGpioChange;
 	private readonly InterruptConfig? _pcint;
 	private readonly Cpu _cpu;
@@ -232,6 +329,27 @@ public class GpioPort
 		
 		// Move here to be able to test the TimerOverridePin
 		TimerOverridePin = DelegateTimerOverridePin;
+
+		cpu.OnPeripheralReset += ResetState;
+	}
+
+	/// <summary>
+	/// Returns the port to its reset state: every pin an input without pull-up, timer
+	/// overrides released. The register bytes were already zeroed by <see cref="Cpu.Reset"/>.
+	/// <see cref="OnGpioChange"/> listeners are notified so embedders see the pins go back to
+	/// input; the edge callbacks (interrupts, timer clock and capture inputs) are not. Pins held by
+	/// <see cref="SetPinValue"/> belong to the outside world and stay driven.
+	/// </summary>
+	private void ResetState ()
+	{
+		_overrideMask = 0xff;
+		_overrideValue = 0;
+		foreach (var external in _externalInts) {
+			if (external != null) external.Constant = false;
+		}
+		WriteGpio (0, 0);
+		// Not through UpdatePinRegister: the pins take their reset level, no edge reaches the peripherals
+		_lastPin = _cpu.Mmio.Data[_portConfig.PIN] = (byte)(_pinValue & _driven);
 	}
 
 	private void AssignExternalInterrupts (ExternalInterrupt?[] externalInts)
@@ -369,10 +487,14 @@ public class GpioPort
 		var pulled = _cpu.Mmio.Data[_portConfig.PORT] & ~_driven;
 		var newPin = (byte)(((((_pinValue & _driven) | pulled) & ~ddr) | (_lastValue & ddr)) & 0xff);
 		_cpu.Mmio.Data[_portConfig.PIN] = newPin;
-		if (_lastPin == newPin) return;
+		var lastPin = _lastPin;
+		if (lastPin == newPin) return;
+		// Before the listeners run: one that changes a pin (a timer count driving OCnx) comes back
+		// here, and must compare against this state, not find the same edge again
+		_lastPin = newPin;
 		for (var index = 0; index < 8; index++)
 		{
-			if (((newPin & (1 << index)) == (_lastPin & (1 << index)))) continue;
+			if (((newPin & (1 << index)) == (lastPin & (1 << index)))) continue;
 			var value = (newPin & (1 << index)) != 0;
 			ToggleInterrupt ((byte)index, value);
 			var listener = ExternalClockListeners[index];
@@ -381,7 +503,6 @@ public class GpioPort
 				listener(value);
 			}
 		}
-		_lastPin = newPin;
 	}
 
 	private void ToggleInterrupt (byte index, bool risingEdge)
@@ -396,11 +517,9 @@ public class GpioPort
 			if ((_cpu.Mmio.Data[eimsk] & (1 << externalConfig.Index)) != 0) {
 				var configuration = (InterruptMode)((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3);
 				var generateInterrupt = false;
-				var shouldBeConstant = false;
 				switch (configuration) {
 					case InterruptMode.LowLevel:
 						generateInterrupt = !risingEdge;
-						shouldBeConstant = !external!.Constant;
 						break;
 					case InterruptMode.Change:
 						generateInterrupt = true;
@@ -412,11 +531,11 @@ public class GpioPort
 						generateInterrupt = risingEdge;
 						break;
 				}
-				if (shouldBeConstant) {
-					external.Constant = true;
-					_externalInts[index] = external;
-				}
-				if (generateInterrupt) {
+				external.Constant = configuration == InterruptMode.LowLevel;
+				if (generateInterrupt && external.Constant) {
+					// INTFn always reads 0 in level mode (datasheet 13.2.3): the request has no flag
+					_cpu.QueueInterrupt (external);
+				} else if (generateInterrupt) {
 					_cpu.SetInterruptFlag (external!);
 				} else if (external!.Constant) {
 					_cpu.ClearInterrupt (external, true);
@@ -487,23 +606,19 @@ public class GpioPort
 			var external = _portConfig.ExternalInterrupts?[pin];
 			if (external == null) continue;
 			var pinValue = (_lastPin & (1 << pin)) != 0;
-			var eifr = external.EIFR;
 			var eimsk = external.EIMSK;
 			var index = external.Index;
 			var eicr = external.EICR;
 			var iscOffset = external.IscOffset;
-			var interrupt = external.Interrupt;
+			var request = _externalInts[pin]!;
+			var lowLevel = ((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3) == (int)InterruptMode.LowLevel;
+			// A level request lasts only as long as the level is selected: switching away withdraws it.
+			// In level mode the flag reads 0, so an edge request left from before goes too.
+			if (request.Constant || lowLevel) _cpu.ClearInterrupt (request);
+			request.Constant = lowLevel;
 			if ((_cpu.Mmio.Data[eimsk] & (1 << index)) == 0 || pinValue) continue;
-			var configuration = (byte)((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3);
-			if (configuration == (byte)InterruptMode.LowLevel) {
-				_cpu.QueueInterrupt (_lowLevelInts[pin] ??= new InterruptConfig (
-					address: interrupt,
-					flagRegister: eifr,
-					flagMask: (byte)(1 << index),
-					enableRegister: eimsk,
-					enableMask: (byte)(1 << index),
-					constant: true
-				));
+			if (lowLevel) {
+				_cpu.QueueInterrupt (request);
 			}
 		}
 	}

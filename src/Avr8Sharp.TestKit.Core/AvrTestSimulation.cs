@@ -195,7 +195,7 @@ public class AvrTestSimulation
     public AvrTestSimulation AddEeprom(EepromConfig config, out EepromPeripheral eeprom, uint eepromSize = 1024)
     {
         var backend = new EepromMemoryBackend(eepromSize);
-        eeprom = new EepromPeripheral(Runner.Cpu, backend, config);
+        eeprom = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed);
         return this;
     }
 
@@ -203,7 +203,7 @@ public class AvrTestSimulation
     public AvrTestSimulation AddEeprom(EepromConfig config, uint eepromSize = 1024)
     {
         var backend = new EepromMemoryBackend(eepromSize);
-        _ = new EepromPeripheral(Runner.Cpu, backend, config);
+        _ = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed);
         return this;
     }
 

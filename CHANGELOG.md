@@ -124,6 +124,7 @@ Everything in the library is AVR, so the prefix said nothing. Peripherals now en
 | `AvrIoPort`, `AvrPortConfig` | `GpioPort`, `GpioPortConfig` |
 | `AvrTimerConfig`, `AvrUsartConfig`, `AvrSpiConfig`, `AvrTwiConfig`, `AvrAdcConfig`, `AvrEepromConfig`, `AvrWatchdogConfig`, `AvrClockConfig` | the same name without `Avr` |
 | `AvrInterruptConfig`, `AvrExternalInterrupt`, `AvrPinChangeInterrupt` | `InterruptConfig`, `ExternalInterrupt`, `PinChangeInterrupt` |
+| `AvrAttinyTimer1`, `AvrAttinyTimer1Config` (new in this release, see below) | `AttinyTimer1Peripheral`, `AttinyTimer1Config` |
 | `AvrInterrupt.DoAvrInterrupt` | `Interrupt.DoInterrupt` |
 | field `AvrPinChangeInterrupt.PinChangeInterrupt` | `PinChangeInterrupt.Interrupt` |
 | TestKit: `AvrCpuAssertions`, `AvrGpioAssertions`, `AvrMemoryAssertions`, `AvrMemoryView` | `CpuAssertions`, `GpioAssertions`, `MemoryAssertions`, `MemoryView` |
@@ -140,6 +141,128 @@ The handlers in `Opcodes` and the `OpcodeAction` delegate were
 handler directly or builds its own `OpcodeAction` table drops the two `ref`s. The decoders and
 `IInstructionDecoder` are unchanged.
 
+### Bug Fixes: emulator fidelity
+
+Fidelity fixes from an audit of the CPU, the peripherals and the iCircuit integration.
+Several change cycle counts or register values that a test may have pinned; each entry says so.
+
+- **Intel HEX above 64 KB.** `AvrRunner.LoadHex` ignored the extended segment (02) and
+  extended linear (04) records, so a Mega sketch larger than 64 KB wrote its upper half over
+  the start of flash, vectors included. A shared `IntelHex` parser now handles 00/01/02/04,
+  skips 03/05 and verifies checksums. `LoadHex` stays lenient; the new
+  `TryLoadHex(hex, out HexInfo)` is strict and leaves flash untouched when the image has
+  errors or does not fit.
+- **`Cpu.Reset()` is a real reset.** It only reset SP, SREG and PC, so I/O registers and
+  peripheral state survived: after a firmware reload `Serial.write` could hang (TXEN was still
+  set, so UDRE never came back) and pins stayed outputs. The I/O space from 0x20 to the new
+  `Cpu.RamStart` now returns to its reset values (UCSRnA 0x20, UCSRnC 0x06, TWSR 0xF8, the rest
+  0), every peripheral resets its internal state, and port listeners see the pins go back to
+  input. A SPI transfer, TWI bus event or EEPROM write in progress is dropped with the clock
+  events, and the peripheral takes the next one as usual. SRAM and r0-r31 are kept, as on the
+  chip. `RamStart` defaults to 0x200 on 22-bit-PC parts and 0x100 otherwise;
+  `AvrBuilder.WithRamStart` and the TestKit boards set it.
+- **Interrupt response time.** Entry cost 3 cycles; the datasheet gives 4, and 5 on parts with
+  a 22-bit PC. Every ISR timing moves by one cycle (two on the Mega).
+- **One instruction after SEI and RETI.** A pending interrupt was served right after `sei`,
+  `reti` or a write that set I, so `sei; sleep` raced and an always-pending interrupt starved
+  the main loop. The next instruction now always runs first, in every decoder.
+- **USART loses a received byte while transmitting.** Any UCSRnB write with RXEN set cleared
+  RXC; Arduino's HardwareSerial toggles UDRIE on every byte it sends. RXC and the receive
+  buffer are now flushed only when RXEN goes from 1 to 0. Inherited from avr8js.
+- **Write-one-to-clear flags.** TIFRn stored the written value, so clearing one flag wiped
+  the others; ADIF was stored instead of cleared by a written one; SPIF and WCOL were
+  writable, and SPIF did not clear on SPSR-then-SPDR. TWINT, WDIF and EEPE were lost on
+  writes that left them at 0. All now follow the datasheet.
+- **ATmega2560 configs.** Timer0/1/2 drove the 328P compare-output pins, so `analogWrite` on
+  Mega pins 4, 9, 10, 11, 12 and 13 hit the wrong pin or none. Timer1 had no channel C, and
+  Timer3/4 had no input capture. INT0-7 did not exist and the pin-change interrupts went to
+  328P vectors, so `attachInterrupt` and SoftwareSerial RX were dead on the Mega.
+- **Channel C in fast PWM** never set its pin at BOTTOM, so OCnC PWM did not toggle.
+- **ATtiny85 EEPROM.** EEARH was mapped to address 0x00 (r0), so `eeprom_write_byte` with
+  interrupts enabled threw. It is now 0x3F, and the memory backend wraps addresses beyond the
+  EEPROM size, as the chip does.
+- **ATtiny85 Timer1** used the generic ATmega timer: TOV1 on the wrong bit, TCCR1 read r0 as
+  TCCRA (PB1 froze high), no CTC1, PWM1A/B, OCR1C or prescalers above /64.
+  `ATtiny85Simulation.Timer1` is now an `AttinyTimer1Peripheral`, ported from avr8js
+  `timer-attiny.ts`. It schedules a clock event per count, as avr8js does.
+- **EEPROM write time** was fixed in 16 MHz cycles; it now scales with the CPU frequency
+  (3.4 ms erase and write, 1.8 ms either alone).
+
+### Bug Fixes: latent defects
+
+Found while reading the hot path and the timers for the performance work. Each fix has a test
+that fails without it.
+
+- **`Cpu.SetProgramByte` at an odd address** paired the byte with the one after it instead of
+  the one before, so the word the CPU fetches held the wrong bytes, and writing the last byte
+  of flash threw. It now rebuilds the word that contains the address.
+- **EICALL had no stack check.** PUSH, CALL, RCALL, ICALL and interrupt entry throw
+  `AvrStackOverflowException` below `StackLowLimit`; EICALL pushed its three bytes without
+  looking.
+- **INTn stayed a level interrupt.** Once an external interrupt had been used in low-level
+  mode, its request was never cleared automatically again: after a switch to an edge mode the
+  flag stayed set when the vector ran, and the handler was entered over and over. The request
+  now follows the mode in EICRx on every pin change and on every write to EICRx, EIMSK or
+  EIFR, and a pending level request is withdrawn when the mode leaves low level. Changing the
+  mode raises no interrupt of its own.
+- **Pin listeners saw the same edge twice.** A port told its listeners about a change before
+  it recorded the new pin state. A listener that drove a pin in response (a timer clocked from
+  T0 with a compare output on the same port) came back into the port, found the edge again and
+  counted it twice. With a compare output that changes on every count the recursion had no
+  end and the process died with a stack overflow.
+- **Timer counts longer than a period.** These happen when a host advances `Cycles` between
+  ticks, not in the run loop, which never steps a timer more than a few clocks at once. A
+  phase-correct count dropped multiples of 256 clocks. Its two code paths disagreed above 0xFF,
+  and `Reset()` left the cached TOP stale, which also made CTC and fast PWM count to the old
+  TOP. A count that spans a whole period never matched a compare value, so with TOP = 0 the
+  compare flag never set and OCnx never toggled, where the datasheet gives a match on every
+  clock.
+- **ELPM, EIJMP and EICALL on a part that lacks them.** ELPM needs RAMPZ (more than 64 KB of
+  flash) and EIJMP and EICALL need EIND (more than 128 KB). On smaller parts the opcodes are
+  undefined, but the emulator ran them: ELPM read like LPM or threw a bare
+  `IndexOutOfRangeException`, and EICALL pushed three bytes for a RET that pops two. They now
+  throw `AvrUnsupportedInstructionException`, as XCH, LAC, LAS and LAT do on a classic core.
+- **POP on an empty stack** moved SP past the end of memory and threw a bare
+  `IndexOutOfRangeException`. It now throws `AvrStackUnderflowException` before it changes SP,
+  as RET and RETI do.
+- **A CPU reset raised pin edges.** When a pin that was high read low after the reset, the port
+  told the timers about a falling edge, so an input capture flag (ICFn) or a count on T0/T1
+  survived the reset. The pins now take their reset level without an edge; `OnGpioChange`
+  listeners are still told.
+- **EEPROM.** A write in progress when the CPU resets is completed instead of lost (datasheet
+  8.4.2). The EEPROM Ready interrupt is no longer taken while a write is in progress, and a read
+  no longer clears EEPE or cancels that interrupt (8.6.3). A read attempted during a write is
+  ignored.
+- **INTFn in level mode** reads 0, as the datasheet says (13.2.3); the low level still requests
+  the interrupt.
+- **A counter above TOP** in CTC and fast PWM (after OCRnA or ICRn is lowered below TCNTn, or
+  TCNTn is written above TOP) counts on to MAX and wraps before it can match TOP (15.7.2),
+  instead of jumping back into range.
+- **Fast PWM across BOTTOM.** When one count passed both BOTTOM and a compare match, the BOTTOM
+  level was applied last whatever the real order, so at prescaler 1 a small OCRnx left the
+  output high for a whole period. Events are now taken in clock order. A compare register above
+  TOP no longer sets its flag at every wrap (15.5).
+- **`TimerPeripheral.Reset()`** left a phase-correct timer counting down from BOTTOM
+  (0, 255, 254). It now counts up.
+
+### New: fidelity additions
+
+- `Mega2560<Peripheral>Config` in the core: `TimerPeripheral.Mega2560Timer0Config` to
+  `Timer5Config`, `UsartPeripheral.Mega2560Usart0Config` to `Usart3Config`, `SpiPeripheral`,
+  `TwiPeripheral`, `EepromPeripheral`, `WatchdogPeripheral` and `AdcPeripheral.Mega2560*Config`,
+  and `GpioPort.Mega2560PortAConfig` to `PortLConfig` with INT0-7 and PCINT0-2.
+  `ArduinoMegaSimulation` uses them.
+- Timers sample their ICPn pin when the config names one (Mega Timer1/3/4/5), on the edge
+  selected by ICESn.
+- `TimerConfig.CreateNew` takes nullable arguments, so an explicit 0 can be set.
+- `AdcPeripheral.Avcc` and `Aref` are settable (5 V by default).
+- `Cpu.OnInterruptDispatch`, `OnBreakpoint` and `OnSleep` are per-CPU events; the static
+  `Interrupt` hooks still work but are obsolete, because they fire for every CPU in the
+  process.
+- `AvrRunner.Run(budget)`, `RunUntil(cycle)` and `RunCycles(budget)` carry the target across
+  calls, so stepping in small slices no longer drifts. `Execute()` uses the same target. On the
+  native decoder all four run through `NativeLutDecoder.RunUntil`.
+
 ### Performance
 
 The core runs about twice as fast. Native decoder, millions of emulated instructions per
@@ -153,7 +276,10 @@ second, on an Apple M5 Pro with .NET 10 (arm64 is the only architecture measured
 | NOP sled (dispatch only) | 419 | 805 | 1.9x |
 
 On `blink` the `lut` decoder goes from 191 to 391 MIPS and `switch` from 152 to 387. One
-emulated instruction of `blink` costs 58 host instructions, down from 123.
+emulated instruction of `blink` costs 60 host instructions, down from 123. These figures were
+measured before the fidelity fixes above, which add 1.5 host instructions per emulated
+instruction on `blink`, 1.0 on `led_chaser` and none on `serial_hello` or the NOP sled: most
+of it is the `Tick` that ends the interrupt hold after SEI, RETI or a write that sets I.
 `AvrTestSimulation.RunCycles` goes from about 215 to about 595 million cycles per second on
 the same firmware, which the Python package runs on too.
 

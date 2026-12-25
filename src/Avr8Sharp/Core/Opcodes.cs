@@ -106,7 +106,11 @@ public static unsafe class Opcodes
     {
         var bit = (opcode & 0x70) >> 4;
         if (bit < 6) cpu._sregArith |= (byte)(1 << bit);
-        else cpu._data[95] |= (byte)(1 << bit);
+        else
+        {
+            if (bit == 7 && (cpu._data[95] & 0x80) == 0) cpu.HoldInterrupts();
+            cpu._data[95] |= (byte)(1 << bit);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -208,9 +212,12 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void EICALL(Cpu cpu, ushort opcode)
     {
+        RequireEind(cpu, opcode, "EICALL");
         var retAddr = cpu.Pc + 1;
         var sp = cpu.GetReg16(93);
         var eind = cpu._data[0x5c];
+        if (sp - 2 < cpu.StackLowLimit)
+            throw new AvrStackOverflowException(cpu.Pc, sp - 2, cpu.StackLowLimit);
         cpu._ram[sp] = (byte)(retAddr & 255);
         cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
         cpu._ram[sp - 2] = (byte)((retAddr >> 16) & 255);
@@ -222,6 +229,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void EIJMP(Cpu cpu, ushort opcode)
     {
+        RequireEind(cpu, opcode, "EIJMP");
         var eind = cpu._data[0x5c];
         cpu.Pc = (uint)(((eind << 16) | cpu.GetReg16(30)) - 1);
         cpu.Cycles++;
@@ -230,6 +238,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ELPM(Cpu cpu, ushort opcode)
     {
+        RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
         cpu._data[0] = cpu.ProgBytes[(rampz << 16) | cpu.GetReg16(30)];
         cpu.Cycles += 2;
@@ -238,6 +247,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ELPM_REG(Cpu cpu, ushort opcode)
     {
+        RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[rampz << 16 | cpu.GetReg16(30)];
         cpu.Cycles += 2;
@@ -246,6 +256,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ELPM_INC(Cpu cpu, ushort opcode)
     {
+        RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
         var i = cpu.GetReg16(30);
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[rampz << 16 | i];
@@ -583,14 +594,13 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void BREAK(Cpu cpu, ushort opcode)
     {
-        Interrupt.OnBreakpoint?.Invoke(cpu.Pc);
+        cpu.RaiseBreakpoint();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SLEEP(Cpu cpu, ushort opcode)
     {
-        // Invoke OnSleep with SM2:SM1:SM0 bits from SMCR register (0x53), bits 3:1
-        Interrupt.OnSleep?.Invoke((byte)((cpu._data[0x53] >> 1) & 0x07));
+        cpu.RaiseSleep();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -612,13 +622,15 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void OUT(Cpu cpu, ushort opcode)
     {
-        cpu.WriteData((ushort)(((opcode & 0xf) | ((opcode & 0x600) >> 5)) + 32), cpu._data[(opcode & 0x1f0) >> 4]);
+        cpu.WriteDataSreg((ushort)(((opcode & 0xf) | ((opcode & 0x600) >> 5)) + 32), cpu._data[(opcode & 0x1f0) >> 4]);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void POP(Cpu cpu, ushort opcode)
     {
         var value = cpu.GetReg16(93) + 1;
+        if (value >= cpu._ram.Length)
+            throw new AvrStackUnderflowException(cpu.Pc, value - 1, "POP");
         cpu.SetReg16(93, (ushort)value);
         cpu._data[(opcode & 0x1f0) >> 4] = cpu._ram[value];
         cpu.Cycles++;
@@ -690,6 +702,7 @@ public static unsafe class Opcodes
 
         cpu.Cycles += cpu.Pc22Bits ? 4UL : 3UL;
         cpu._data[95] |= 0x80; // Enable interrupts
+        cpu.HoldInterrupts();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -796,7 +809,7 @@ public static unsafe class Opcodes
     {
         var value = cpu._data[(opcode & 0x1f0) >> 4];
         var addr = cpu.ProgramMemory[(int)(cpu.Pc + 1)];
-        cpu.WriteData(addr, value);
+        cpu.WriteDataSreg(addr, value);
         cpu.Pc++;
         cpu.Cycles++;
     }
@@ -804,7 +817,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STX(Cpu cpu, ushort opcode)
     {
-        cpu.WriteData(cpu.GetReg16(26), cpu._data[(opcode & 0x1f0) >> 4]);
+        cpu.WriteDataSreg(cpu.GetReg16(26), cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.Cycles++;
     }
 
@@ -812,7 +825,7 @@ public static unsafe class Opcodes
     public static void STX_INC(Cpu cpu, ushort opcode)
     {
         var x = cpu.GetReg16(26);
-        cpu.WriteData(x, cpu._data[(opcode & 0x1f0) >> 4]);
+        cpu.WriteDataSreg(x, cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.SetReg16(26, (ushort)(x + 1));
         cpu.Cycles++;
     }
@@ -823,14 +836,14 @@ public static unsafe class Opcodes
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var x = cpu.GetReg16(26) - 1;
         cpu.SetReg16(26, (ushort)x);
-        cpu.WriteData((ushort)x, i);
+        cpu.WriteDataSreg((ushort)x, i);
         cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STY(Cpu cpu, ushort opcode)
     {
-        cpu.WriteData(cpu.GetReg16(28), cpu._data[(opcode & 0x1f0) >> 4]);
+        cpu.WriteDataSreg(cpu.GetReg16(28), cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.Cycles++;
     }
 
@@ -839,7 +852,7 @@ public static unsafe class Opcodes
     {
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var y = cpu.GetReg16(28);
-        cpu.WriteData(y, i);
+        cpu.WriteDataSreg(y, i);
         cpu.SetReg16(28, (ushort)(y + 1));
         cpu.Cycles++;
     }
@@ -850,14 +863,14 @@ public static unsafe class Opcodes
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var y = cpu.GetReg16(28) - 1;
         cpu.SetReg16(28, (ushort)y);
-        cpu.WriteData((ushort)y, i);
+        cpu.WriteDataSreg((ushort)y, i);
         cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STDY(Cpu cpu, ushort opcode)
     {
-        cpu.WriteData(
+        cpu.WriteDataSreg(
             (ushort)(cpu.GetReg16(28) +
                      ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8))),
             cpu._data[(opcode & 0x1f0) >> 4]
@@ -868,7 +881,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STZ(Cpu cpu, ushort opcode)
     {
-        cpu.WriteData(cpu.GetReg16(30), cpu._data[(opcode & 0x1f0) >> 4]);
+        cpu.WriteDataSreg(cpu.GetReg16(30), cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.Cycles++;
     }
 
@@ -876,7 +889,7 @@ public static unsafe class Opcodes
     public static void STZ_INC(Cpu cpu, ushort opcode)
     {
         var z = cpu.GetReg16(30);
-        cpu.WriteData(z, cpu._data[(opcode & 0x1f0) >> 4]);
+        cpu.WriteDataSreg(z, cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.SetReg16(30, (ushort)(z + 1));
         cpu.Cycles++;
     }
@@ -887,14 +900,14 @@ public static unsafe class Opcodes
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var z = cpu.GetReg16(30) - 1;
         cpu.SetReg16(30, (ushort)z);
-        cpu.WriteData((ushort)z, i);
+        cpu.WriteDataSreg((ushort)z, i);
         cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STDZ(Cpu cpu, ushort opcode)
     {
-        cpu.WriteData(
+        cpu.WriteDataSreg(
             (ushort)(cpu.GetReg16(30) +
                      ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8))),
             cpu._data[(opcode & 0x1f0) >> 4]
@@ -959,6 +972,31 @@ public static unsafe class Opcodes
     {
         if (cpu.Core != AvrCore.Xmega)
             throw new AvrUnsupportedInstructionException(cpu.Pc, opcode, mnemonic, cpu.Core);
+    }
+
+    /// <summary>
+    /// EIJMP and EICALL need EIND, which only parts with more than 128 KB of flash have
+    /// (DS40002198, 2.3 and Appendix A). On a part with a 16-bit PC the opcode is undefined,
+    /// and running it would push three bytes for a RET that pops two.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void RequireEind(Cpu cpu, ushort opcode, string mnemonic)
+    {
+        if (!cpu.Pc22Bits)
+            throw new AvrUnsupportedInstructionException(cpu.Pc, opcode, mnemonic, cpu.Core,
+                "it needs EIND, which only parts with more than 128 KB of flash have");
+    }
+
+    /// <summary>
+    /// ELPM needs RAMPZ, which only parts with more than 64 KB of flash have (DS40002198, 2.2
+    /// and Appendix A).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void RequireRampz(Cpu cpu, ushort opcode)
+    {
+        if (cpu.ProgBytes.Length <= 0x10000)
+            throw new AvrUnsupportedInstructionException(cpu.Pc, opcode, "ELPM", cpu.Core,
+                "it needs RAMPZ, which only parts with more than 64 KB of flash have");
     }
 
     // SREG of the 8-bit addition d + r (+ carry in) = sum, untruncated.

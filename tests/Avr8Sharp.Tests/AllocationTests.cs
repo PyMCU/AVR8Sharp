@@ -208,6 +208,44 @@ public class Allocations : AvrTestBase
 		Assert.That (written, Is.EqualTo (Warmup + Repetitions));
 	}
 
+	[Test (Description = "EEPROM: writes after a CPU reset that dropped a write in progress do not allocate")]
+	public void EepromWriteAfterReset ()
+	{
+		StartEepromWrite (Cpu, 15, 0xa5);
+		Cpu.Reset (); // drops the completion event of that write
+
+		byte value = 0;
+		var written = 0;
+		AssertNoAllocations (() => {
+			value++;
+			StartEepromWrite (Cpu, 15, value);
+			Cpu.Cycles += 60000; // more than the 3.4 ms of an atomic erase + write
+			Cpu.Tick ();
+			if (_eepromBackend.ReadMemory (15) == value) written++;
+		});
+
+		Assert.That (written, Is.EqualTo (Warmup + Repetitions));
+	}
+
+	[Test (Description = "TWI: transactions after a CPU reset that dropped a queued bus event do not allocate")]
+	public void TwiTransactionAfterReset ()
+	{
+		Cpu.WriteData (TWCR, TWINT | TWSTA | TWEN); // queues the START for the next Tick
+		Cpu.Reset (); // drops it
+
+		AssertNoAllocations (() => {
+			TwiEvent (TWINT | TWSTA | TWEN, 0x08); // START
+			Cpu.WriteData (TWDR, 0x44);
+			TwiEvent (TWINT | TWEN, 0x18); // SLA+W, ACK
+			TwiEvent (TWINT | TWSTO | TWEN, 0xf8); // STOP
+		});
+
+		Assert.Multiple (() => {
+			Assert.That (_twiSlave.Events, Is.EqualTo (3 * (Warmup + Repetitions)));
+			Assert.That (_twiStatusErrors, Is.Zero, "events that ended in an unexpected TWSR status");
+		});
+	}
+
 	[Test (Description = "Watchdog: WDTCSR writes, a timeout interrupt and a timeout reset do not allocate")]
 	public void WatchdogTimeouts ()
 	{

@@ -13,6 +13,21 @@ public class Cpu : AvrTestBase
 		Assert.That(Cpu.Sp, Is.EqualTo(0x10FF));
 	}
 	
+	[Test(Description = "SetProgramByte at an odd address replaces the high byte of its word, up to the last byte of flash")]
+	public void SetProgramByte_OddAddress()
+	{
+		var cpu = new AVR8Sharp.Core.Cpu(new ushort[4]);
+		cpu.SetProgramWord(1, 0x1234);
+		cpu.SetProgramWord(3, 0x5678);
+		cpu.SetProgramByte(3, 0xab);
+		Assert.Multiple(() =>
+		{
+			Assert.That(cpu.ProgramMemory[1], Is.EqualTo(0xab34), "word 1 after writing byte 3");
+			Assert.DoesNotThrow(() => cpu.SetProgramByte(7, 0xcd), "writing the last byte");
+			Assert.That(cpu.ProgramMemory[3], Is.EqualTo(0xcd78), "word 3 after writing byte 7");
+		});
+	}
+	
 	[TestFixture]
 	public class Events : AvrTestBase
 	{

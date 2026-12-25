@@ -23,11 +23,32 @@ public class EepromPeripheral
         atomicCycles: 54400   // 3.4 ms at 16 MHz (atomic erase+write, datasheet Table 7-1)
     );
 
+    /// <summary>ATmega2560 EEPROM: same registers as the ATmega328P; EE_READY is vector 30 -> word 0x3C.</summary>
+    public static readonly EepromConfig Mega2560EepromConfig = new EepromConfig(
+        eepromReadyInterrupt: 0x3c,
+        eecr: 0x3f,
+        eedr: 0x40,
+        eearl: 0x41,
+        eearh: 0x42,
+        eraseCycles: 28800,
+        writeCycles: 28800,
+        atomicCycles: 54400
+    );
+
+    /// <summary>
+    /// CPU frequency the cycle counts in <see cref="EepromConfig"/> are expressed at (16 MHz).
+    /// The EEPROM programming time is fixed in wall-clock time (datasheet: 3.4 ms erase+write,
+    /// 1.8 ms erase-only or write-only, self-timed), so the cycles scale with the CPU frequency.
+    /// </summary>
+    public const uint ReferenceFrequencyHz = 16_000_000;
+
+    /// <summary>CPU frequency in Hz used to convert the configured times into cycles.</summary>
+    public uint FrequencyHz { get; set; }
+
     private ulong _writeEnabledCycles = 0;
     private ulong _writeCompleteCycles = 0;
-    // The write that _completeWriteAction will complete. _completionQueued is set until that
-    // event runs. A CPU reset that drops the event leaves it set, and later writes then get a
-    // closure each: a reset handler must not clear it, an earlier one may just have queued the event.
+    // The write that _completeWriteAction will complete. _completionQueued is set while that
+    // event is queued, or until Reset() completes the write if Cpu.Reset() dropped the event.
     private bool _pendingErase;
     private bool _pendingWrite;
     private ushort _pendingAddr;
@@ -39,9 +60,11 @@ public class EepromPeripheral
     readonly IEepromBackend _backend;
     readonly Cpu _cpu;
 
-    public EepromPeripheral(Cpu cpu, IEepromBackend backend, EepromConfig? config = null)
+    public EepromPeripheral(Cpu cpu, IEepromBackend backend, EepromConfig? config = null,
+        uint frequencyHz = ReferenceFrequencyHz)
     {
         _cpu = cpu;
+        FrequencyHz = frequencyHz == 0 ? ReferenceFrequencyHz : frequencyHz;
         _backend = backend;
         _config = config ?? EepromConfig;
         _eer = new InterruptConfig(
@@ -63,13 +86,11 @@ public class EepromPeripheral
         {
             var addr = (ushort)((cpu.Mmio.Data[_config.EEARH] << 8) | cpu.Mmio.Data[_config.EEARL]);
 
-            cpu.Mmio.Data[_config.EECR] = (byte)((cpu.Mmio.Data[_config.EECR] & ~EECR_WRITE_MASK) | (eecr & EECR_WRITE_MASK));
+            // EEPE is set only by the write sequence below and cleared by hardware when the
+            // programming finishes; writing zero to it (e.g. toggling EERIE) must not clear it.
+            var keepEepe = (eecr & EEPE) == 0 ? cpu.Mmio.Data[_config.EECR] & EEPE : 0;
+            cpu.Mmio.Data[_config.EECR] = (byte)((cpu.Mmio.Data[_config.EECR] & ~EECR_WRITE_MASK) | (eecr & EECR_WRITE_MASK) | keepEepe);
             cpu.UpdateInterruptEnable(_eer, eecr);
-
-            if ((eecr & EERE) != 0)
-            {
-                cpu.ClearInterrupt(_eer);
-            }
 
             if ((eecr & EEMPE) != 0)
             {
@@ -81,6 +102,8 @@ public class EepromPeripheral
             // Read
             if ((eecr & EERE) != 0)
             {
+                // "If a write operation is in progress, it is neither possible to read the EEPROM" (8.6.3)
+                if (cpu.Cycles < _writeCompleteCycles) return true;
                 cpu.Mmio.Data[_config.EEDR] = _backend.ReadMemory(addr);
                 // When the EEPROM is read, the CPU is halted for four cycles before the
                 // next instruction is executed.
@@ -94,7 +117,7 @@ public class EepromPeripheral
                 // If EEMPE is zero, setting EEPE will have no effect.
                 if (cpu.Cycles >= _writeEnabledCycles)
                 {
-                    cpu.Mmio.Data[_config.EECR] &= ~EEPE & 0xFF;
+                    if (cpu.Cycles >= _writeCompleteCycles) cpu.Mmio.Data[_config.EECR] &= ~EEPE & 0xFF;
                     return true;
                 }
 
@@ -130,24 +153,24 @@ public class EepromPeripheral
                     if (doWrite) duration += (int)_config.WriteCycles;
                 }
 
+                // Config cycles are at the 16 MHz reference; rescale to the actual CPU clock.
+                if (FrequencyHz != ReferenceFrequencyHz)
+                {
+                    duration = (int)Math.Max(1L, (long)duration * FrequencyHz / ReferenceFrequencyHz);
+                }
+
+                // The write before is done, only no Tick() has applied it yet: one write in flight at a time
+                CompletePendingWrite();
                 _writeCompleteCycles = cpu.Cycles + (ulong)duration;
                 cpu.Mmio.Data[_config.EECR] |= EEPE;
-
-                if (_completionQueued)
-                {
-                    // A completion is still queued (the clock was not ticked since it came due, or
-                    // Reset() was called): this write gets a closure of its own, so each keeps its data.
-                    cpu.AddClockEvent(CaptureWrite(doErase, doWrite, capturedAddr, capturedData), duration);
-                }
-                else
-                {
-                    _pendingErase = doErase;
-                    _pendingWrite = doWrite;
-                    _pendingAddr = capturedAddr;
-                    _pendingData = capturedData;
-                    _completionQueued = true;
-                    cpu.AddClockEvent(_completeWriteAction, duration);
-                }
+                // Queued above while EEPE was still clear: no EE READY during a write (8.6.3)
+                cpu.ClearInterrupt(_eer, false);
+                _pendingErase = doErase;
+                _pendingWrite = doWrite;
+                _pendingAddr = capturedAddr;
+                _pendingData = capturedData;
+                _completionQueued = true;
+                cpu.AddClockEvent(_completeWriteAction, duration);
 
                 cpu.Cycles += 2;
             }
@@ -166,16 +189,22 @@ public class EepromPeripheral
         _cpu.SetInterruptFlag(_eer);
     }
 
-    private Action CaptureWrite(bool doErase, bool doWrite, ushort capturedAddr, byte capturedData) =>
-        () => CompleteWrite(doErase, doWrite, capturedAddr, capturedData);
+    private void CompletePendingWrite()
+    {
+        if (!_completionQueued) return;
+        _cpu.ClearClockEvent(_completeWriteAction);
+        _completeWriteAction();
+    }
 
     /// <summary>
-    /// Resets EEPROM state after a CPU reset. Clears the write-enable window and
-    /// the write-in-progress flag so stale cycle values from before the reset cannot
-    /// block or spuriously allow writes in the new execution context.
+    /// Resets EEPROM state after a CPU reset. A write in progress is completed at once, as the
+    /// datasheet says it completes across a reset (8.4.2 "Preventing EEPROM Corruption"). Then the
+    /// write-enable window and the write-in-progress flag are cleared, so stale cycle values from
+    /// before the reset cannot block or spuriously allow writes in the new execution context.
     /// </summary>
     public void Reset()
     {
+        CompletePendingWrite();
         _writeEnabledCycles = 0;
         _writeCompleteCycles = 0;
         _cpu.Mmio.Data[_config.EECR] &= unchecked((byte)~(EEPE | EEMPE));
@@ -203,19 +232,23 @@ public class EepromMemoryBackend : IEepromBackend
         }
     }
 
+    // On silicon the address bits above the EEPROM size are ignored (the address registers
+    // are wider than the array), so out-of-range addresses wrap instead of faulting.
+    private int Index(uint address) => (int)(address % (uint)_memory.Length);
+
     public byte ReadMemory(uint address)
     {
-        return _memory[address];
+        return _memory[Index(address)];
     }
 
     public void WriteMemory(uint address, byte value)
     {
-        _memory[address] &= value;
+        _memory[Index(address)] &= value;
     }
 
     public void EraseMemory(uint address)
     {
-        _memory[address] = 0xFF;
+        _memory[Index(address)] = 0xFF;
     }
 }
 
