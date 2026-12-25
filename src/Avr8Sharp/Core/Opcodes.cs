@@ -12,14 +12,7 @@ public static unsafe class Opcodes
         var sum = d + r + (cpu._sregArith & 1);
         var R = (byte)(sum & 255);
         cpu._data[(opcode & 0x1f0) >> 4] = R;
-        var sreg = 0;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((R ^ r) & (d ^ R) & 128) != 0 ? 8 : 0;
-        sreg |= (sreg >> 2 & 1 ^ sreg >> 3 & 1) != 0 ? 0x10 : 0;
-        sreg |= (sum & 256) != 0 ? 1 : 0;
-        sreg |= (8 & (d & r | r & ~R | ~R & d)) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)AddFlags(d, r, sum);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -29,14 +22,7 @@ public static unsafe class Opcodes
         var r = cpu._data[(opcode & 0xf) | (opcode & 0x200) >> 5];
         var R = (byte)(d + r);
         cpu._data[(opcode & 0x1f0) >> 4] = R;
-        var sreg = 0;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((R ^ r) & (R ^ d) & 128) != 0 ? 8 : 0;
-        sreg |= (sreg >> 2 & 1 ^ sreg >> 3 & 1) != 0 ? 0x10 : 0;
-        sreg |= (d + r & 256) != 0 ? 1 : 0;
-        sreg |= (8 & (d & r | r & ~R | ~R & d)) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)AddFlags(d, r, d + r);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -44,15 +30,13 @@ public static unsafe class Opcodes
     {
         var addr = (ushort)(2 * ((opcode & 0x30) >> 4) + 24);
         var value = cpu.GetReg16(addr);
-        var R = (ushort)(value + ((opcode & 0xf) | ((opcode & 0xc0) >> 2)) & 0xffff);
+        var sum = value + ((opcode & 0xf) | ((opcode & 0xc0) >> 2));
+        var R = (ushort)sum;
         cpu.SetReg16(addr, R);
-        var sreg = cpu._sregArith & 0x20;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (0x8000 & R) != 0 ? 4 : 0;
-        sreg |= (~value & R & 0x8000) != 0 ? 8 : 0;
-        sreg |= ((sreg >> 2 & 1) ^ (sreg >> 3 & 1)) != 0 ? 0x10 : 0;
-        sreg |= (~R & value & 0x8000) != 0 ? 1 : 0;
-        cpu._sregArith = (byte)sreg;
+        // The addend is below 64: only a positive value can overflow, and the carry is bit 16 of sum.
+        var n = R & 0x8000;
+        var v = ~value & R & 0x8000;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x20) | (R == 0 ? 1 : 0) << 1 | n >> 13 | v >> 12 | (n ^ v) >> 11 | sum >> 16);
         cpu.Cycles++;
     }
 
@@ -61,11 +45,7 @@ public static unsafe class Opcodes
     {
         var R = (byte)(cpu._data[(opcode & 0x1f0) >> 4] & cpu._data[(opcode & 0xf) | (opcode & 0x200) >> 5]);
         cpu._data[(opcode & 0x1f0) >> 4] = R;
-        var sreg = cpu._sregArith & 0x21;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((sreg >> 2 & 1) ^ (sreg >> 3 & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x21) | LogicFlags(R));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -73,11 +53,7 @@ public static unsafe class Opcodes
     {
         var R = (byte)(cpu._data[((opcode & 0xf0) >> 4) + 16] & ((opcode & 0xf) | ((opcode & 0xf00) >> 4)));
         cpu._data[((opcode & 0xf0) >> 4) + 16] = R;
-        var sreg = cpu._sregArith & 0x21;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((sreg >> 2 & 1) ^ (sreg >> 3 & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x21) | LogicFlags(R));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -86,13 +62,7 @@ public static unsafe class Opcodes
         var value = cpu._data[(opcode & 0x1f0) >> 4];
         var R = (byte)((value >> 1) | (128 & value));
         cpu._data[(opcode & 0x1f0) >> 4] = R;
-        var sreg = cpu._sregArith & 0x20;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= value & 1;
-        sreg |= (((sreg >> 2) & 1) ^ (sreg & 1)) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)ShiftFlags(cpu._sregArith, R, value & 1);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -186,11 +156,7 @@ public static unsafe class Opcodes
         var d = (opcode & 0x1f0) >> 4;
         var R = (byte)(255 - cpu._data[d]);
         cpu._data[d] = R;
-        var sreg = (cpu._sregArith & 0x20) | 1;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((sreg >> 2) & 1 ^ (sreg >> 3) & 1) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x20) | 1 | LogicFlags(R));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -199,14 +165,7 @@ public static unsafe class Opcodes
         var val1 = cpu._data[(opcode & 0x1f0) >> 4];
         var val2 = cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
         var R = val1 - val2;
-        var sreg = 0;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((val1 ^ val2) & (val1 ^ R) & 128) != 0 ? 8 : 0;
-        sreg |= ((sreg >> 2 & 1) ^ (sreg >> 3 & 1)) != 0 ? 0x10 : 0;
-        sreg |= val2 > val1 ? 1 : 0;
-        sreg |= (8 & (~val1 & val2 | val2 & R | R & ~val1)) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((R == 0 ? 1 : 0) << 1 | SubFlags(val1, val2, R));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -216,12 +175,8 @@ public static unsafe class Opcodes
         var arg2 = cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
         int oldArith = cpu._sregArith;
         var r = arg1 - arg2 - (oldArith & 1);
-        var sreg = ((r == 0 && ((oldArith >> 1) & 1) != 0) ? 2 : 0) | (arg2 + (oldArith & 1) > arg1 ? 1 : 0);
-        sreg |= ((128 & r) != 0 ? 4 : 0);
-        sreg |= ((arg1 ^ arg2) & (arg1 ^ r) & 128) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        sreg |= (8 & ((~arg1 & arg2) | (arg2 & r) | (r & ~arg1))) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        // Z tests the untruncated difference: 0 - 0xff - 1 clears it, where SBC keeps it.
+        cpu._sregArith = (byte)((r == 0 ? oldArith & 2 : 0) | SubFlags(arg1, arg2, r));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -230,14 +185,7 @@ public static unsafe class Opcodes
         var arg1 = cpu._data[((opcode & 0xf0) >> 4) + 16];
         var arg2 = (opcode & 0xf) | ((opcode & 0xf00) >> 4);
         var r = arg1 - arg2;
-        var sreg = 0;
-        sreg |= r == 0 ? 2 : 0;
-        sreg |= (128 & r) != 0 ? 4 : 0;
-        sreg |= ((arg1 ^ arg2) & (arg1 ^ r) & 128) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        sreg |= arg2 > arg1 ? 1 : 0;
-        sreg |= (8 & ((~arg1 & arg2) | (arg2 & r) | (r & ~arg1))) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((r == 0 ? 1 : 0) << 1 | SubFlags(arg1, arg2, r));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -253,12 +201,8 @@ public static unsafe class Opcodes
         var value = cpu._data[(opcode & 0x1f0) >> 4];
         var r = (byte)(value - 1);
         cpu._data[(opcode & 0x1f0) >> 4] = r;
-        var sreg = cpu._sregArith & 0x21;
-        sreg |= r == 0 ? 2 : 0;
-        sreg |= (128 & r) != 0 ? 4 : 0;
-        sreg |= 128 == value ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        var v = 128 == value ? 1 : 0;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x21) | (r == 0 ? 1 : 0) << 1 | r >> 7 << 2 | v << 3 | (r >> 7 ^ v) << 4);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -319,11 +263,7 @@ public static unsafe class Opcodes
     {
         var R = (byte)(cpu._data[(opcode & 0x1f0) >> 4] ^ cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)]);
         cpu._data[(opcode & 0x1f0) >> 4] = R;
-        var sreg = cpu._sregArith & 0x21;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((sreg >> 2 & 1) ^ (sreg >> 3 & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x21) | LogicFlags(R));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -398,12 +338,8 @@ public static unsafe class Opcodes
         var d = cpu._data[(opcode & 0x1f0) >> 4];
         var r = (d + 1) & 255;
         cpu._data[(opcode & 0x1f0) >> 4] = (byte)r;
-        var sreg = cpu._sregArith & 0x21;
-        sreg |= r == 0 ? 2 : 0;
-        sreg |= (128 & r) != 0 ? 4 : 0;
-        sreg |= 127 == d ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        var v = 127 == d ? 1 : 0;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x21) | (r == 0 ? 1 : 0) << 1 | r >> 7 << 2 | v << 3 | (r >> 7 ^ v) << 4);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -586,12 +522,7 @@ public static unsafe class Opcodes
         var value = cpu._data[(opcode & 0x1f0) >> 4];
         var R = (byte)(value >> 1);
         cpu._data[(opcode & 0x1f0) >> 4] = R;
-        var sreg = cpu._sregArith & 0x20;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= value & 1;
-        sreg |= ((sreg >> 2) & 1 ^ (sreg & 1)) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)ShiftFlags(cpu._sregArith, R, value & 1);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -643,14 +574,7 @@ public static unsafe class Opcodes
         var value = cpu._data[d];
         var R = (byte)(0 - value);
         cpu._data[d] = R;
-        var sreg = 0;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= 128 == R ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        sreg |= R == 0 ? 0 : 1;
-        sreg |= (8 & (R | value)) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((R == 0 ? 1 : 0) << 1 | SubFlags(0, value, 0 - value));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -674,11 +598,7 @@ public static unsafe class Opcodes
     {
         var R = cpu._data[(opcode & 0x1f0) >> 4] | cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
         cpu._data[(opcode & 0x1f0) >> 4] = (byte)R;
-        var sreg = cpu._sregArith & 0x21;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((sreg >> 2 & 1) ^ (sreg >> 3 & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x21) | LogicFlags(R));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -686,11 +606,7 @@ public static unsafe class Opcodes
     {
         var R = cpu._data[((opcode & 0xf0) >> 4) + 16] | ((opcode & 0xf) | ((opcode & 0xf00) >> 4));
         cpu._data[((opcode & 0xf0) >> 4) + 16] = (byte)R;
-        var sreg = cpu._sregArith & 0x21;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((sreg >> 2 & 1) ^ (sreg >> 3 & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x21) | LogicFlags(R));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -789,13 +705,7 @@ public static unsafe class Opcodes
         var d = cpu._data[(opcode & 0x1f0) >> 4];
         var r = (byte)((d >> 1) | ((cpu._sregArith & 1) << 7));
         cpu._data[(opcode & 0x1f0) >> 4] = r;
-        var sreg = cpu._sregArith & 0x20;
-        sreg |= r == 0 ? 2 : 0;
-        sreg |= (128 & r) != 0 ? 4 : 0;
-        sreg |= d & 1;
-        sreg |= ((sreg >> 2) & 1 ^ (sreg & 1)) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)ShiftFlags(cpu._sregArith, r, d & 1);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -806,12 +716,7 @@ public static unsafe class Opcodes
         int oldArith = cpu._sregArith;
         var R = (byte)(val1 - val2 - (oldArith & 1));
         cpu._data[(opcode & 0x1f0) >> 4] = R;
-        var sreg = ((R == 0 && ((oldArith >> 1) & 1) != 0) ? 2 : 0) | (val2 + (oldArith & 1) > val1 ? 1 : 0);
-        sreg |= ((128 & R) != 0 ? 4 : 0);
-        sreg |= ((val1 ^ val2) & (val1 ^ R) & 128) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        sreg |= (8 & ((~val1 & val2) | (val2 & R) | (R & ~val1))) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((R == 0 ? oldArith & 2 : 0) | SubFlags(val1, val2, val1 - val2 - (oldArith & 1)));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -822,12 +727,7 @@ public static unsafe class Opcodes
         int oldArith = cpu._sregArith;
         var R = (byte)(val1 - val2 - (oldArith & 1));
         cpu._data[((opcode & 0xf0) >> 4) + 16] = R;
-        var sreg = ((R == 0 && ((oldArith >> 1) & 1) != 0) ? 2 : 0) | (val2 + (oldArith & 1) > val1 ? 1 : 0);
-        sreg |= ((128 & R) != 0 ? 4 : 0);
-        sreg |= ((val1 ^ val2) & (val1 ^ R) & 128) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        sreg |= (8 & ((~val1 & val2) | (val2 & R) | (R & ~val1))) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((R == 0 ? oldArith & 2 : 0) | SubFlags(val1, val2, val1 - val2 - (oldArith & 1)));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -863,13 +763,10 @@ public static unsafe class Opcodes
         cpu.SetReg16(i, (ushort)R);
         // SBIW does not affect the H flag (AVR Instruction Set Manual: S V N Z C only),
         // so preserve the existing H bit (0x20) rather than computing it.
-        var sreg = cpu._sregArith & 0x20;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (0x8000 & R) != 0 ? 4 : 0;
-        sreg |= (a & ~R & 0x8000) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        sreg |= l > a ? 1 : 0;
-        cpu._sregArith = (byte)sreg;
+        // R is untruncated: a borrow sets bit 16 and up.
+        var n = R & 0x8000;
+        var v = a & ~R & 0x8000;
+        cpu._sregArith = (byte)((cpu._sregArith & 0x20) | (R == 0 ? 1 : 0) << 1 | n >> 13 | v >> 12 | (n ^ v) >> 11 | (R & 0x10000) >> 16);
         cpu.Cycles++;
     }
 
@@ -1013,14 +910,7 @@ public static unsafe class Opcodes
         var R = (byte)(val1 - val2);
 
         cpu._data[(opcode & 0x1f0) >> 4] = R;
-        var sreg = 0;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((val1 ^ val2) & (val1 ^ R) & 128) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        sreg |= val2 > val1 ? 1 : 0;
-        sreg |= (8 & ((~val1 & val2) | (val2 & R) | (R & ~val1))) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((R == 0 ? 1 : 0) << 1 | SubFlags(val1, val2, val1 - val2));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1030,14 +920,7 @@ public static unsafe class Opcodes
         var val2 = (opcode & 0xf) | ((opcode & 0xf00) >> 4);
         var R = (byte)(val1 - val2);
         cpu._data[((opcode & 0xf0) >> 4) + 16] = R;
-        var sreg = 0;
-        sreg |= R == 0 ? 2 : 0;
-        sreg |= (128 & R) != 0 ? 4 : 0;
-        sreg |= ((val1 ^ val2) & (val1 ^ R) & 128) != 0 ? 8 : 0;
-        sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;
-        sreg |= val2 > val1 ? 1 : 0;
-        sreg |= (8 & ((~val1 & val2) | (val2 & R) | (R & ~val1))) != 0 ? 0x20 : 0;
-        cpu._sregArith = (byte)sreg;
+        cpu._sregArith = (byte)((R == 0 ? 1 : 0) << 1 | SubFlags(val1, val2, val1 - val2));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1077,6 +960,34 @@ public static unsafe class Opcodes
         if (cpu.Core != AvrCore.Xmega)
             throw new AvrUnsupportedInstructionException(cpu.Pc, opcode, mnemonic, cpu.Core);
     }
+
+    // SREG of the 8-bit addition d + r (+ carry in) = sum, untruncated.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AddFlags(int d, int r, int sum)
+    {
+        var carries = d ^ r ^ sum; // bit n: the carry into bit n
+        return sum >> 8 | ((byte)sum == 0 ? 1 : 0) << 1 | (sum & 0x80) >> 5 | ((carries ^ carries >> 1) & 0x80) >> 4 |
+               ((d ^ r ^ sum >> 1) & 0x80) >> 3 | (carries & 0x10) << 1;
+    }
+
+    // SREG of the 8-bit subtraction d - r (- carry in) = diff, untruncated (a borrow sets bit 8 and up),
+    // except Z: SUB, SBC and CPC each derive it their own way.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int SubFlags(int d, int r, int diff)
+    {
+        var borrows = d ^ r ^ diff; // bit n: the borrow into bit n
+        return (diff & 0x100) >> 8 | (diff & 0x80) >> 5 | ((borrows ^ borrows >> 1) & 0x80) >> 4 |
+               ((d ^ r ^ diff >> 1) & 0x80) >> 3 | (borrows & 0x10) << 1;
+    }
+
+    // Z, N and S (= N) of a logic result, V clear.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int LogicFlags(int R) => (R == 0 ? 1 : 0) << 1 | R >> 7 << 2 | R >> 7 << 4;
+
+    // SREG of a right shift that moved c out of bit 0: H kept, C = c, V = N ^ C, S = N ^ V = C.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ShiftFlags(int old, int R, int c) =>
+        (old & 0x20) | (R == 0 ? 1 : 0) << 1 | R >> 7 << 2 | (R >> 7 ^ c) << 3 | c << 4 | c;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsTwoWordInstruction(ushort opcode)
