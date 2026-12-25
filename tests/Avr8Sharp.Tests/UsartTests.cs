@@ -300,9 +300,56 @@ public class Usart : AvrTestBase
             {
                 Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE));
                 Assert.That(Cpu.Cycles, Is.EqualTo(4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
-                Assert.That((Cpu.Mmio.Data[UCSR0A] & UDRE), Is.EqualTo(0));
+                Assert.That((Cpu.Mmio.Data[UCSR0A] & UDRE), Is.EqualTo(UDRE)); // taking the vector does not clear it (19.6.3)
             });
         }
+
+		[Test(Description = "UDRE stays set when its interrupt is taken, so a driver that turns UDRIE off with nothing to send gets the interrupt again when it turns it back on (datasheet 19.6.3)")]
+		public void DataRegisterEmptyIsALevel()
+		{
+			Cpu.WriteData(UCSR0B, UDRIE | TXEN);
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick();
+			Assert.Multiple(() =>
+			{
+				Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE), "the vector is taken");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.EqualTo(UDRE), "UDRE after the vector is taken");
+			});
+
+			// The handler returns without writing UDR: the interrupt is requested again at once
+			Cpu.Pc = 0;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick();
+			Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE), "requested for as long as UDRE is set");
+
+			// Nothing to send: the handler turns the interrupt off
+			Cpu.WriteData(UCSR0B, TXEN);
+			Cpu.Pc = 0;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick();
+			Assert.Multiple(() =>
+			{
+				Assert.That(Cpu.Pc, Is.EqualTo(0), "not requested while UDRIE is off");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.EqualTo(UDRE), "UDRE while UDRIE is off");
+			});
+
+			// Later the driver has a byte and turns the interrupt back on
+			Cpu.WriteData(UCSR0B, UDRIE | TXEN);
+			Cpu.Tick();
+			Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE), "requested again when UDRIE comes back");
+
+			// Writing UDR is what clears it: the first byte goes straight to the idle shift register, the second fills the buffer
+			Cpu.WriteData(UDR0, 0x41);
+			Cpu.WriteData(UDR0, 0x42);
+			Cpu.Pc = 0;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick();
+			Assert.Multiple(() =>
+			{
+				Assert.That(Cpu.Pc, Is.EqualTo(0), "not requested while the byte is on its way");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.Zero, "UDRE after a write to UDR");
+			});
+		}
 
 		[Test (Description = "Should trigger data TX Complete interrupt if TXCIE is set")]
 		public void TxCompleteInterrupt ()
@@ -350,6 +397,172 @@ public class Usart : AvrTestBase
 		}
 	}
 
+	// Datasheet 19.6.1 / 19.6.3 / 19.10.1: a transmit buffer in front of the shift register
+	[TestFixture]
+	public class TransmitBuffer : AvrTestBase
+	{
+		const ulong Frame = 1664 * 10; // 8N1 at UBRR 103: 10 symbols of 16 x 104 cycles
+
+		private UsartPeripheral _usart;
+		private readonly List<(byte Value, ulong Cycle)> _sent = new();
+
+		protected override void SetupPeripherals()
+		{
+			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
+			_usart.OnByteTransmit = b => _sent.Add((b, Cpu.Cycles));
+			_sent.Clear();
+			Cpu.WriteData(UBRR0L, 103);
+			Cpu.WriteData(UCSR0B, TXEN);
+		}
+
+		private void TickAt(ulong cycle)
+		{
+			Cpu.Cycles = cycle;
+			Cpu.Tick();
+		}
+
+		[Test(Description = "The second byte waits in the transmit buffer and goes out the moment the first frame ends")]
+		public void TwoBytesBackToBack()
+		{
+			Cpu.WriteData(UDR0, 0x41);
+			Assert.Multiple(() =>
+			{
+				Assert.That(_sent, Is.EqualTo(new[] { ((byte)0x41, 0UL) }), "the first byte starts at the write");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.EqualTo(UDRE), "the buffer is empty again: it went to the shift register");
+			});
+
+			Cpu.WriteData(UDR0, 0x42);
+			Assert.Multiple(() =>
+			{
+				Assert.That(_sent, Has.Count.EqualTo(1), "the second byte waits for the shift register");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.Zero, "the buffer holds the second byte");
+			});
+
+			TickAt(Frame - 1);
+			Assert.That(_sent, Has.Count.EqualTo(1), "not before the first frame ends");
+
+			TickAt(Frame);
+			Assert.Multiple(() =>
+			{
+				Assert.That(_sent, Is.EqualTo(new[] { ((byte)0x41, 0UL), ((byte)0x42, Frame) }), "the second byte starts as the first frame ends");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.EqualTo(UDRE), "the buffer is empty again");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero, "a frame is still on the wire");
+			});
+
+			TickAt(2 * Frame - 1);
+			Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero, "TXC before the second frame ends");
+			TickAt(2 * Frame);
+			Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo(TXC), "TXC when the second frame ends with nothing in the buffer");
+		}
+
+		[Test(Description = "A write to UDR while UDRE is clear is ignored by the transmitter (19.10.1)")]
+		public void WriteWithTheBufferFullIsIgnored()
+		{
+			Cpu.WriteData(UDR0, 0x41);
+			Cpu.WriteData(UDR0, 0x42);
+			Cpu.WriteData(UDR0, 0x43);
+
+			for (var cycle = Frame; cycle <= 4 * Frame; cycle += Frame) TickAt(cycle);
+
+			Assert.That(_sent, Is.EqualTo(new[] { ((byte)0x41, 0UL), ((byte)0x42, Frame) }));
+		}
+
+		[Test(Description = "With UDRIE on, the interrupt is requested right after the first write: the buffer is empty again")]
+		public void DataRegisterEmptyInterruptAfterTheFirstWrite()
+		{
+			Cpu.WriteData(UCSR0B, TXEN | UDRIE);
+			Cpu.WriteData(UDR0, 0x41);
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick();
+
+			Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE));
+		}
+
+		[Test(Description = "A frame end processed late still starts the next frame when the previous one ended")]
+		public void LateFrameEndKeepsFramesOneFrameApart()
+		{
+			Cpu.WriteData(UDR0, 0x41);
+			Cpu.WriteData(UDR0, 0x42);
+
+			TickAt(Frame + 5);
+			Cpu.WriteData(UDR0, 0x43);
+
+			TickAt(2 * Frame - 1);
+			Assert.That(_sent, Has.Count.EqualTo(2), "the second frame has not ended yet");
+			TickAt(2 * Frame);
+			Assert.That(_sent[2], Is.EqualTo(((byte)0x43, 2 * Frame)), "the third byte starts exactly two frame times after the first");
+
+			TickAt(3 * Frame - 1);
+			Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero, "TXC before the third frame ends");
+			TickAt(3 * Frame);
+			Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo(TXC), "TXC when the third frame ends");
+		}
+
+		[Test(Description = "A CPU reset in the middle of a frame drops the frame and the buffered byte")]
+		public void CpuResetMidFrame()
+		{
+			Cpu.WriteData(UDR0, 0x41);
+			Cpu.WriteData(UDR0, 0x42);
+			TickAt(Frame / 2);
+
+			Cpu.Reset();
+			Cpu.WriteData(UBRR0L, 103);
+			Cpu.WriteData(UCSR0B, TXEN);
+			Cpu.WriteData(UDR0, 0x43);
+			Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.EqualTo(UDRE), "the new byte went straight to the idle shift register");
+
+			TickAt(Frame / 2 + Frame);
+			Assert.Multiple(() =>
+			{
+				Assert.That(_sent, Is.EqualTo(new[] { ((byte)0x41, 0UL), ((byte)0x43, Frame / 2) }), "the buffered byte is gone");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo(TXC), "the frame started after the reset ends on time");
+			});
+		}
+
+		[Test(Description = "The peripheral's own reset in the middle of a frame drops the frame and the buffered byte")]
+		public void PeripheralResetMidFrame()
+		{
+			Cpu.WriteData(UDR0, 0x41);
+			Cpu.WriteData(UDR0, 0x42);
+			TickAt(Frame / 2);
+
+			_usart.Reset();
+			TickAt(3 * Frame);
+
+			Assert.Multiple(() =>
+			{
+				Assert.That(_sent, Is.EqualTo(new[] { ((byte)0x41, 0UL) }), "the buffered byte is gone");
+				Assert.That(Cpu.Mmio.Data[UCSR0A], Is.EqualTo(UDRE), "no frame end arrives after the reset");
+			});
+		}
+
+		[TestCase(0, 0, 0, 7, Description = "5 data bits, 1 stop bit")]
+		[TestCase(UCSZ0, 0, 0, 8, Description = "6 data bits, 1 stop bit")]
+		[TestCase(UCSZ1, 0, 0, 9, Description = "7 data bits, 1 stop bit")]
+		[TestCase(UCSZ0 | UCSZ1, 0, 0, 10, Description = "8 data bits, 1 stop bit")]
+		[TestCase(UCSZ0 | UCSZ1, UCSZ2, 0, 11, Description = "9 data bits, 1 stop bit")]
+		[TestCase(0, 0, USBS, 8, Description = "5 data bits, 2 stop bits")]
+		[TestCase(UCSZ0 | UCSZ1, 0, USBS, 11, Description = "8 data bits, 2 stop bits")]
+		public void FrameTimeForEveryFormat(int ucsrc, int ucsrb, int usbs, int symbols)
+		{
+			var frame = 1664UL * (ulong)symbols;
+			Cpu.WriteData(UCSR0C, (byte)(ucsrc | usbs));
+			Cpu.WriteData(UCSR0B, (byte)(TXEN | ucsrb));
+
+			Cpu.WriteData(UDR0, 0x41);
+			Cpu.WriteData(UDR0, 0x42);
+			TickAt(frame - 1);
+			Assert.That(_sent, Has.Count.EqualTo(1), "the second byte before one frame time");
+			TickAt(frame);
+			Assert.That(_sent, Has.Count.EqualTo(2), "the second byte at one frame time");
+			Assert.That(_sent[1].Cycle, Is.EqualTo(frame));
+			TickAt(2 * frame - 1);
+			Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero, "TXC before two frame times");
+			TickAt(2 * frame);
+			Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo(TXC), "TXC at two frame times");
+		}
+	}
+
 	[TestFixture]
 	public class OnLineTransmit : AvrTestBase
 	{
@@ -360,6 +573,17 @@ public class Usart : AvrTestBase
 			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
+		// Writes each byte with the transmit buffer empty, as firmware polling UDRE does (19.6.1)
+		private void Send(params byte[] bytes)
+		{
+			foreach (var b in bytes)
+			{
+				Cpu.WriteData(UDR0, b);
+				Cpu.Cycles += (ulong)_usart.CyclesPerChar;
+				Cpu.Tick();
+			}
+		}
+
 		[Test(Description = "Should call onLineTransmit with the current line buffer after every newline")]
 		public void LineTransmit()
 		{
@@ -368,12 +592,7 @@ public class Usart : AvrTestBase
 			_usart.OnLineTransmit += (line) => builder.Append(line);
 			
 			Cpu.WriteData (UCSR0B, TXEN);
-			Cpu.WriteData (UDR0, 0x48); // 'H'
-			Cpu.WriteData (UDR0, 0x65); // 'e'
-			Cpu.WriteData (UDR0, 0x6c); // 'l'
-			Cpu.WriteData (UDR0, 0x6c); // 'l'
-			Cpu.WriteData (UDR0, 0x6f); // 'o'
-			Cpu.WriteData (UDR0, 0xa); // '\n'
+			Send (0x48, 0x65, 0x6c, 0x6c, 0x6f, 0xa); // "Hello\n"
 			
 			Assert.That (builder.ToString(), Is.EqualTo("Hello"));
 		}
@@ -400,15 +619,8 @@ public class Usart : AvrTestBase
 			_usart.OnLineTransmit += (line) => lineToTransmit = line;
 			
 			Cpu.WriteData (UCSR0B, TXEN);
-			Cpu.WriteData (UDR0, 0x48); // 'H'
-			Cpu.WriteData (UDR0, 0x69); // 'i'
-			Cpu.WriteData (UDR0, 0xa); // '\n'
-			Cpu.WriteData (UDR0, 0x74); // 't'
-			Cpu.WriteData (UDR0, 0x68); // 'h'
-			Cpu.WriteData (UDR0, 0x65); // 'e'
-			Cpu.WriteData (UDR0, 0x72); // 'r'
-			Cpu.WriteData (UDR0, 0x65); // 'e'
-			Cpu.WriteData (UDR0, 0xa); // '\n'
+			Send (0x48, 0x69, 0xa); // "Hi\n"
+			Send (0x74, 0x68, 0x65, 0x72, 0x65, 0xa); // "there\n"
 			
 			Assert.That (lineToTransmit, Is.EqualTo("there"));
 		}

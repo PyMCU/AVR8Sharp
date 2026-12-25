@@ -75,6 +75,7 @@ public class Allocations : AvrTestBase
 	private EepromPeripheral _eeprom = null!;
 	private EepromMemoryBackend _eepromBackend = null!;
 	private GpioPort _portD = null!;
+	private UsartPeripheral _usart = null!;
 
 	protected override void SetupPeripherals ()
 	{
@@ -89,6 +90,7 @@ public class Allocations : AvrTestBase
 		_ = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
 		_ = new AdcPeripheral (Cpu, AdcPeripheral.AdcConfig);
 		_portD = new GpioPort (Cpu, GpioPort.PortDConfig);
+		_usart = new UsartPeripheral (Cpu, UsartPeripheral.Usart0Config, DefaultFreq);
 	}
 
 	private static void AssertNoAllocations (Action repetition, int warmup = Warmup)
@@ -162,6 +164,28 @@ public class Allocations : AvrTestBase
 		}, warmup: 256);
 
 		Assert.That (completed, Is.EqualTo (256 + Repetitions));
+	}
+
+	[Test (Description = "USART: two bytes sent back to back through the transmit buffer do not allocate")]
+	public void UsartTransmitBackToBack ()
+	{
+		const int UCSR0B = 0xc1;
+		const int UDR0 = 0xc6;
+		const int TXEN = 8;
+		var sent = 0;
+		_usart.OnByteTransmit = _ => sent++;
+		Cpu.WriteData (UCSR0B, TXEN);
+
+		AssertNoAllocations (() => {
+			Cpu.WriteData (UDR0, 0x41); // straight to the shift register
+			Cpu.WriteData (UDR0, 0x42); // waits in the buffer
+			Cpu.Cycles += (ulong)_usart.CyclesPerChar;
+			Cpu.Tick (); // the second byte moves to the shift register
+			Cpu.Cycles += (ulong)_usart.CyclesPerChar;
+			Cpu.Tick (); // the shift register goes idle
+		});
+
+		Assert.That (sent, Is.EqualTo (2 * (Warmup + Repetitions)));
 	}
 
 	[TestCase (true, Description = "TWI: a master write + read transaction does not allocate (completions deferred by the wire time)")]

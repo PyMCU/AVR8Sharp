@@ -245,13 +245,13 @@ that fails without it.
   T0 with a compare output on the same port) came back into the port, found the edge again and
   counted it twice. With a compare output that changes on every count the recursion had no
   end and the process died with a stack overflow.
-- **Timer counts longer than a period.** These happen when a host advances `Cycles` between
-  ticks, not in the run loop, which never steps a timer more than a few clocks at once. A
-  phase-correct count dropped multiples of 256 clocks. Its two code paths disagreed above 0xFF,
-  and `Reset()` left the cached TOP stale, which also made CTC and fast PWM count to the old
-  TOP. A count that spans a whole period never matched a compare value, so with TOP = 0 the
-  compare flag never set and OCnx never toggled, where the datasheet gives a match on every
-  clock.
+- **Timer counts longer than a period.** A count that spans a whole period never matched a
+  compare value. With TOP = 0 every count is one, so the compare flag never set and OCnx never
+  toggled, where the datasheet gives a match on every clock: GRBL 1.1h starts its stepper timer
+  that way and produced no step pulses at all. The other cases need a host that advances
+  `Cycles` between ticks: a phase-correct count dropped multiples of 256 clocks, its two code
+  paths disagreed above 0xFF, and `Reset()` left the cached TOP stale, which also made CTC and
+  fast PWM count to the old TOP.
 - **ELPM, EIJMP and EICALL on a part that lacks them.** ELPM needs RAMPZ (more than 64 KB of
   flash) and EIJMP and EICALL need EIND (more than 128 KB). On smaller parts the opcodes are
   undefined, but the emulator ran them: ELPM read like LPM or threw a bare
@@ -282,6 +282,20 @@ that fails without it.
 - **The ATtiny timer 1 queued two count events** when a register was written between a TCCR1
   write and its first count. The counts stayed right, but every timer clock ran two events from
   then on. It keeps one.
+- **USART: UDRE was cleared when its interrupt was taken.** The Data Register Empty interrupt
+  is a level: it "will be executed as long as UDREn is set", and "UDREn is cleared by writing
+  UDRn" (datasheet 19.6.3). A transmit handler that finds its queue empty turns UDRIE off and
+  returns without writing UDR; after that UDRE stayed clear for ever and the transmitter never
+  started again. The FreeRTOS serial driver and the usual ring-buffer UART drivers work that
+  way: the FreeRTOS demo for the Mega 2560 printed 24 characters and stopped. The Arduino core
+  is not affected.
+- **USART: the transmitter had no transmit buffer.** A write to UDR while a frame is on the wire
+  now waits in the buffer and goes out the moment that frame ends, so back-to-back bytes leave
+  exactly one frame time apart (19.6.1). UDRE stays set after a write to an idle transmitter,
+  and a write while UDRE is clear is ignored (19.10.1). Before, every byte was late by the
+  latency of the handler that sent it: 50 bytes at 9600 baud took 52236 us instead of 52000.
+  Serial output arrives earlier by about 75 cycles per byte with the Arduino core; its text is
+  unchanged.
 
 ### New: fidelity additions
 
