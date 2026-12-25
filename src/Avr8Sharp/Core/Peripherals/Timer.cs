@@ -741,7 +741,7 @@ public class TimerPeripheral
         _cpu.UpdateClockEvent(_countAction, 0);
         if (_divider != 0)
         {
-            TimerUpdated(_tcntNext, _tcntNext);
+            TimerUpdated(_tcntNext, _tcntNext, 0);
         }
 
         return false;
@@ -938,7 +938,7 @@ public class TimerPeripheral
                 _tcnt = (ushort)newVal;
                 if (!phasePwm)
                 {
-                    TimerUpdated(newVal, val);
+                    TimerUpdated(newVal, val, counterDelta);
                 }
             }
 
@@ -1117,9 +1117,10 @@ public class TimerPeripheral
         }
         else
         {
-            // CompareReached() loses matches when one count spans a whole period, and
-            // which ones depends on where that count started. Only the per-clock schedule
-            // knows that, so periods a single CPU step can cover keep it.
+            // What a count that spans a whole period does depends on where it started: how
+            // often it comes up on a compare value, and in fast PWM the BOTTOM action comes
+            // after the compare ones. Only the per-clock schedule knows where counts start,
+            // so periods a single CPU step can cover keep it.
             if (val > _cachedTop || (long)_cachedTop * _divider < MaxStep) return 0;
             next = _cachedTop + 1;
             if (_compA != 0) next = Nearer(PinCompareValue(_ocrA, _compA), val, next);
@@ -1290,8 +1291,14 @@ public class TimerPeripheral
         return value & _max;
     }
 
-    private void TimerUpdated(int value, int prevNumber)
+    private void TimerUpdated(int value, int prevNumber, ulong clocks)
     {
+        if (clocks > (ulong)_cachedTop && prevNumber <= _cachedTop)
+        {
+            WholePeriodUpdated(prevNumber, clocks);
+            return;
+        }
+
         // The interrupt flag is raised on the match itself, the pin follows one timer
         // clock later in fast PWM. See PinCompareValue.
         if (CompareReached(value, prevNumber, _ocrA))
@@ -1326,6 +1333,39 @@ public class TimerPeripheral
             UpdateCompPin(_compC, 'C');
         }
     }
+
+    /// <summary>
+    /// <see cref="TimerUpdated"/> for a count of a whole period or more. The counter ends where
+    /// it started or past it, so <see cref="CompareReached"/> cannot tell which values came up:
+    /// all of them up to TOP did, at least once. A flag is set by one match as by two, but a
+    /// toggle that comes up twice leaves the pin as it was.
+    /// </summary>
+    private void WholePeriodUpdated(int prevNumber, ulong clocks)
+    {
+        if (Matches(prevNumber, clocks, _ocrA) != 0) _cpu.SetInterruptFlag(_ocfa);
+        if (_compA != 0 && PinActs(Matches(prevNumber, clocks, PinCompareValue(_ocrA, _compA)), _compA)) UpdateCompPin(_compA, 'A');
+        if (Matches(prevNumber, clocks, _ocrB) != 0) _cpu.SetInterruptFlag(_ocfb);
+        if (_compB != 0 && PinActs(Matches(prevNumber, clocks, PinCompareValue(_ocrB, _compB)), _compB)) UpdateCompPin(_compB, 'B');
+        if (!_hasOcrC) return;
+        if (Matches(prevNumber, clocks, _ocrC) != 0) _cpu.SetInterruptFlag(_ocfc);
+        if (_compC != 0 && PinActs(Matches(prevNumber, clocks, PinCompareValue(_ocrC, _compC)), _compC)) UpdateCompPin(_compC, 'C');
+    }
+
+    /// <summary>
+    /// How often <paramref name="compare"/> comes up in a count of at least a period from
+    /// <paramref name="prevNumber"/>: 0 if never, 1 for an odd number of times, 2 for an even
+    /// number. It comes up first after <c>first</c> clocks, then once a period.
+    /// </summary>
+    private int Matches(int prevNumber, ulong clocks, int compare)
+    {
+        if (compare < 0 || compare > _cachedTop) return 0;
+        var period = _cachedTop + 1;
+        var first = (compare - prevNumber + period - 1) % period + 1;
+        return (clocks - (ulong)first) / (ulong)period % 2 == 0 ? 1 : 2;
+    }
+
+    // A set or clear acts on any number of matches, a toggle only on an odd one
+    private static bool PinActs(int matches, byte compValue) => compValue == 1 ? matches == 1 : matches != 0;
 
     /// <summary>
     /// Whether the counter passed <paramref name="compare"/> on its way from

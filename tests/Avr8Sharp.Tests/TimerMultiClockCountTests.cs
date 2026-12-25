@@ -23,7 +23,10 @@ public class TimerMultiClockCount
 	private const byte WGM00 = 1;
 	private const byte WGM01 = 2;
 	private const byte WGM02 = 8;
+	private const byte COM0A0 = 0x40;
 	private const byte CS00 = 1;
+	private const ushort PIND = 0x29;
+	private const ushort DDRD = 0x2a;
 
 	[TestCase (false)]
 	[TestCase (true)]
@@ -90,6 +93,68 @@ public class TimerMultiClockCount
 			Assert.That (cpu.ReadData (TCNT0), Is.Zero, $"TCNT0 {i + 1} clocks after Reset()");
 		}
 	}
+
+	[TestCase (false)]
+	[TestCase (true)]
+	public void CtcWithTopZeroMatchesEveryClock (bool eager)
+	{
+		var cpu = StartCtcToggle (0, eager);
+
+		// TCNT0 stays at OCR0A = 0: a compare match on every clock, OC0A at fclk/2 (15.7.2)
+		Assert.Multiple (() => {
+			for (var clock = 1; clock <= 4; clock++) {
+				var before = Oc0a (cpu);
+				cpu.WriteData (TIFR0, OCF0A);
+				Step (cpu, 1);
+				Assert.That (cpu.Mmio.Data[TIFR0] & OCF0A, Is.EqualTo (OCF0A), $"OCF0A at clock {clock}");
+				Assert.That (Oc0a (cpu), Is.Not.EqualTo (before), $"OC0A toggled at clock {clock}");
+			}
+
+			var level = Oc0a (cpu);
+			Step (cpu, 2);
+			Assert.That (Oc0a (cpu), Is.EqualTo (level), "OC0A after a count of two clocks, toggled twice");
+		});
+	}
+
+	[TestCase (1, 2, false)]
+	[TestCase (1, 2, true)]
+	[TestCase (1, 3, false)]
+	[TestCase (1, 4, false)]
+	[TestCase (2, 3, false)]
+	[TestCase (2, 3, true)]
+	[TestCase (2, 5, false)]
+	[TestCase (3, 4, false)]
+	public void CtcCountOfAWholePeriodOrMoreMatchesLikeOneClockAtATime (int top, int clocksPerCount, bool eager)
+	{
+		var reference = StartCtcToggle (top, eager);
+		var cpu = StartCtcToggle (top, eager);
+		Assert.Multiple (() => {
+			for (var clock = clocksPerCount; clock <= 6 * clocksPerCount; clock += clocksPerCount) {
+				for (var i = 0; i < clocksPerCount; i++) Step (reference, 1);
+				Step (cpu, clocksPerCount);
+				Assert.That ((cpu.ReadData (TCNT0), cpu.Mmio.Data[TIFR0] & OCF0A, Oc0a (cpu)),
+					Is.EqualTo ((reference.ReadData (TCNT0), reference.Mmio.Data[TIFR0] & OCF0A, Oc0a (reference))),
+					$"(TCNT0, OCF0A, OC0A) at clock {clock}, {clocksPerCount} clocks per count against one");
+				cpu.WriteData (TIFR0, OCF0A);
+				reference.WriteData (TIFR0, OCF0A);
+			}
+		});
+	}
+
+	// Timer 0 in CTC with TOP = OCR0A = top, toggling OC0A (PD6, an output) on compare match
+	private static AvrCpu StartCtcToggle (int top, bool eager)
+	{
+		var cpu = NewCpu (eager);
+		_ = new GpioPort (cpu, GpioPort.PortDConfig);
+		cpu.WriteData (DDRD, 0x40);
+		cpu.WriteData (OCR0A, (byte)top);
+		cpu.WriteData (TCCR0A, COM0A0 | WGM01);
+		cpu.WriteData (TCCR0B, CS00);
+		Step (cpu, 1); // The count event applies the clock select: TCNT0 counts from 0 now
+		return cpu;
+	}
+
+	private static bool Oc0a (AvrCpu cpu) => (cpu.Mmio.Data[PIND] & 0x40) != 0;
 
 	private static AvrCpu NewCpu (bool eager) => NewCpu (eager, out _);
 
