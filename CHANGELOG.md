@@ -188,6 +188,36 @@ Several change cycle counts or register values that a test may have pinned; each
 - **EEPROM write time** was fixed in 16 MHz cycles; it now scales with the CPU frequency
   (3.4 ms erase and write, 1.8 ms either alone).
 
+### Bug Fixes: latent defects
+
+Found while reading the hot path and the timers for the performance work. Each fix has a test
+that fails without it.
+
+- **`Cpu.SetProgramByte` at an odd address** paired the byte with the one after it instead of
+  the one before, so the word the CPU fetches held the wrong bytes, and writing the last byte
+  of flash threw. It now rebuilds the word that contains the address.
+- **EICALL had no stack check.** PUSH, CALL, RCALL, ICALL and interrupt entry throw
+  `AvrStackOverflowException` below `StackLowLimit`; EICALL pushed its three bytes without
+  looking.
+- **INTn stayed a level interrupt.** Once an external interrupt had been used in low-level
+  mode, its request was never cleared automatically again: after a switch to an edge mode the
+  flag stayed set when the vector ran, and the handler was entered over and over. The request
+  now follows the mode in EICRx on every pin change and on every write to EICRx, EIMSK or
+  EIFR, and a pending level request is withdrawn when the mode leaves low level. Changing the
+  mode raises no interrupt of its own.
+- **Pin listeners saw the same edge twice.** A port told its listeners about a change before
+  it recorded the new pin state. A listener that drove a pin in response (a timer clocked from
+  T0 with a compare output on the same port) came back into the port, found the edge again and
+  counted it twice. With a compare output that changes on every count the recursion had no
+  end and the process died with a stack overflow.
+- **Timer counts longer than a period.** These happen when a host advances `Cycles` between
+  ticks, not in the run loop, which never steps a timer more than a few clocks at once. A
+  phase-correct count dropped multiples of 256 clocks. Its two code paths disagreed above 0xFF,
+  and `Reset()` left the cached TOP stale, which also made CTC and fast PWM count to the old
+  TOP. A count that spans a whole period never matched a compare value, so with TOP = 0 the
+  compare flag never set and OCnx never toggled, where the datasheet gives a match on every
+  clock.
+
 ### New: fidelity additions
 
 - `Mega2560<Peripheral>Config` in the core: `TimerPeripheral.Mega2560Timer0Config` to
