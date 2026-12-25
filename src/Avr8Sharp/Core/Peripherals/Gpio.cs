@@ -485,10 +485,14 @@ public class GpioPort
 		var pulled = _cpu.Mmio.Data[_portConfig.PORT] & ~_driven;
 		var newPin = (byte)(((((_pinValue & _driven) | pulled) & ~ddr) | (_lastValue & ddr)) & 0xff);
 		_cpu.Mmio.Data[_portConfig.PIN] = newPin;
-		if (_lastPin == newPin) return;
+		var lastPin = _lastPin;
+		if (lastPin == newPin) return;
+		// Before the listeners run: one that changes a pin (a timer count driving OCnx) comes back
+		// here, and must compare against this state, not find the same edge again
+		_lastPin = newPin;
 		for (var index = 0; index < 8; index++)
 		{
-			if (((newPin & (1 << index)) == (_lastPin & (1 << index)))) continue;
+			if (((newPin & (1 << index)) == (lastPin & (1 << index)))) continue;
 			var value = (newPin & (1 << index)) != 0;
 			ToggleInterrupt ((byte)index, value);
 			var listener = ExternalClockListeners[index];
@@ -497,7 +501,6 @@ public class GpioPort
 				listener(value);
 			}
 		}
-		_lastPin = newPin;
 	}
 
 	private void ToggleInterrupt (byte index, bool risingEdge)

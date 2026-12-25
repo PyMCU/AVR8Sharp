@@ -439,22 +439,8 @@ done:   RET
 			return op with { Kind = op.Kind == OpKind.Write16 ? OpKind.LateWrite16 : OpKind.LateWrite8, C = rng.Next (1, 4), D = rng.Next (4) };
 		}
 
-		// An edge on T0 or T1. Not on T0 while timer 0 drives OC0A or OC0B: they share port D
-		// with T0, and a count that changes them makes GpioPort.UpdatePinRegister call
-		// the timer again for the same edge, whatever the schedule.
-		private Op Pin ()
-		{
-			var pin = rng.Next (4, 6);
-			for (var i = 0; i < reference.Configs.Length; i++) {
-				var config = reference.Configs[i];
-				if (config.ExternalClockPin == pin && config.ExternalClockPort == config.ComparatorPortA &&
-				    (reference.Timers[i].TCCRA & 0xf0) != 0) {
-					return Step ();
-				}
-			}
-
-			return new Op (OpKind.Pin, 0, pin, rng.Next (2));
-		}
+		// An edge on T0 or T1
+		private Op Pin () => new Op (OpKind.Pin, 0, rng.Next (4, 6), rng.Next (2));
 
 		private Op Write (int timer, int address)
 		{
