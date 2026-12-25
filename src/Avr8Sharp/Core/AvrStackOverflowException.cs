@@ -1,7 +1,7 @@
 namespace AVR8Sharp.Core;
 
 /// <summary>
-/// Thrown when a PUSH / CALL / RCALL / ICALL (or interrupt dispatch) writes below
+/// Thrown when a PUSH / CALL / RCALL / ICALL / EICALL (or interrupt dispatch) writes below
 /// <see cref="Cpu.StackLowLimit"/> -- i.e. the stack grew down past the start of
 /// SRAM into the I/O and register space. On real silicon this silently corrupts
 /// registers and peripheral state and the program fails in baffling ways; the

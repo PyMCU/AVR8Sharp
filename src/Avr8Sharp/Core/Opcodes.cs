@@ -215,6 +215,8 @@ public static unsafe class Opcodes
         var retAddr = cpu.Pc + 1;
         var sp = cpu.GetReg16(93);
         var eind = cpu._data[0x5c];
+        if (sp - 2 < cpu.StackLowLimit)
+            throw new AvrStackOverflowException(cpu.Pc, sp - 2, cpu.StackLowLimit);
         cpu._ram[sp] = (byte)(retAddr & 255);
         cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
         cpu._ram[sp - 2] = (byte)((retAddr >> 16) & 255);

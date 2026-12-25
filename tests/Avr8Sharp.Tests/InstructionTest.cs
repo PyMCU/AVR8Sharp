@@ -274,6 +274,25 @@ public class Instruction : AvrTestBase
 		Assert.Throws<AVR8Sharp.Core.AvrStackOverflowException> (() => decoder.Decode (Cpu));
 	}
 
+	[Test (Description = "Should throw AvrStackOverflowException when an EICALL would push below the stack limit")]
+	public void EICALL_StackOverflow ()
+	{
+		Cpu = new AVR8Sharp.Core.Cpu(new ushort[0x20000]);
+		LoadProgram ([
+			"eicall",
+		]);
+		Cpu.StackLowLimit = 0x200;
+		// SP == limit + 1: the 3-byte return-address push reaches 0x1FF, one below the limit.
+		Cpu.Mmio.DataView.SetUint16 (93, 0x201, true);
+		var ex = Assert.Throws<AVR8Sharp.Core.AvrStackOverflowException> (() => decoder.Decode (Cpu));
+		Assert.That (ex!.Address, Is.EqualTo (0x1FF));
+
+		// SP == limit + 2: the push ends exactly at the limit.
+		Cpu.Pc = 0;
+		Cpu.Mmio.DataView.SetUint16 (93, 0x202, true);
+		Assert.DoesNotThrow (() => decoder.Decode (Cpu));
+	}
+
 	[Test (Description = "Should push 3-byte return address when executing CALL instruction on device with >128k flash")]
 	public void CALL_3Byte ()
 	{
