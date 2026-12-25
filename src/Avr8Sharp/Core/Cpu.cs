@@ -25,7 +25,7 @@ public unsafe class Cpu
 	// laid out in declaration order). The arm64 JIT merges loads of adjacent fields into an ldp, and an
 	// ldp that covers the Cycles just stored by the run loop is not store-forwarded: about 7 host cycles
 	// instead of 2 on an Apple M5, once per emulated instruction.
-	private ulong _nextEventCycle = ulong.MaxValue;
+	internal ulong _nextEventCycle = ulong.MaxValue;
 	// Raw views of Mmio.Data and ProgramMemory. Both arrays are on the Pinned Object Heap (they never
 	// move) and this object holds them, so the pointers stay valid for as long as the Cpu is reachable.
 	// Handlers get the Cpu from a caller that still holds it, and the decoders and interrupt
@@ -38,7 +38,7 @@ public unsafe class Cpu
 	internal readonly ushort* _flash;
 	internal readonly uint _flashWords;
 	internal byte _sregArith;
-	private short _nextInterrupt = -1;
+	internal short _nextInterrupt = -1;
 	private short _maxInterrupt = 0;
     #endregion
 

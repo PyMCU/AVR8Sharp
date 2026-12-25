@@ -37,6 +37,49 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
         cpu.Cycles++;
     }
     
+    /// <summary>
+    /// Runs instructions until <c>cpu.Cycles</c> reaches <paramref name="targetCycles"/>: the same as
+    /// calling <see cref="Decode"/> and <see cref="Cpu.Tick"/> in a loop, with less work per instruction.
+    /// The table, the flash and its length stay in registers, and Tick only runs when a clock event is
+    /// due or an interrupt is pending.
+    /// </summary>
+    /// <returns>The number of instructions executed.</returns>
+    public long RunUntil(Cpu cpu, ulong targetCycles)
+    {
+        var table = Table();
+        var flash = cpu._flash;
+        var len = cpu._flashWords;
+        var pc = cpu.Pc;
+        var executed = 0L;
+        if (cpu.Cycles >= targetCycles) return 0;
+        // After the wrap below pc is always < len; it can only leave flash through Tick or the caller.
+        if (pc >= len) throw new IndexOutOfRangeException();
+        while (true)
+        {
+            var opcode = flash[pc];
+            table[opcode](cpu, opcode);
+            executed++;
+            pc = cpu.Pc + 1u;
+            if (pc >= len) pc %= len;
+            cpu.Pc = pc;
+            var cycles = cpu.Cycles + 1;
+            cpu.Cycles = cycles;
+            if (cycles >= cpu._nextEventCycle || cpu._nextInterrupt >= 0)
+            {
+                cpu.Tick();
+                if (cpu.Cycles >= targetCycles) return executed;
+                pc = cpu.Pc;
+                if (pc >= len) throw new IndexOutOfRangeException();
+            }
+            else if (cycles >= targetCycles) return executed;
+        }
+    }
+
+    // Through a call so the JIT keeps the table in a register: read directly, the static is a constant
+    // whose address it rebuilds (three instructions) on every instruction.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static delegate*<Cpu, ushort, void>* Table() => LookupTable;
+
     private static void BuildTable()
     {
         for (var i = 0; i <= 0xFFFF; i++)

@@ -15,12 +15,13 @@ namespace Avr8Sharp.Benchmark;
 //   * cycles/s   simulated AVR cycles per wall second; at 16 MHz the
 //                         realtime ratio is cycles/s / 16e6.
 //
-// The loop is the same one the runner uses (decoder.Decode + cpu.Tick), driven through
-// a generic method so the struct decoder is monomorphized (no virtual dispatch), exactly
-// like AvrRunner.ExecuteInternal. Class decoders (ProfilingDecoder) run through the
-// interface, which is precisely the overhead being measured. Warmup runs through the
-// *same* loop method as the timed section so tiered PGO has promoted it before the
-// clock starts.
+// The loop is the same one the runner uses: NativeLutDecoder.RunUntil for native, called in
+// chunks like AvrRunner.Execute so it tiers up like a normal method, and for the other struct
+// decoders decoder.Decode + cpu.Tick, driven through a generic method so the decoder is
+// monomorphized (no virtual dispatch), exactly like AvrRunner.ExecuteInternal. Class decoders
+// (ProfilingDecoder) run through the interface, which is precisely the overhead being
+// measured. Warmup runs through the *same* loop method as the timed section so tiered PGO
+// has promoted it before the clock starts.
 //
 //   dotnet run -c Release --project src/Avr8Sharp.Benchmark [native|lut|switch|count|profile-empty|profile-count] [cycles] [hex]
 public static class Program
@@ -56,7 +57,7 @@ public static class Program
                 MeasureClass(cpu, new ProfilingDecoder((pc, _) => counts[(int)pc]++), decoderName, target, warmup);
                 break;
             }
-            default:        Measure(cpu, new NativeLutDecoder(), decoderName, target, warmup); break;
+            default:        MeasureNative(cpu, decoderName, target, warmup); break;
         }
     }
 
@@ -67,6 +68,18 @@ public static class Program
 
         var sw = Stopwatch.StartNew();
         var instructions = RunForCycles(cpu, ref decoder, targetCycles);
+        sw.Stop();
+
+        Report(name, targetCycles, instructions, sw.Elapsed.TotalSeconds);
+    }
+
+    private static void MeasureNative(Cpu cpu, string name, long targetCycles, long warmupCycles)
+    {
+        var decoder = new NativeLutDecoder();
+        RunNative(cpu, ref decoder, warmupCycles);
+
+        var sw = Stopwatch.StartNew();
+        var instructions = RunNative(cpu, ref decoder, targetCycles);
         sw.Stop();
 
         Report(name, targetCycles, instructions, sw.Elapsed.TotalSeconds);
@@ -94,6 +107,15 @@ public static class Program
             cpu.Tick();
             instructions++;
         }
+        return instructions;
+    }
+
+    private static long RunNative(Cpu cpu, ref NativeLutDecoder decoder, long cycles)
+    {
+        var target = cpu.Cycles + (ulong)cycles;
+        var instructions = 0L;
+        while (cpu.Cycles < target)
+            instructions += decoder.RunUntil(cpu, Math.Min(cpu.Cycles + 100_000, target));
         return instructions;
     }
 

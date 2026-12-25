@@ -320,11 +320,7 @@ public class AvrTestSimulation
         var cpu = Runner.Cpu;
         try
         {
-            while ((long)cpu.Cycles < target)
-            {
-                _decoder.Decode(cpu);
-                cpu.Tick();
-            }
+            if (target > 0) _decoder.RunUntil(cpu, (ulong)target);
         }
         catch (IndexOutOfRangeException) when (OutOfFlashCrash() is { } crash)
         {
