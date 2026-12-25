@@ -67,7 +67,8 @@ public unsafe class Cpu
 	public event Action<byte>? OnSleep;
 	public MmioController Mmio { get; }
 	public ushort[] ProgramMemory { get; }
-	public byte[] ProgBytes { get; }
+	// A byte view of ProgramMemory, the only copy of flash; byte 2n is the low byte of word n on a little-endian host.
+	public Span<byte> ProgBytes => MemoryMarshal.AsBytes(ProgramMemory.AsSpan());
 	public bool Pc22Bits { get; }
 	public ushort Sp {
 		get { var sp = GetReg16(93); GC.KeepAlive(this); return sp; }
@@ -127,7 +128,6 @@ public unsafe class Cpu
 		ProgramMemory = GC.AllocateArray<ushort>(program.Length, pinned: true);
 		fixed (ushort* p = ProgramMemory) _flash = p;
 		_flashWords = (uint)ProgramMemory.Length;
-		ProgBytes = new byte[program.Length * 2];
 
 		LoadProgram(program);
 
@@ -144,8 +144,7 @@ public unsafe class Cpu
 		_ram = Mmio.Data;
 		_data = Mmio.DataPtr;
 
-		ProgBytes = new byte[program.Length];
-		ProgramMemory = GC.AllocateArray<ushort>(program.Length / 2, pinned: true);
+		ProgramMemory = GC.AllocateArray<ushort>((program.Length + 1) / 2, pinned: true);
 		fixed (ushort* p = ProgramMemory) _flash = p;
 		_flashWords = (uint)ProgramMemory.Length;
 
@@ -269,27 +268,20 @@ public unsafe class Cpu
 	public void LoadProgram (ushort[] program)
 	{
 		Array.Copy(program, ProgramMemory, program.Length);
-		var spanBytes = MemoryMarshal.Cast<ushort, byte>(ProgramMemory.AsSpan());
-		spanBytes.CopyTo(ProgBytes.AsSpan());
 	}
 	public void LoadProgram (byte[] program)
 	{
-		Buffer.BlockCopy(program, 0, ProgBytes, 0, program.Length);
-		var spanUshorts = MemoryMarshal.Cast<byte, ushort>(ProgBytes.AsSpan());
-		spanUshorts.CopyTo(ProgramMemory.AsSpan());
+		program.CopyTo(ProgBytes);
 	}
 	
 	public void SetProgramByte (int address, byte value)
 	{
 		ProgBytes[address] = value;
-		ProgramMemory[address / 2] = (ushort)(ProgBytes[address & ~1] | ProgBytes[address | 1] << 8);
 	}
 	
 	public void SetProgramWord (int address, ushort value)
 	{
 		ProgramMemory[address] = value;
-		ProgBytes[address * 2] = (byte)(value & 0xff);
-		ProgBytes[address * 2 + 1] = (byte)(value >> 8);
 	}
 	
 	// 16-bit little-endian access to the register file / SP without a bounds check: offset must be
@@ -313,6 +305,14 @@ public unsafe class Cpu
 		var pc = Pc;
 		if (pc >= _flashWords) throw new IndexOutOfRangeException();
 		return _flash[pc];
+	}
+
+	// Bounds-checked by hand like FetchOpcode: past the end of flash LPM/ELPM throw IndexOutOfRangeException.
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal byte ReadProgramByte (uint address)
+	{
+		if (address >= _flashWords * 2) throw new IndexOutOfRangeException();
+		return ((byte*)_flash)[address];
 	}
 
 	public byte ReadData (ushort address)

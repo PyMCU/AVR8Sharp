@@ -240,7 +240,7 @@ public static unsafe class Opcodes
     {
         RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
-        cpu._data[0] = cpu.ProgBytes[(rampz << 16) | cpu.GetReg16(30)];
+        cpu._data[0] = cpu.ReadProgramByte((uint)(rampz << 16 | cpu.GetReg16(30)));
         cpu.Cycles += 2;
     }
 
@@ -249,7 +249,7 @@ public static unsafe class Opcodes
     {
         RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[rampz << 16 | cpu.GetReg16(30)];
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadProgramByte((uint)(rampz << 16 | cpu.GetReg16(30)));
         cpu.Cycles += 2;
     }
 
@@ -259,11 +259,11 @@ public static unsafe class Opcodes
         RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
         var i = cpu.GetReg16(30);
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[rampz << 16 | i];
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadProgramByte((uint)(rampz << 16 | i));
         cpu.SetReg16(30, (ushort)(i + 1));
         if (i == 0xffff)
         {
-            cpu._data[0x5b] = (byte)((rampz + 1) % (cpu.ProgBytes.Length >> 16));
+            cpu._data[0x5b] = (byte)((rampz + 1) % (cpu._flashWords >> 15));
         }
 
         cpu.Cycles += 2;
@@ -507,14 +507,14 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LPM(Cpu cpu, ushort opcode)
     {
-        cpu._data[0] = cpu.ProgBytes[cpu.GetReg16(30)];
+        cpu._data[0] = cpu.ReadProgramByte(cpu.GetReg16(30));
         cpu.Cycles += 2;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LPM_REG(Cpu cpu, ushort opcode)
     {
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[cpu.GetReg16(30)];
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadProgramByte(cpu.GetReg16(30));
         cpu.Cycles += 2;
     }
 
@@ -522,7 +522,7 @@ public static unsafe class Opcodes
     public static void LPM_INC(Cpu cpu, ushort opcode)
     {
         var i = cpu.GetReg16(30);
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[i];
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadProgramByte(i);
         cpu.SetReg16(30, (ushort)(i + 1));
         cpu.Cycles += 2;
     }
@@ -994,7 +994,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void RequireRampz(Cpu cpu, ushort opcode)
     {
-        if (cpu.ProgBytes.Length <= 0x10000)
+        if (cpu._flashWords <= 0x8000)
             throw new AvrUnsupportedInstructionException(cpu.Pc, opcode, "ELPM", cpu.Core,
                 "it needs RAMPZ, which only parts with more than 64 KB of flash have");
     }
