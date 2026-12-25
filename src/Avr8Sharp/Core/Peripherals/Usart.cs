@@ -134,6 +134,11 @@ public class UsartPeripheral
     private int _cachedRxMask;
 
     private readonly Action _txCompleteAction;
+    private ClockEventHandle _txFrameEndEvent;
+    private bool _txShiftBusy;
+    private ulong _txFrameEnd;
+    private bool _txBufferFull;
+    private byte _txBuffer;
     private readonly Action _rxCompleteAction;
     private ushort _incomingRxBuffer;
     private bool _incomingFrameError;
@@ -269,11 +274,7 @@ public class UsartPeripheral
             enableMask: UCSRB_TXCIE
         );
         
-        _txCompleteAction = () =>
-        {
-            _cpu.SetInterruptFlag(_udre);
-            _cpu.SetInterruptFlag(_txc);
-        };
+        _txCompleteAction = TxFrameEnd;
 
         _rxCompleteAction = () =>
         {
@@ -364,24 +365,21 @@ public class UsartPeripheral
 
         cpu.Mmio.RegisterWrite(_config.UDR, (value, _, _, _) =>
         {
-            OnByteTransmit?.Invoke(value);
-            if (OnLineTransmit != null)
+            _cpu.ClearInterrupt(_txc);
+            // Written while UDRE is clear: ignored by the transmitter (19.10.1)
+            if (_txBufferFull) return false;
+            if (_txShiftBusy)
             {
-                var ch = (char)value;
-                if (ch == '\n')
-                {
-                    OnLineTransmit(_lineBuffer.ToString());
-                    _lineBuffer.Clear();
-                }
-                else
-                {
-                    _lineBuffer.Append(ch);
-                }
+                _txBuffer = value;
+                _txBufferFull = true;
+                _cpu.ClearInterrupt(_udre);
+                return false;
             }
 
-            _cpu.ScheduleClockEvent(_txCompleteAction, _cachedCyclesPerChar);
-            _cpu.ClearInterrupt(_txc);
-            _cpu.ClearInterrupt(_udre);
+            _txShiftBusy = true;
+            _txFrameEnd = _cpu.Cycles + (ulong)_cachedCyclesPerChar;
+            _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, _cachedCyclesPerChar);
+            StartFrame(value);
             return false;
         });
 
@@ -402,6 +400,39 @@ public class UsartPeripheral
         });
     }
     
+    private void TxFrameEnd()
+    {
+        if (!_txBufferFull)
+        {
+            _txShiftBusy = false;
+            _cpu.SetInterruptFlag(_txc);
+            return;
+        }
+
+        // The next frame starts when this one ended, which may be a few cycles before now
+        _txFrameEnd += (ulong)_cachedCyclesPerChar;
+        _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, (int)((long)_txFrameEnd - (long)_cpu.Cycles));
+        _txBufferFull = false;
+        StartFrame(_txBuffer);
+        _cpu.SetInterruptFlag(_udre);
+    }
+
+    private void StartFrame(byte value)
+    {
+        OnByteTransmit?.Invoke(value);
+        if (OnLineTransmit == null) return;
+        var ch = (char)value;
+        if (ch == '\n')
+        {
+            OnLineTransmit(_lineBuffer.ToString());
+            _lineBuffer.Clear();
+        }
+        else
+        {
+            _lineBuffer.Append(ch);
+        }
+    }
+
     private void UpdateCalculatedValues()
     {
         _cachedRxMask = RxMasks.GetValueOrDefault(BitsPerChar, 0xff);
@@ -415,6 +446,9 @@ public class UsartPeripheral
         _cpu.Mmio.Data[_config.UCSRA] = UCSRA_UDRE;
         _cpu.Mmio.Data[_config.UCSRB] = 0;
         _cpu.Mmio.Data[_config.UCSRC] = UCSRC_UCSZ1 | UCSRC_UCSZ0; // default: 8 bits per byte
+        _cpu.CancelClockEvent(_txFrameEndEvent);
+        _txShiftBusy = false;
+        _txBufferFull = false;
         _rxBusyValue = false;
         _rxBuffer = 0;
         _incomingRxBuffer = 0;
