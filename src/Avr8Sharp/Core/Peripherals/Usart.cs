@@ -256,7 +256,9 @@ public class UsartPeripheral
             flagRegister: _config.UCSRA,
             flagMask: UCSRA_UDRE,
             enableRegister: _config.UCSRB,
-            enableMask: UCSRB_UDRIE
+            enableMask: UCSRB_UDRIE,
+            // A level: requested for as long as UDRE is set, and only a write to UDR clears it (19.6.3)
+            constant: true
         );
 
         _txc = new InterruptConfig(

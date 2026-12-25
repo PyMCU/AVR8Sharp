@@ -300,9 +300,55 @@ public class Usart : AvrTestBase
             {
                 Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE));
                 Assert.That(Cpu.Cycles, Is.EqualTo(4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
-                Assert.That((Cpu.Mmio.Data[UCSR0A] & UDRE), Is.EqualTo(0));
+                Assert.That((Cpu.Mmio.Data[UCSR0A] & UDRE), Is.EqualTo(UDRE)); // taking the vector does not clear it (19.6.3)
             });
         }
+
+		[Test(Description = "UDRE stays set when its interrupt is taken, so a driver that turns UDRIE off with nothing to send gets the interrupt again when it turns it back on (datasheet 19.6.3)")]
+		public void DataRegisterEmptyIsALevel()
+		{
+			Cpu.WriteData(UCSR0B, UDRIE | TXEN);
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick();
+			Assert.Multiple(() =>
+			{
+				Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE), "the vector is taken");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.EqualTo(UDRE), "UDRE after the vector is taken");
+			});
+
+			// The handler returns without writing UDR: the interrupt is requested again at once
+			Cpu.Pc = 0;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick();
+			Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE), "requested for as long as UDRE is set");
+
+			// Nothing to send: the handler turns the interrupt off
+			Cpu.WriteData(UCSR0B, TXEN);
+			Cpu.Pc = 0;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick();
+			Assert.Multiple(() =>
+			{
+				Assert.That(Cpu.Pc, Is.EqualTo(0), "not requested while UDRIE is off");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.EqualTo(UDRE), "UDRE while UDRIE is off");
+			});
+
+			// Later the driver has a byte and turns the interrupt back on
+			Cpu.WriteData(UCSR0B, UDRIE | TXEN);
+			Cpu.Tick();
+			Assert.That(Cpu.Pc, Is.EqualTo(PC_INT_UDRE), "requested again when UDRIE comes back");
+
+			// Writing UDR is what clears it
+			Cpu.WriteData(UDR0, 0x41);
+			Cpu.Pc = 0;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick();
+			Assert.Multiple(() =>
+			{
+				Assert.That(Cpu.Pc, Is.EqualTo(0), "not requested while the byte is on its way");
+				Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.Zero, "UDRE after a write to UDR");
+			});
+		}
 
 		[Test (Description = "Should trigger data TX Complete interrupt if TXCIE is set")]
 		public void TxCompleteInterrupt ()
