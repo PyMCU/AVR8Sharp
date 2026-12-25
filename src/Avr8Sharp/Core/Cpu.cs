@@ -20,6 +20,8 @@ public unsafe class Cpu
 	private ClockEventEntry[] _clockEvents = new ClockEventEntry[64];
 	private int _clockEventCount = 0;
 	private int _clockHead = 0;
+	// Never reused, so a handle to an occurrence that ran, was cancelled or was dropped stays dead
+	private ulong _lastClockEventId;
 	internal readonly byte[] _ram;
 	// Declared before _data and _flash to keep it out of the slot next to Cycles (fields of one size are
 	// laid out in declaration order). The arm64 JIT merges loads of adjacent fields into an ldp, and an
@@ -67,7 +69,8 @@ public unsafe class Cpu
 	public event Action<byte>? OnSleep;
 	public MmioController Mmio { get; }
 	public ushort[] ProgramMemory { get; }
-	public byte[] ProgBytes { get; }
+	// A byte view of ProgramMemory, the only copy of flash; byte 2n is the low byte of word n on a little-endian host.
+	public Span<byte> ProgBytes => MemoryMarshal.AsBytes(ProgramMemory.AsSpan());
 	public bool Pc22Bits { get; }
 	public ushort Sp {
 		get { var sp = GetReg16(93); GC.KeepAlive(this); return sp; }
@@ -127,7 +130,6 @@ public unsafe class Cpu
 		ProgramMemory = GC.AllocateArray<ushort>(program.Length, pinned: true);
 		fixed (ushort* p = ProgramMemory) _flash = p;
 		_flashWords = (uint)ProgramMemory.Length;
-		ProgBytes = new byte[program.Length * 2];
 
 		LoadProgram(program);
 
@@ -144,8 +146,7 @@ public unsafe class Cpu
 		_ram = Mmio.Data;
 		_data = Mmio.DataPtr;
 
-		ProgBytes = new byte[program.Length];
-		ProgramMemory = GC.AllocateArray<ushort>(program.Length / 2, pinned: true);
+		ProgramMemory = GC.AllocateArray<ushort>((program.Length + 1) / 2, pinned: true);
 		fixed (ushort* p = ProgramMemory) _flash = p;
 		_flashWords = (uint)ProgramMemory.Length;
 
@@ -269,27 +270,20 @@ public unsafe class Cpu
 	public void LoadProgram (ushort[] program)
 	{
 		Array.Copy(program, ProgramMemory, program.Length);
-		var spanBytes = MemoryMarshal.Cast<ushort, byte>(ProgramMemory.AsSpan());
-		spanBytes.CopyTo(ProgBytes.AsSpan());
 	}
 	public void LoadProgram (byte[] program)
 	{
-		Buffer.BlockCopy(program, 0, ProgBytes, 0, program.Length);
-		var spanUshorts = MemoryMarshal.Cast<byte, ushort>(ProgBytes.AsSpan());
-		spanUshorts.CopyTo(ProgramMemory.AsSpan());
+		program.CopyTo(ProgBytes);
 	}
 	
 	public void SetProgramByte (int address, byte value)
 	{
 		ProgBytes[address] = value;
-		ProgramMemory[address / 2] = (ushort)(ProgBytes[address & ~1] | ProgBytes[address | 1] << 8);
 	}
 	
 	public void SetProgramWord (int address, ushort value)
 	{
 		ProgramMemory[address] = value;
-		ProgBytes[address * 2] = (byte)(value & 0xff);
-		ProgBytes[address * 2 + 1] = (byte)(value >> 8);
 	}
 	
 	// 16-bit little-endian access to the register file / SP without a bounds check: offset must be
@@ -313,6 +307,14 @@ public unsafe class Cpu
 		var pc = Pc;
 		if (pc >= _flashWords) throw new IndexOutOfRangeException();
 		return _flash[pc];
+	}
+
+	// Bounds-checked by hand like FetchOpcode: past the end of flash LPM/ELPM throw IndexOutOfRangeException.
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal byte ReadProgramByte (uint address)
+	{
+		if (address >= _flashWords * 2) throw new IndexOutOfRangeException();
+		return ((byte*)_flash)[address];
 	}
 
 	public byte ReadData (ushort address)
@@ -386,9 +388,43 @@ public unsafe class Cpu
 		ClearInterrupt (interrupt);
 	}
 	
+	/// <summary>Queues <paramref name="callback"/> to run <paramref name="cycles"/> cycles from now (at least one).</summary>
+	[Obsolete("Use ScheduleClockEvent, which returns a handle that names this occurrence.")]
 	public Action AddClockEvent(Action callback, int cycles)
 	{
+		ScheduleClockEvent(callback, cycles);
+		return callback;
+	}
+
+	/// <summary>Removes the first queued occurrence of <paramref name="callback"/>, then queues it again.</summary>
+	[Obsolete("Use CancelClockEvent with the handle of the occurrence, then ScheduleClockEvent.")]
+	public void UpdateClockEvent(Action callback, int cycles)
+	{
+		ClearClockEvent(callback);
+		ScheduleClockEvent(callback, cycles);
+	}
+
+	/// <summary>Removes the first queued occurrence of <paramref name="callback"/>; true if there was one.</summary>
+	[Obsolete("Use CancelClockEvent with the handle ScheduleClockEvent returned.")]
+	public bool ClearClockEvent(Action callback)
+	{
+		for (var li = 0; li < _clockEventCount; li++)
+		{
+			if (_clockEvents[(_clockHead + li) & (_clockEvents.Length - 1)].Callback != callback) continue;
+			RemoveClockEventAt(li);
+			return true;
+		}
+		return false;
+	}
+
+	/// <summary>
+	/// Queues <paramref name="callback"/> to run <paramref name="cycles"/> cycles from now (at least one).
+	/// Occurrences due on the same cycle run in the order they were scheduled.
+	/// </summary>
+	public ClockEventHandle ScheduleClockEvent(Action callback, int cycles)
+	{
 		var targetCycles = Cycles + (ulong)Math.Max(1, cycles);
+		var id = ++_lastClockEventId;
 
 		if (_clockEventCount == _clockEvents.Length)
 		{
@@ -411,51 +447,48 @@ public unsafe class Cpu
 			i--;
 		}
 
-		_clockEvents[(_clockHead + i + 1) & (_clockEvents.Length - 1)] = new ClockEventEntry { Callback = callback, Cycles = targetCycles };
+		_clockEvents[(_clockHead + i + 1) & (_clockEvents.Length - 1)] = new ClockEventEntry { Callback = callback, Cycles = targetCycles, Id = id };
 		_clockEventCount++;
 
 		_nextEventCycle = _clockEvents[_clockHead].Cycles;
-		return callback;
+		return new ClockEventHandle(id);
 	}
-	
-	public void UpdateClockEvent(Action callback, int cycles)
+
+	/// <summary>Removes the occurrence <paramref name="handle"/> names; true if it was still pending.</summary>
+	public bool CancelClockEvent(ClockEventHandle handle)
 	{
-		ClearClockEvent(callback);
-		AddClockEvent(callback, cycles);
+		var li = FindClockEvent(handle);
+		if (li < 0) return false;
+		RemoveClockEventAt(li);
+		return true;
 	}
-	
-	public bool ClearClockEvent(Action callback)
+
+	/// <summary>False once the occurrence has started running, was cancelled, or a reset dropped it.</summary>
+	public bool IsClockEventPending(ClockEventHandle handle) => FindClockEvent(handle) >= 0;
+
+	private int FindClockEvent(ClockEventHandle handle)
 	{
 		for (var li = 0; li < _clockEventCount; li++)
 		{
-			var physIdx = (_clockHead + li) & (_clockEvents.Length - 1);
-			if (_clockEvents[physIdx].Callback != callback) continue;
-
-			// Shift elements after li one logical step toward head to fill the gap
-			for (var lj = li; lj < _clockEventCount - 1; lj++)
-			{
-				var src = (_clockHead + lj + 1) & (_clockEvents.Length - 1);
-				var dst = (_clockHead + lj) & (_clockEvents.Length - 1);
-				_clockEvents[dst] = _clockEvents[src];
-			}
-
-			_clockEventCount--;
-			_clockEvents[(_clockHead + _clockEventCount) & (_clockEvents.Length - 1)] = default;
-
-			_nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
-			return true;
+			if (_clockEvents[(_clockHead + li) & (_clockEvents.Length - 1)].Id == handle.Id) return li;
 		}
-		return false;
+		return -1;
 	}
 
-	// Lets a reset handler tell whether Cpu.Reset() dropped its event or another handler queued it again
-	internal bool HasClockEvent(Action callback)
+	private void RemoveClockEventAt(int li)
 	{
-		for (var i = 0; i < _clockEventCount; i++)
+		// Shift elements after li one logical step toward head to fill the gap
+		for (var lj = li; lj < _clockEventCount - 1; lj++)
 		{
-			if (_clockEvents[(_clockHead + i) & (_clockEvents.Length - 1)].Callback == callback) return true;
+			var src = (_clockHead + lj + 1) & (_clockEvents.Length - 1);
+			var dst = (_clockHead + lj) & (_clockEvents.Length - 1);
+			_clockEvents[dst] = _clockEvents[src];
 		}
-		return false;
+
+		_clockEventCount--;
+		_clockEvents[(_clockHead + _clockEventCount) & (_clockEvents.Length - 1)] = default;
+
+		_nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -511,4 +544,24 @@ public struct ClockEventEntry
 {
 	public Action Callback;
 	public ulong Cycles;
+	public ulong Id;
+}
+
+/// <summary>Names one scheduled occurrence of a clock event. The default value names none.</summary>
+public readonly struct ClockEventHandle : IEquatable<ClockEventHandle>
+{
+	internal readonly ulong Id;
+
+	internal ClockEventHandle(ulong id) => Id = id;
+
+	/// <summary>True if both name the same occurrence.</summary>
+	public bool Equals(ClockEventHandle other) => Id == other.Id;
+	/// <inheritdoc/>
+	public override bool Equals(object? obj) => obj is ClockEventHandle other && Equals(other);
+	/// <inheritdoc/>
+	public override int GetHashCode() => Id.GetHashCode();
+	/// <summary>True if both name the same occurrence.</summary>
+	public static bool operator ==(ClockEventHandle left, ClockEventHandle right) => left.Id == right.Id;
+	/// <summary>True if they name different occurrences.</summary>
+	public static bool operator !=(ClockEventHandle left, ClockEventHandle right) => left.Id != right.Id;
 }

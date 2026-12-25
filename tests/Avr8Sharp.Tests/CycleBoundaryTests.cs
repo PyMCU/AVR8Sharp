@@ -32,7 +32,7 @@ public class CycleBoundary : AvrTestBase
 		Cpu.Cycles = boundary - 5;
 		ulong firedAt = 0;
 		var fired = 0;
-		Cpu.AddClockEvent (() => { fired++; firedAt = Cpu.Cycles; }, 10);
+		Cpu.ScheduleClockEvent (() => { fired++; firedAt = Cpu.Cycles; }, 10);
 
 		for (var i = 0; i < 20; i++) {
 			Cpu.Cycles++;
@@ -48,9 +48,9 @@ public class CycleBoundary : AvrTestBase
 	{
 		Cpu.Cycles = boundary - 3;
 		var order = new List<int> ();
-		Cpu.AddClockEvent (() => order.Add (3), 8);
-		Cpu.AddClockEvent (() => order.Add (1), 2);
-		Cpu.AddClockEvent (() => order.Add (2), 4);
+		Cpu.ScheduleClockEvent (() => order.Add (3), 8);
+		Cpu.ScheduleClockEvent (() => order.Add (1), 2);
+		Cpu.ScheduleClockEvent (() => order.Add (2), 4);
 
 		for (var i = 0; i < 10; i++) {
 			Cpu.Cycles++;

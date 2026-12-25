@@ -377,7 +377,7 @@ public class UsartPeripheral
                 }
             }
 
-            _cpu.AddClockEvent(_txCompleteAction, _cachedCyclesPerChar);
+            _cpu.ScheduleClockEvent(_txCompleteAction, _cachedCyclesPerChar);
             _cpu.ClearInterrupt(_txc);
             _cpu.ClearInterrupt(_udre);
             return false;
@@ -471,7 +471,7 @@ public class UsartPeripheral
             _incomingRxBuffer = value;
             _incomingFrameError = frameError;
             _incomingParityError = parityError;
-            _cpu.AddClockEvent(_rxCompleteAction, _cachedCyclesPerChar);
+            _cpu.ScheduleClockEvent(_rxCompleteAction, _cachedCyclesPerChar);
         }
 
         return true;

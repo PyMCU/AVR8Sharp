@@ -1,18 +1,21 @@
 using AVR8Sharp.Core;
+using AVR8Sharp.Core.Decoders;
 using Avr8Sharp.Tests.Utils;
 
 namespace Avr8Sharp.Tests;
 
-[TestFixture]
-public class Instruction : AvrTestBase
+[TestFixture(typeof(SwitchDecoder))]
+[TestFixture(typeof(LutDecoder))]
+[TestFixture(typeof(NativeLutDecoder))]
+public class Instruction<TDecoder> : AvrTestBase where TDecoder : struct, IInstructionDecoder
 {
 	protected override int FlashByteCount => 0x8000;
 
-	private AVR8Sharp.Core.Decoders.SwitchDecoder decoder;
+	private TDecoder decoder;
 
 	protected override void SetupPeripherals()
 	{
-		decoder = new AVR8Sharp.Core.Decoders.SwitchDecoder();
+		decoder = new TDecoder();
 	}
 	
 	[Test(Description = "Should execute ADC r0, r1 instruction when carry is on")]

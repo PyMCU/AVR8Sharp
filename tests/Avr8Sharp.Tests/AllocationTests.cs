@@ -37,6 +37,11 @@ public class Allocations : AvrTestBase
 	const int EEPE = 2;
 	const int EEMPE = 4;
 
+	// ADC
+	const int ADCSRA = 0x7a;
+	const int ADSC = 1 << 6;
+	const int ADIF = 1 << 4;
+
 	// Watchdog
 	const int MCUSR = 0x54;
 	const int WDRF = 1 << 3;
@@ -82,6 +87,7 @@ public class Allocations : AvrTestBase
 		_eeprom = new EepromPeripheral (Cpu, _eepromBackend);
 		_ = new WatchdogPeripheral (Cpu, WatchdogPeripheral.WatchdogConfig, Clock);
 		_ = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
+		_ = new AdcPeripheral (Cpu, AdcPeripheral.AdcConfig);
 		_portD = new GpioPort (Cpu, GpioPort.PortDConfig);
 	}
 
@@ -206,6 +212,21 @@ public class Allocations : AvrTestBase
 		});
 
 		Assert.That (written, Is.EqualTo (Warmup + Repetitions));
+	}
+
+	[Test (Description = "ADC: a conversion started while the ADC is disabled does not allocate")]
+	public void AdcConversionWhileDisabled ()
+	{
+		var completed = 0;
+		AssertNoAllocations (() => {
+			Cpu.WriteData (ADCSRA, ADSC); // ADEN clear: completes with 0
+			Cpu.Cycles += 1000;
+			Cpu.Tick ();
+			if ((Cpu.Mmio.Data[ADCSRA] & ADIF) != 0) completed++;
+			Cpu.WriteData (ADCSRA, ADIF);
+		});
+
+		Assert.That (completed, Is.EqualTo (Warmup + Repetitions));
 	}
 
 	[Test (Description = "EEPROM: writes after a CPU reset that dropped a write in progress do not allocate")]

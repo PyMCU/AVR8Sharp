@@ -7,7 +7,7 @@ public class TestProgramRunner(AVR8Sharp.Core.Cpu cpu, Action<AVR8Sharp.Core.Cpu
 	private static readonly Action<AVR8Sharp.Core.Cpu> DefaultOnBreak = (cpu) => throw new Exception("BREAK instruction encountered");
 
 	private readonly Action<AVR8Sharp.Core.Cpu> _onBreak = onBreak ?? DefaultOnBreak;
-	private AVR8Sharp.Core.Decoders.SwitchDecoder _decoder = new();
+	private AVR8Sharp.Core.Decoders.NativeLutDecoder _decoder = new();
 
 	public void RunInstructions (int count)
 	{

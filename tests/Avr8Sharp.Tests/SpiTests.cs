@@ -159,7 +159,7 @@ public class Spi : AvrTestBase
 		
 		_spi.OnByte = b => {
 			byteReceivedFromAsmCode = b;
-			Cpu.AddClockEvent(() => _spi.CompleteTransfer(0x5b), _spi.TransferCycles);
+			Cpu.ScheduleClockEvent(() => _spi.CompleteTransfer(0x5b), _spi.TransferCycles);
 		};
 		
 		var runner = new TestProgramRunner(Cpu, (_) => {});
@@ -326,7 +326,7 @@ public class Spi : AvrTestBase
 	public void ShiftRegister_ByteMovedToSpdr ()
 	{
 		_spi.OnByte = b => {
-			Cpu.AddClockEvent (() => _spi.CompleteTransfer (0xA5), _spi.TransferCycles);
+			Cpu.ScheduleClockEvent (() => _spi.CompleteTransfer (0xA5), _spi.TransferCycles);
 		};
 
 		Cpu.WriteData (SPCR, SPE | MSTR);
@@ -347,7 +347,7 @@ public class Spi : AvrTestBase
 	public void DoubleBuffering ()
 	{
 		_spi.OnByte = (b) => {
-			Cpu.AddClockEvent(() => _spi.CompleteTransfer(0x88), _spi.TransferCycles);
+			Cpu.ScheduleClockEvent(() => _spi.CompleteTransfer(0x88), _spi.TransferCycles);
 		};
 		
 		Cpu.WriteData(SPCR, SPE | MSTR);

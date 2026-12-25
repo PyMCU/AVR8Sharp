@@ -258,7 +258,7 @@ public class AdcPeripheral
                 if ((value & ADEN) == 0)
                 {
                     // Special case: reading while the ADC is not enabled should return 0
-                    cpu.AddClockEvent(() => CompleteAdcRead(0), SampleCycles);
+                    cpu.ScheduleClockEvent(() => CompleteAdcRead(0), SampleCycles);
                     return true;
                 }
 
@@ -334,7 +334,7 @@ public class AdcPeripheral
         var rawValue = voltage / _cachedReferenceVoltage * 1024;
         _pendingAdcResult = Math.Clamp((int)Math.Floor(rawValue), 0, 1023);
 
-        _cpu.AddClockEvent(_completeAdcAction, _cachedSampleCycles);
+        _cpu.ScheduleClockEvent(_completeAdcAction, _cachedSampleCycles);
     }
 
     public void CompleteAdcRead(int result)

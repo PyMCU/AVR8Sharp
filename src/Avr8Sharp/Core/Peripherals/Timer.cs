@@ -439,6 +439,7 @@ public class TimerPeripheral
     private GpioPort? _externalClockPort;
     private bool _externalClockRisingEdge = false;
     private readonly Action _countAction;
+    private ClockEventHandle _countEvent;
     private readonly Action<bool> _externalClockAction;
 
     // This is the temporary register used to access 16-bit registers (section 16.3 of the datasheet)
@@ -636,8 +637,8 @@ public class TimerPeripheral
             _cpu.Mmio.Data[_config.TCCRB] = value;
             TryAttachIcp();
             _updateDivider = true;
-            _cpu.ClearClockEvent(_countAction);
-            _cpu.AddClockEvent(_countAction, 0);
+            _cpu.CancelClockEvent(_countEvent);
+            _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
             UpdateWgmConfig();
             return true;
         });
@@ -737,7 +738,8 @@ public class TimerPeripheral
         _tcntNext = (ushort)((_highByteTemp << 8) | value);
         _countingUp = true;
         _tcntUpdated = true;
-        _cpu.UpdateClockEvent(_countAction, 0);
+        _cpu.CancelClockEvent(_countEvent);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
         if (_divider != 0)
         {
             TimerUpdated(_tcntNext, _tcntNext, 0);
@@ -802,7 +804,8 @@ public class TimerPeripheral
             // The pending count event applies the reset: it has to fire on the next timer clock
             Sync();
             _boring = 0;
-            _cpu.UpdateClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
+            _cpu.CancelClockEvent(_countEvent);
+            _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
         }
 
         _divider = 0;
@@ -1084,14 +1087,8 @@ public class TimerPeripheral
     {
         _boring = EagerScheduling ? 0 : BoringClocks();
         var cycles = (int)(_lastCycle + (ulong)(_boring + 1) * (ulong)_divider - _cpu.Cycles);
-        if (replace)
-        {
-            _cpu.UpdateClockEvent(_countAction, cycles);
-        }
-        else
-        {
-            _cpu.AddClockEvent(_countAction, cycles);
-        }
+        if (replace) _cpu.CancelClockEvent(_countEvent);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, cycles);
     }
 
     /// <summary>

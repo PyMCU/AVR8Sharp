@@ -100,6 +100,7 @@ public class AttinyTimer1Peripheral
     private readonly Cpu _cpu;
     private readonly AttinyTimer1Config _config;
     private readonly Action _countAction;
+    private ClockEventHandle _countEvent;
 
     private ulong _lastCycle;
     private int _tcnt;
@@ -153,7 +154,8 @@ public class AttinyTimer1Peripheral
         {
             _tcntNext = value;
             _tcntUpdated = true;
-            _cpu.UpdateClockEvent(_countAction, 0);
+            _cpu.CancelClockEvent(_countEvent);
+            _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
             if (_divider != 0)
             {
                 TimerUpdated(_tcntNext, _tcntNext, false);
@@ -172,8 +174,8 @@ public class AttinyTimer1Peripheral
             Count(false);
             _cpu.Mmio.Data[_config.TCCR1] = value;
             _updateDivider = true;
-            _cpu.ClearClockEvent(_countAction);
-            _cpu.AddClockEvent(_countAction, 0);
+            _cpu.CancelClockEvent(_countEvent);
+            _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
             UpdateCompConfig();
             return true;
         });
@@ -307,9 +309,11 @@ public class AttinyTimer1Peripheral
             _lastCycle = newDivider != 0 ? _cpu.Cycles : 0;
             _updateDivider = false;
             _divider = newDivider;
+            // The TCCR1 write that asked for the new divider queued a count of its own: keep one
+            _cpu.CancelClockEvent(_countEvent);
             if (newDivider != 0)
             {
-                _cpu.AddClockEvent(_countAction, (int)(_lastCycle + (ulong)newDivider - _cpu.Cycles));
+                _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)(_lastCycle + (ulong)newDivider - _cpu.Cycles));
             }
 
             return;
@@ -317,7 +321,7 @@ public class AttinyTimer1Peripheral
 
         if (reschedule && _divider != 0)
         {
-            _cpu.AddClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
+            _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
         }
     }
 
