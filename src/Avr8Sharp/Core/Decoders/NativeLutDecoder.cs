@@ -5,13 +5,13 @@ namespace AVR8Sharp.Core.Decoders;
 
 public unsafe struct NativeLutDecoder : IInstructionDecoder
 {
-    private static readonly delegate*<ref Cpu, ref ushort, void>* LookupTable;
+    private static readonly delegate*<Cpu, ushort, void>* LookupTable;
     
     static NativeLutDecoder()
     {
-        LookupTable = (delegate*<ref Cpu, ref ushort, void>*)NativeMemory.Alloc(0x10000, (nuint)sizeof(void*));
+        LookupTable = (delegate*<Cpu, ushort, void>*)NativeMemory.Alloc(0x10000, (nuint)sizeof(void*));
         
-        var undefinedPtr = (delegate*<ref Cpu, ref ushort, void>)&Opcodes.NOP;
+        var undefinedPtr = (delegate*<Cpu, ushort, void>)&Opcodes.NOP;
 
         new Span<nuint>(LookupTable, 0x10000).Fill((nuint)undefinedPtr);
         
@@ -21,22 +21,65 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Decode(Cpu cpu)
     {
-        var opcode = cpu.ProgramMemory[(int)cpu.Pc];
+        var opcode = cpu.FetchOpcode();
 
-        LookupTable[opcode](ref cpu, ref opcode);
+        LookupTable[opcode](cpu, opcode);
 
         // Equivalent to (Pc + 1) % Length, but the division only runs on the rare
         // wrap path (end of flash, or a jump/branch that left Pc out of range via
         // uint under/overflow). The common sequential step takes just a predicted
         // branch — no per-instruction integer division — and stays correct for any
         // Length (power-of-two or not).
-        var len = (uint)cpu.ProgramMemory.Length;
+        var len = cpu._flashWords;
         var pc = cpu.Pc + 1u;
         if (pc >= len) pc %= len;
         cpu.Pc = pc;
         cpu.Cycles++;
     }
     
+    /// <summary>
+    /// Runs instructions until <c>cpu.Cycles</c> reaches <paramref name="targetCycles"/>: the same as
+    /// calling <see cref="Decode"/> and <see cref="Cpu.Tick"/> in a loop, with less work per instruction.
+    /// The table, the flash and its length stay in registers, and Tick only runs when a clock event is
+    /// due or an interrupt is pending.
+    /// </summary>
+    /// <returns>The number of instructions executed.</returns>
+    public long RunUntil(Cpu cpu, ulong targetCycles)
+    {
+        var table = Table();
+        var flash = cpu._flash;
+        var len = cpu._flashWords;
+        var pc = cpu.Pc;
+        var executed = 0L;
+        if (cpu.Cycles >= targetCycles) return 0;
+        // After the wrap below pc is always < len; it can only leave flash through Tick or the caller.
+        if (pc >= len) throw new IndexOutOfRangeException();
+        while (true)
+        {
+            var opcode = flash[pc];
+            table[opcode](cpu, opcode);
+            executed++;
+            pc = cpu.Pc + 1u;
+            if (pc >= len) pc %= len;
+            cpu.Pc = pc;
+            var cycles = cpu.Cycles + 1;
+            cpu.Cycles = cycles;
+            if (cycles >= cpu._nextEventCycle || cpu._nextInterrupt >= 0)
+            {
+                cpu.Tick();
+                if (cpu.Cycles >= targetCycles) return executed;
+                pc = cpu.Pc;
+                if (pc >= len) throw new IndexOutOfRangeException();
+            }
+            else if (cycles >= targetCycles) return executed;
+        }
+    }
+
+    // Through a call so the JIT keeps the table in a register: read directly, the static is a constant
+    // whose address it rebuilds (three instructions) on every instruction.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static delegate*<Cpu, ushort, void>* Table() => LookupTable;
+
     private static void BuildTable()
     {
         for (var i = 0; i <= 0xFFFF; i++)

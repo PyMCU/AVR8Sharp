@@ -21,11 +21,11 @@ public class Adc : AvrTestBase
 	const int ADATE = 1 << 5; // ADC Auto Trigger Enable in ADCSRA
 	const int ADCL = 0x78;
 
-	private AvrAdc _adc;
+	private AdcPeripheral _adc;
 
 	protected override void SetupPeripherals()
 	{
-		_adc = new AvrAdc (Cpu, AvrAdc.AdcConfig);
+		_adc = new AdcPeripheral (Cpu, AdcPeripheral.AdcConfig);
 	}
 
 	[Test(Description = "Should successfully perform an ADC conversion")]
@@ -234,7 +234,7 @@ public class Adc : AvrTestBase
 		Assert.That (Cpu.Mmio.Data[ADCSRA] & ADIF, Is.EqualTo(ADIF), "ADIF set after the triggered conversion completes");
 	}
 
-	[Test (Description = "AvrAdc.TemperatureVoltage is configurable and affects the ADC result")]
+	[Test (Description = "AdcPeripheral.TemperatureVoltage is configurable and affects the ADC result")]
 	public void TemperatureSensor_Configurable ()
 	{
 		// Set a known temperature voltage (0.4 V)

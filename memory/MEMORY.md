@@ -15,9 +15,9 @@ Key entry point:
 var sim = AvrTestSimulation.Create()
     .WithFrequency(16_000_000)
     .WithHex(hexString)         // or .WithAsm() / .WithProgram()
-    .AddGpio(AvrIoPort.PortBConfig, out var portB)
-    .AddUsart(AvrUsart.Usart0Config, out var serial)
-    .AddTimer(AvrTimer.Timer0Config);
+    .AddGpio(GpioPort.PortBConfig, out var portB)
+    .AddUsart(UsartPeripheral.Usart0Config, out var serial)
+    .AddTimer(TimerPeripheral.Timer0Config);
 
 sim.RunMilliseconds(500);
 
@@ -41,9 +41,9 @@ CI/CD workflows (.github/workflows/):
 NuGet.Config: XML comments must NOT contain '--' (invalid XML).
 
 ## Key Namespaces
-- `Avr8Sharp.TestKit` — AvrTestSimulation, AvrMemoryView, AssertionExtensions
+- `Avr8Sharp.TestKit` — AvrTestSimulation, MemoryView, AssertionExtensions
 - `Avr8Sharp.TestKit.Probes` — SerialProbe
-- `Avr8Sharp.TestKit.Assertions` — AvrCpuAssertions, AvrGpioAssertions, SerialProbeAssertions, AvrMemoryAssertions
+- `Avr8Sharp.TestKit.Assertions` — CpuAssertions, GpioAssertions, SerialProbeAssertions, MemoryAssertions
 
 ## Core CPU Facts
 - `Cpu.Data[0..31]` = general registers R0–R31

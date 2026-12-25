@@ -2,7 +2,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrEeprom
+public class EepromPeripheral
 {
     public const byte EERE = 1 << 0;
     public const byte EEPE = 1 << 1;
@@ -12,7 +12,7 @@ public class AvrEeprom
     public const byte EEPM1 = 1 << 5;
     public const byte EECR_WRITE_MASK = EEPE | EEMPE | EERIE | EEPM0 | EEPM1;
 
-    public static readonly AvrEepromConfig EepromConfig = new AvrEepromConfig(
+    public static readonly EepromConfig EepromConfig = new EepromConfig(
         eepromReadyInterrupt: 0x2c,
         eecr: 0x3f,
         eedr: 0x40,
@@ -25,17 +25,26 @@ public class AvrEeprom
 
     private ulong _writeEnabledCycles = 0;
     private ulong _writeCompleteCycles = 0;
-    readonly AvrEepromConfig _config;
-    readonly AvrInterruptConfig _eer;
+    // The write that _completeWriteAction will complete. _completionQueued is set until that
+    // event runs. A CPU reset that drops the event leaves it set, and later writes then get a
+    // closure each: a reset handler must not clear it, an earlier one may just have queued the event.
+    private bool _pendingErase;
+    private bool _pendingWrite;
+    private ushort _pendingAddr;
+    private byte _pendingData;
+    private bool _completionQueued;
+    private readonly Action _completeWriteAction;
+    readonly EepromConfig _config;
+    readonly InterruptConfig _eer;
     readonly IEepromBackend _backend;
     readonly Cpu _cpu;
 
-    public AvrEeprom(Cpu cpu, IEepromBackend backend, AvrEepromConfig? config = null)
+    public EepromPeripheral(Cpu cpu, IEepromBackend backend, EepromConfig? config = null)
     {
         _cpu = cpu;
         _backend = backend;
         _config = config ?? EepromConfig;
-        _eer = new AvrInterruptConfig(
+        _eer = new InterruptConfig(
             address: _config.EepromReadyInterrupt,
             flagRegister: _config.EECR,
             flagMask: EEPE,
@@ -45,6 +54,11 @@ public class AvrEeprom
             inverseFlag: true
         );
         cpu.OnPeripheralReset += Reset;
+        _completeWriteAction = () =>
+        {
+            _completionQueued = false;
+            CompleteWrite(_pendingErase, _pendingWrite, _pendingAddr, _pendingData);
+        };
         cpu.Mmio.RegisterWrite(_config.EECR, (eecr, _, _, _) =>
         {
             var addr = (ushort)((cpu.Mmio.Data[_config.EEARH] << 8) | cpu.Mmio.Data[_config.EEARL]);
@@ -119,14 +133,21 @@ public class AvrEeprom
                 _writeCompleteCycles = cpu.Cycles + (ulong)duration;
                 cpu.Mmio.Data[_config.EECR] |= EEPE;
 
-                cpu.AddClockEvent(() => {
-                    if (doErase) _backend.EraseMemory(capturedAddr);
-                    if (doWrite) _backend.WriteMemory(capturedAddr, capturedData);
-
-                    cpu.Mmio.Data[_config.EECR] &= ~EEPE & 0xFF;
-
-                    cpu.SetInterruptFlag(_eer);
-                }, duration);
+                if (_completionQueued)
+                {
+                    // A completion is still queued (the clock was not ticked since it came due, or
+                    // Reset() was called): this write gets a closure of its own, so each keeps its data.
+                    cpu.AddClockEvent(CaptureWrite(doErase, doWrite, capturedAddr, capturedData), duration);
+                }
+                else
+                {
+                    _pendingErase = doErase;
+                    _pendingWrite = doWrite;
+                    _pendingAddr = capturedAddr;
+                    _pendingData = capturedData;
+                    _completionQueued = true;
+                    cpu.AddClockEvent(_completeWriteAction, duration);
+                }
 
                 cpu.Cycles += 2;
             }
@@ -134,6 +155,19 @@ public class AvrEeprom
             return true;
         });
     }
+
+    private void CompleteWrite(bool doErase, bool doWrite, ushort capturedAddr, byte capturedData)
+    {
+        if (doErase) _backend.EraseMemory(capturedAddr);
+        if (doWrite) _backend.WriteMemory(capturedAddr, capturedData);
+
+        _cpu.Mmio.Data[_config.EECR] &= ~EEPE & 0xFF;
+
+        _cpu.SetInterruptFlag(_eer);
+    }
+
+    private Action CaptureWrite(bool doErase, bool doWrite, ushort capturedAddr, byte capturedData) =>
+        () => CompleteWrite(doErase, doWrite, capturedAddr, capturedData);
 
     /// <summary>
     /// Resets EEPROM state after a CPU reset. Clears the write-enable window and
@@ -185,7 +219,7 @@ public class EepromMemoryBackend : IEepromBackend
     }
 }
 
-public class AvrEepromConfig(
+public class EepromConfig(
     byte eepromReadyInterrupt = 0,
     byte eecr = 0,
     byte eedr = 0,

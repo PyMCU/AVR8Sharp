@@ -2,7 +2,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrTimer
+public class TimerPeripheral
 {
     // Force Output Compare (FOC) bits
     const int FOCA = 1 << 7;
@@ -26,7 +26,7 @@ public class AvrTimer
         0, // Ditto
     };
 
-    public static readonly AvrTimerConfig DefaultTimerBits = new AvrTimerConfig(
+    public static readonly TimerConfig DefaultTimerBits = new TimerConfig(
         // TIFR bits
         tov: 1,
         ocfa: 2,
@@ -40,7 +40,7 @@ public class AvrTimer
         ociec: 0 // Unused
     );
 
-    public static readonly AvrTimerConfig Timer0Config = new AvrTimerConfig(
+    public static readonly TimerConfig Timer0Config = new TimerConfig(
         bits: 8,
         dividers: Timer01Dividers,
         captureInterrupt: 0, // Not Available
@@ -58,13 +58,13 @@ public class AvrTimer
         tccrb: 0x45,
         tccrc: 0, // Not Available
         timsk: 0x6e,
-        comparatorPortA: AvrIoPort.PortDConfig.PORT,
+        comparatorPortA: GpioPort.PortDConfig.PORT,
         comparatorPinA: 6,
-        comparatorPortB: AvrIoPort.PortDConfig.PORT,
+        comparatorPortB: GpioPort.PortDConfig.PORT,
         comparatorPinB: 5,
         comparatorPortC: 0, // Not Available
         comparatorPinC: 0,
-        externalClockPort: AvrIoPort.PortDConfig.PORT,
+        externalClockPort: GpioPort.PortDConfig.PORT,
         externalClockPin: 4,
         // Apply default bits
         tov: DefaultTimerBits.TOV,
@@ -77,7 +77,7 @@ public class AvrTimer
         ociec: DefaultTimerBits.OCIEC
     );
 
-    public static readonly AvrTimerConfig Timer1Config = new AvrTimerConfig(
+    public static readonly TimerConfig Timer1Config = new TimerConfig(
         bits: 16,
         dividers: Timer01Dividers,
         captureInterrupt: 0x14,
@@ -95,13 +95,13 @@ public class AvrTimer
         tccrb: 0x81,
         tccrc: 0x82,
         timsk: 0x6f,
-        comparatorPortA: AvrIoPort.PortBConfig.PORT,
+        comparatorPortA: GpioPort.PortBConfig.PORT,
         comparatorPinA: 1,
-        comparatorPortB: AvrIoPort.PortBConfig.PORT,
+        comparatorPortB: GpioPort.PortBConfig.PORT,
         comparatorPinB: 2,
         comparatorPortC: 0, // Not Available
         comparatorPinC: 0,
-        externalClockPort: AvrIoPort.PortDConfig.PORT,
+        externalClockPort: GpioPort.PortDConfig.PORT,
         externalClockPin: 5,
         // Apply default bits
         tov: DefaultTimerBits.TOV,
@@ -116,7 +116,7 @@ public class AvrTimer
         icie: 0x20  // ICIE1 = TIMSK1 bit 5 (ATmega328P datasheet)
     );
 
-    public static readonly AvrTimerConfig Timer2Config = new AvrTimerConfig(
+    public static readonly TimerConfig Timer2Config = new TimerConfig(
         bits: 8,
         dividers:
         [
@@ -144,9 +144,9 @@ public class AvrTimer
         tccrb: 0xb1,
         tccrc: 0, // Not Available
         timsk: 0x70,
-        comparatorPortA: AvrIoPort.PortBConfig.PORT,
+        comparatorPortA: GpioPort.PortBConfig.PORT,
         comparatorPinA: 3,
-        comparatorPortB: AvrIoPort.PortDConfig.PORT,
+        comparatorPortB: GpioPort.PortDConfig.PORT,
         comparatorPinB: 3,
         comparatorPortC: 0, // Not Available
         comparatorPinC: 0,
@@ -220,11 +220,30 @@ public class AvrTimer
     ];
 
     private readonly Cpu _cpu;
-    private readonly AvrTimerConfig _config;
+    private readonly TimerConfig _config;
 
     private readonly int _max;
     private readonly bool _hasCaptureInterrupt;
     private ulong _lastCycle = 0;
+
+    // Lazy scheduling: the count event is only scheduled for the next timer clock on which
+    // something other than the counter changes (a compare match, a compare output, TOP,
+    // BOTTOM, an overflow). _boring is how many clocks ahead of _lastCycle are known to be
+    // such plain counts; they are added to _tcnt in one go when the event fires, or
+    // earlier when a register access needs the counter. 0 is per-clock scheduling.
+    private int _boring = 0;
+
+    // The most CPU cycles between two Tick() calls for which the lazy schedule is the
+    // per-clock one in every configuration: periods shorter than this are not scheduled
+    // lazily, see BoringClocks(). An instruction plus an interrupt entry stays under 16.
+    internal const int MaxStep = 64;
+
+    /// <summary>Schedules the count event on every timer clock, as it was before lazy scheduling.</summary>
+    internal bool EagerScheduling;
+
+    /// <summary>How many times the count clock event has fired.</summary>
+    internal int CountEvents;
+
     private ushort _ocrA = 0;
     private ushort _nextOcrA = 0;
     private ushort _ocrB = 0;
@@ -247,19 +266,20 @@ public class AvrTimer
     private bool _countingUp = true;
     private int _divider = 0;
     private int _cachedTop;
-    private AvrIoPort? _externalClockPort;
+    private GpioPort? _externalClockPort;
     private bool _externalClockRisingEdge = false;
     private readonly Action _countAction;
+    private readonly Action<bool> _externalClockAction;
 
     // This is the temporary register used to access 16-bit registers (section 16.3 of the datasheet)
     private byte _highByteTemp = 0;
 
     // Interrupts
-    private readonly AvrInterruptConfig _ovf;
-    private readonly AvrInterruptConfig _ocfa;
-    private readonly AvrInterruptConfig _ocfb;
-    private readonly AvrInterruptConfig _ocfc;
-    private readonly AvrInterruptConfig? _capt; // Input Capture — only for 16-bit timers
+    private readonly InterruptConfig _ovf;
+    private readonly InterruptConfig _ocfa;
+    private readonly InterruptConfig _ocfb;
+    private readonly InterruptConfig _ocfc;
+    private readonly InterruptConfig? _capt; // Input Capture — only for 16-bit timers
 
     public byte TCCRA
     {
@@ -323,10 +343,14 @@ public class AvrTimer
 
     public int DebugTCNT
     {
-        get { return _tcnt; }
+        get
+        {
+            Sync();
+            return _tcnt;
+        }
     }
 
-    public AvrTimer(Cpu cpu, AvrTimerConfig config)
+    public TimerPeripheral(Cpu cpu, TimerConfig config)
     {
         _cpu = cpu;
         _config = config;
@@ -336,8 +360,9 @@ public class AvrTimer
         _hasCaptureInterrupt = config.CaptureInterrupt != 0 && config.ICF != 0;
 
         _countAction = () => Count(true, false);
+        _externalClockAction = ExternalClockCallback;
 
-        _ovf = new AvrInterruptConfig(
+        _ovf = new InterruptConfig(
             address: config.OverflowInterrupt,
             enableRegister: config.TIMSK,
             enableMask: config.TOIE,
@@ -345,7 +370,7 @@ public class AvrTimer
             flagMask: config.TOV
         );
 
-        _ocfa = new AvrInterruptConfig(
+        _ocfa = new InterruptConfig(
             address: config.ComparatorAInterrupt,
             enableRegister: config.TIMSK,
             enableMask: config.OCIEA,
@@ -353,7 +378,7 @@ public class AvrTimer
             flagMask: config.OCFA
         );
 
-        _ocfb = new AvrInterruptConfig(
+        _ocfb = new InterruptConfig(
             address: config.ComparatorBInterrupt,
             enableRegister: config.TIMSK,
             enableMask: config.OCIEB,
@@ -361,7 +386,7 @@ public class AvrTimer
             flagMask: config.OCFB
         );
 
-        _ocfc = new AvrInterruptConfig(
+        _ocfc = new InterruptConfig(
             address: config.ComparatorCInterrupt,
             enableRegister: config.TIMSK,
             enableMask: config.OCIEC,
@@ -371,7 +396,7 @@ public class AvrTimer
 
         if (_hasCaptureInterrupt)
         {
-            _capt = new AvrInterruptConfig(
+            _capt = new InterruptConfig(
                 address: config.CaptureInterrupt,
                 enableRegister: config.TIMSK,
                 enableMask: config.ICIE,
@@ -381,6 +406,13 @@ public class AvrTimer
         }
 
         UpdateWgmConfig();
+
+        // Cpu.Reset() drops every clock event, the count event included
+        cpu.OnPeripheralReset += () =>
+        {
+            Sync();
+            _boring = 0;
+        };
 
         cpu.Mmio.RegisterRead(config.TCNT, ReadTcnt);
         cpu.Mmio.RegisterWrite(config.TCNT, WriteTcnt);
@@ -421,13 +453,17 @@ public class AvrTimer
 
         cpu.Mmio.RegisterWrite(config.TCCRA, (value, _, _, _) =>
         {
+            Sync();
             _cpu.Mmio.Data[config.TCCRA] = value;
             UpdateWgmConfig();
+            Reschedule();
             return true;
         });
 
         cpu.Mmio.RegisterWrite(config.TCCRB, (value, _, _, _) =>
         {
+            Sync();
+            _boring = 0;
             if (_config.TCCRC == 0)
             {
                 CheckForceCompare(value);
@@ -486,6 +522,8 @@ public class AvrTimer
 
     private bool WriteTcnt(byte value, byte _, ushort __, byte ___)
     {
+        Sync();
+        _boring = 0;
         _tcntNext = (ushort)((_highByteTemp << 8) | value);
         _countingUp = true;
         _tcntUpdated = true;
@@ -503,8 +541,10 @@ public class AvrTimer
         _nextOcrA = (ushort)((_highByteTemp << 8) | value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
+            Sync();
             _ocrA = _nextOcrA;
             UpdateCachedTop();
+            Reschedule();
         }
 
         return false;
@@ -515,7 +555,9 @@ public class AvrTimer
         _nextOcrB = (ushort)((_highByteTemp << 8) | value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
+            Sync();
             _ocrB = _nextOcrB;
+            Reschedule();
         }
 
         return false;
@@ -526,7 +568,9 @@ public class AvrTimer
         _nextOcrC = (ushort)((_highByteTemp << 8) | value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
+            Sync();
             _ocrC = _nextOcrC;
+            Reschedule();
         }
 
         return false;
@@ -534,13 +578,23 @@ public class AvrTimer
     
     private bool WriteIcr(byte value, byte _, ushort __, byte ___)
     {
+        Sync();
         _icr = (ushort)((_highByteTemp << 8) | value);
         UpdateCachedTop();
+        Reschedule();
         return false;
     }
 
     public void Reset()
     {
+        if (_boring != 0)
+        {
+            // The pending count event applies the reset: it has to fire on the next timer clock
+            Sync();
+            _boring = 0;
+            _cpu.UpdateClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
+        }
+
         _divider = 0;
         _lastCycle = 0;
         _ocrA = 0;
@@ -570,6 +624,7 @@ public class AvrTimer
         Count(false);
         _icr = _tcnt;
         UpdateCachedTop();
+        Reschedule();
 
         // Update the 16-bit ICR register in memory so firmware can read it
         _cpu.Mmio.Data[_config.ICR] = (byte)(_icr & 0xff);
@@ -641,12 +696,14 @@ public class AvrTimer
     // original count function
     public void Count(bool reschedule, bool external = false)
     {
+        if (reschedule) CountEvents++;
         var delta = _cpu.Cycles - _lastCycle;
 
         if (_divider != 0 && delta >= (ulong)_divider || external)
         {
             var counterDelta = external ? 1UL : delta / (ulong)_divider;
             _lastCycle += counterDelta * (ulong)_divider;
+            counterDelta -= (ulong)SkipBoring(counterDelta);
             var val = _tcnt;
             var phasePwm = _timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect;
             int newVal;
@@ -738,12 +795,12 @@ public class AvrTimer
 
             if (newDivider != 0)
             {
-                _cpu.AddClockEvent(_countAction, (int)(_lastCycle + (ulong)newDivider - _cpu.Cycles));
+                Schedule(!reschedule);
             }
             else if (_externalClockPort != null &&
                      (CS == (int)ExternalClockMode.FallingEdge || CS == (int)ExternalClockMode.RisingEdge))
             {
-                _externalClockPort.ExternalClockListeners[_config.ExternalClockPin] = ExternalClockCallback;
+                _externalClockPort.ExternalClockListeners[_config.ExternalClockPin] = _externalClockAction;
                 _externalClockRisingEdge = CS == (int)ExternalClockMode.RisingEdge;
             }
 
@@ -752,8 +809,117 @@ public class AvrTimer
 
         if (reschedule && _divider != 0)
         {
-            _cpu.AddClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
+            Schedule(false);
         }
+    }
+
+    /// <summary>
+    /// Schedules the count event for the first timer clock that is not a plain count.
+    /// </summary>
+    /// <param name="replace">A count event is still queued and has to go</param>
+    private void Schedule(bool replace)
+    {
+        _boring = EagerScheduling ? 0 : BoringClocks();
+        var cycles = (int)(_lastCycle + (ulong)(_boring + 1) * (ulong)_divider - _cpu.Cycles);
+        if (replace && !EagerScheduling)
+        {
+            _cpu.UpdateClockEvent(_countAction, cycles);
+        }
+        else
+        {
+            _cpu.AddClockEvent(_countAction, cycles);
+        }
+    }
+
+    /// <summary>
+    /// Moves the count event after a write changed which clocks are plain counts. Without
+    /// plain counts ahead the event is already due on the next clock, and stays there.
+    /// </summary>
+    private void Reschedule()
+    {
+        if (_boring != 0)
+        {
+            Schedule(true);
+        }
+    }
+
+    /// <summary>
+    /// Counts the plain clocks that have gone by since the last count. Every write that
+    /// changes what the next clocks do calls this first, so those clocks are counted the
+    /// way they were configured. Flags and pins never change here: a clock that touches
+    /// them is left for the count event.
+    /// </summary>
+    private void Sync()
+    {
+        if (_boring != 0)
+        {
+            _lastCycle += (ulong)SkipBoring((_cpu.Cycles - _lastCycle) / (ulong)_divider) * (ulong)_divider;
+        }
+    }
+
+    /// <summary>
+    /// Moves the counter over up to <paramref name="clocks"/> plain clocks.
+    /// </summary>
+    /// <returns>The number of clocks counted</returns>
+    private int SkipBoring(ulong clocks)
+    {
+        if (_boring == 0) return 0;
+        var skip = (int)Math.Min(clocks, (ulong)_boring);
+        _boring -= skip;
+        var down = !_countingUp &&
+                   (_timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect);
+        _tcnt = (ushort)(down ? _tcnt - skip : _tcnt + skip);
+        return skip;
+    }
+
+    /// <summary>
+    /// How many timer clocks ahead of the current count change nothing but the counter.
+    /// Too few only costs a clock event, too many loses a flag or a pin change, so every
+    /// counter value that <see cref="TimerUpdated"/>, <see cref="PhasePwmCount"/> or the
+    /// overflow handling of <see cref="Count"/> looks at ends the run.
+    /// </summary>
+    private int BoringClocks()
+    {
+        int val = _tcnt, next;
+        if (_timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect)
+        {
+            // PhasePwmCount() reads the cached TOP for one clock and TOP for several: they
+            // differ after Reset(). At BOTTOM it either holds (TOP = 0) or underflows.
+            if (_cachedTop != TOP || val == 0 && (_cachedTop == 0 || !_countingUp)) return 0;
+            if (!_countingUp)
+            {
+                next = 0;
+                if (_ocrA < val && _ocrA > next) next = _ocrA;
+                if (_ocrB < val && _ocrB > next) next = _ocrB;
+                if (_hasOcrC && _ocrC < val && _ocrC > next) next = _ocrC;
+                return val - next - 1;
+            }
+
+            // Past TOP the counter runs up to the end of the register
+            next = _max + 1;
+            if (_cachedTop > val) next = _cachedTop;
+        }
+        else
+        {
+            // CompareReached() loses matches when one count spans a whole period, and
+            // which ones depends on where that count started. Only the per-clock schedule
+            // knows that, so periods a single CPU step can cover keep it.
+            if (val > _cachedTop || (long)_cachedTop * _divider < MaxStep) return 0;
+            next = _cachedTop + 1;
+            if (_compA != 0) next = Nearer(PinCompareValue(_ocrA, _compA), val, next);
+            if (_compB != 0) next = Nearer(PinCompareValue(_ocrB, _compB), val, next);
+            if (_hasOcrC && _compC != 0) next = Nearer(PinCompareValue(_ocrC, _compC), val, next);
+        }
+
+        next = Nearer(_ocrA, val, next);
+        next = Nearer(_ocrB, val, next);
+        if (_hasOcrC) next = Nearer(_ocrC, val, next);
+        return next - val - 1;
+    }
+
+    private static int Nearer(int compare, int val, int next)
+    {
+        return compare > val && compare < next ? compare : next;
     }
     
     private void UpdateCachedTop()
@@ -1081,7 +1247,7 @@ public class AvrTimer
     }
 }
 
-public class AvrTimerConfig
+public class TimerConfig
 {
     public byte Bits { get; set; }
     public int[]? Dividers { get; set; }
@@ -1131,7 +1297,7 @@ public class AvrTimerConfig
     public readonly ushort ExternalClockPort;
     public readonly byte ExternalClockPin;
 
-    public AvrTimerConfig(
+    public TimerConfig(
         byte bits = 0,
         int[]? dividers = null,
         byte captureInterrupt = 0,
@@ -1206,7 +1372,7 @@ public class AvrTimerConfig
         ExternalClockPin = externalClockPin;
     }
 
-    public AvrTimerConfig CreateNew(byte bits = 0,
+    public TimerConfig CreateNew(byte bits = 0,
         int[]? dividers = null,
         byte captureInterrupt = 0,
         byte comparatorAInterrupt = 0,
@@ -1242,8 +1408,8 @@ public class AvrTimerConfig
         ushort externalClockPort = 0,
         byte externalClockPin = 0)
     {
-        // The create new function should be used to create a new instance of the AvrTimerConfig class reusing the same values and replacing only the ones that are different
-        return new AvrTimerConfig(
+        // The create new function should be used to create a new instance of the TimerConfig class reusing the same values and replacing only the ones that are different
+        return new TimerConfig(
             bits: bits == 0 ? Bits : bits,
             dividers: dividers ?? Dividers,
             captureInterrupt: captureInterrupt == 0 ? CaptureInterrupt : captureInterrupt,

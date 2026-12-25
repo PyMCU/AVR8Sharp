@@ -112,6 +112,87 @@ permissions:
   id-token: write
 ```
 
+### Breaking: peripheral and helper types lose the `Avr` prefix
+
+Everything in the library is AVR, so the prefix said nothing. Peripherals now end in
+`Peripheral`, the I/O port is `GpioPort`, and the other types drop the prefix.
+
+| Old | New |
+|---|---|
+| `AvrTimer`, `AvrUsart`, `AvrSpi`, `AvrTwi`, `AvrAdc` | `TimerPeripheral`, `UsartPeripheral`, `SpiPeripheral`, `TwiPeripheral`, `AdcPeripheral` |
+| `AvrEeprom`, `AvrWatchdog`, `AvrUsi`, `AvrClock` | `EepromPeripheral`, `WatchdogPeripheral`, `UsiPeripheral`, `ClockPeripheral` |
+| `AvrIoPort`, `AvrPortConfig` | `GpioPort`, `GpioPortConfig` |
+| `AvrTimerConfig`, `AvrUsartConfig`, `AvrSpiConfig`, `AvrTwiConfig`, `AvrAdcConfig`, `AvrEepromConfig`, `AvrWatchdogConfig`, `AvrClockConfig` | the same name without `Avr` |
+| `AvrInterruptConfig`, `AvrExternalInterrupt`, `AvrPinChangeInterrupt` | `InterruptConfig`, `ExternalInterrupt`, `PinChangeInterrupt` |
+| `AvrInterrupt.DoAvrInterrupt` | `Interrupt.DoInterrupt` |
+| field `AvrPinChangeInterrupt.PinChangeInterrupt` | `PinChangeInterrupt.Interrupt` |
+| TestKit: `AvrCpuAssertions`, `AvrGpioAssertions`, `AvrMemoryAssertions`, `AvrMemoryView` | `CpuAssertions`, `GpioAssertions`, `MemoryAssertions`, `MemoryView` |
+
+Members keep their names (`TimerPeripheral.Timer0Config`, `GpioPort.PortBConfig`), apart from
+the one field in the table: C# does not allow a member named like its type. `AvrRunner`,
+`AvrBuilder`, `AvrAssembler`, `AvrCore`, `AvrTestSimulation` and the `Avr...Exception` types
+are unchanged, and so are the C ABI and the Python package.
+
+### Breaking: opcode handlers take the CPU and the opcode by value
+
+The handlers in `Opcodes` and the `OpcodeAction` delegate were
+`(ref Cpu cpu, ref ushort opcode)` and are now `(Cpu cpu, ushort opcode)`. Code that calls a
+handler directly or builds its own `OpcodeAction` table drops the two `ref`s. The decoders and
+`IInstructionDecoder` are unchanged.
+
+### Performance
+
+The core runs about twice as fast. Native decoder, millions of emulated instructions per
+second, on an Apple M5 Pro with .NET 10 (arm64 is the only architecture measured):
+
+| Firmware | Before | After | |
+|---|---|---|---|
+| `blink` | 224 | 460 | 2.1x |
+| `led_chaser` | 294 | 538 | 1.8x |
+| `serial_hello` | 246 | 529 | 2.2x |
+| NOP sled (dispatch only) | 419 | 805 | 1.9x |
+
+On `blink` the `lut` decoder goes from 191 to 391 MIPS and `switch` from 152 to 387. One
+emulated instruction of `blink` costs 58 host instructions, down from 123.
+`AvrTestSimulation.RunCycles` goes from about 215 to about 595 million cycles per second on
+the same firmware, which the Python package runs on too.
+
+- **Pinned memory and pointers.** `Mmio.Data` and `ProgramMemory` live on the Pinned Object
+  Heap, and the handlers reach the register file and the fixed I/O addresses through raw
+  pointers, with no bounds check. Anything the guest addresses (SP, X/Y/Z, absolute
+  addresses) still goes through the managed array, so a wild stack pointer throws instead of
+  corrupting memory.
+- **MMIO fast path.** `ReadData`/`WriteData` skip the hook tables above the highest hooked
+  address, and the tables grow on registration. Constructing a `Cpu` allocates about 90 KB
+  instead of 3.2 MB.
+- **Handlers by value** (above): the CPU and the opcode stay in registers across the call.
+- **Lazy timers.** A running timer scheduled one clock event per count. With the three timers
+  of the Arduino core at /64 that was one event every 21 CPU cycles. The event is now
+  scheduled for the next count on which a flag, a compare output or the counting direction
+  changes, and the counts in between are added to TCNT in one step. Over 32 million cycles of
+  `blink`, events per timer drop from about 500,000 to about 2,000.
+- **No allocation per event.** SPI, TWI, EEPROM, the watchdog and low-level external
+  interrupts reuse their delegates instead of creating a closure for each event.
+- **A run loop for the native decoder.** `NativeLutDecoder.RunUntil(cpu, targetCycles)` does
+  what `Decode` and `Tick` in a loop do, with the table, the flash and its length held in
+  registers, and it calls `Tick` only when a clock event is due or an interrupt is pending.
+  `AvrRunner.Execute` and the TestKit use it.
+- **Flags from shifts and masks.** The 23 ALU handlers build SREG with shifts and masks
+  instead of one conditional per flag. A test runs them against the previous code over every
+  operand and every flag state, 75.8 million cases.
+
+What an embedder can observe:
+
+- Timers match the old per-count schedule when no more than 64 CPU cycles pass between two
+  `Tick()` calls. One instruction plus an interrupt entry is under 16, and `RunUntil` only
+  skips a `Tick()` that would do nothing.
+- A write to TCCRnA, TCCRnB, ICRn or an immediate OCRnx issued right after an interrupt
+  entry, before the next `Tick()`, counts the elapsed clocks under the old configuration.
+- Callbacks of different timers that are due in the same `Tick()` can run in a different
+  order.
+- A negative `sramBytes` throws `ArgumentOutOfRangeException` instead of building a truncated
+  data space.
+
 ---
 
 ## [v1.1.0-beta10] - 2026-09-26

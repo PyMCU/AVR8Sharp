@@ -2,9 +2,9 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrIoPort
+public class GpioPort
 {
-	public static readonly AvrExternalInterrupt INT0 = new AvrExternalInterrupt (
+	public static readonly ExternalInterrupt INT0 = new ExternalInterrupt (
 		eicr: 0x69,
 		eimsk: 0x3d,
 		eifr: 0x3c,
@@ -13,7 +13,7 @@ public class AvrIoPort
 		interrupt: 2
 	);
 	
-	public static readonly AvrExternalInterrupt INT1 = new AvrExternalInterrupt (
+	public static readonly ExternalInterrupt INT1 = new ExternalInterrupt (
 		eicr: 0x69,
 		eimsk: 0x3d,
 		eifr: 0x3c,
@@ -22,7 +22,7 @@ public class AvrIoPort
 		interrupt: 4
 	);
 	
-	public static readonly AvrPinChangeInterrupt PCINT0 = new AvrPinChangeInterrupt (
+	public static readonly PinChangeInterrupt PCINT0 = new PinChangeInterrupt (
 		pcie: 0,
 		pcicr: 0x68,
 		pcifr: 0x3b,
@@ -32,7 +32,7 @@ public class AvrIoPort
 		offset: 0
 	);
 
-	public static readonly AvrPinChangeInterrupt PCINT1 = new AvrPinChangeInterrupt (
+	public static readonly PinChangeInterrupt PCINT1 = new PinChangeInterrupt (
 		pcie:1,
 		pcicr:0x68,
 		pcifr:0x3b,
@@ -42,7 +42,7 @@ public class AvrIoPort
 		offset:0
 	);
 	
-	public static readonly AvrPinChangeInterrupt PCINT2 = new AvrPinChangeInterrupt (
+	public static readonly PinChangeInterrupt PCINT2 = new PinChangeInterrupt (
 		pcie: 2,
 		pcicr: 0x68,
 		pcifr: 0x3b,
@@ -52,14 +52,14 @@ public class AvrIoPort
 		offset: 0
 	);
 	
-	public static readonly AvrPortConfig PortAConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortAConfig = new GpioPortConfig (
 		pin: 0x20,
 		ddr: 0x21,
 		port: 0x22,
 		externalInterrupts: []
 	);
 	
-	public static readonly AvrPortConfig PortBConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortBConfig = new GpioPortConfig (
 		pin: 0x23,
 		ddr: 0x24,
 		port: 0x25,
@@ -69,7 +69,7 @@ public class AvrIoPort
 		externalInterrupts: []
 	);
 	
-	public static readonly AvrPortConfig PortCConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortCConfig = new GpioPortConfig (
 		pin: 0x26,
 		ddr: 0x27,
 		port: 0x28,
@@ -79,7 +79,7 @@ public class AvrIoPort
 		externalInterrupts: []
 	);
 	
-	public static readonly AvrPortConfig PortDConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortDConfig = new GpioPortConfig (
 		pin: 0x29,
 		ddr: 0x2a,
 		port: 0x2b,
@@ -89,60 +89,62 @@ public class AvrIoPort
 		externalInterrupts: [null, null, INT0, INT1, ]
 	);
 
-	public static readonly AvrPortConfig PortEConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortEConfig = new GpioPortConfig (
 		pin: 0x2c,
 		ddr: 0x2d,
 		port: 0x2e,
 		externalInterrupts: []
 	);
 	
-	public static readonly AvrPortConfig PortFConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortFConfig = new GpioPortConfig (
 		pin: 0x2f,
 		ddr: 0x30,
 		port: 0x31,
 		externalInterrupts: []
 	);
 	
-	public static readonly AvrPortConfig PortGConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortGConfig = new GpioPortConfig (
 		pin: 0x32,
 		ddr: 0x33,
 		port: 0x34,
 		externalInterrupts: []
 	);
 	
-	public static readonly AvrPortConfig PortHConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortHConfig = new GpioPortConfig (
 		pin: 0x100,
 		ddr: 0x101,
 		port: 0x102,
 		externalInterrupts: []
 	);
 	
-	public static readonly AvrPortConfig PortJConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortJConfig = new GpioPortConfig (
 		pin: 0x103,
 		ddr: 0x104,
 		port: 0x105,
 		externalInterrupts: []
 	);
 	
-	public static readonly AvrPortConfig PortKConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortKConfig = new GpioPortConfig (
 		pin: 0x106,
 		ddr: 0x107,
 		port: 0x108,
 		externalInterrupts: []
 	);
 	
-	public static readonly AvrPortConfig PortLConfig = new AvrPortConfig (
+	public static readonly GpioPortConfig PortLConfig = new GpioPortConfig (
 		pin: 0x109,
 		ddr: 0x10a,
 		port: 0x10b,
 		externalInterrupts: []
 	);
 	
-	private readonly List<AvrInterruptConfig?> _externalInts = [];
+	private readonly List<InterruptConfig?> _externalInts = [];
+	// Constant (level-triggered) twin of each pin's external interrupt, created on first use
+	private readonly InterruptConfig?[] _lowLevelInts = new InterruptConfig?[8];
 	public event Action<byte, byte>? OnGpioChange;
-	private readonly AvrInterruptConfig? _pcint;
+	private readonly InterruptConfig? _pcint;
 	private readonly Cpu _cpu;
-	private readonly AvrPortConfig _portConfig;
+	private readonly GpioPortConfig _portConfig;
 	private int _pinValue;
 	private int _driven;
 	private byte _overrideMask = 0xff;
@@ -157,7 +159,7 @@ public class AvrIoPort
 	
 	public Action<byte, PinOverrideMode> TimerOverridePin { get; set; }
 
-	public AvrIoPort (Cpu cpu, AvrPortConfig portConfig)
+	public GpioPort (Cpu cpu, GpioPortConfig portConfig)
 	{
 		_cpu = cpu;
 		_portConfig = portConfig;
@@ -198,7 +200,7 @@ public class AvrIoPort
 		if (portConfig.ExternalInterrupts != null) {
 			_externalInts = portConfig.ExternalInterrupts.Select (externalConfig => {
 				if (externalConfig != null) {
-					return new AvrInterruptConfig (
+					return new InterruptConfig (
 						address: externalConfig.Interrupt,
 						flagRegister: externalConfig.EIFR,
 						flagMask: (byte)(1 << externalConfig.Index),
@@ -212,8 +214,8 @@ public class AvrIoPort
 			AssignExternalInterrupts (portConfig.ExternalInterrupts);
 		}
 		
-		_pcint = portConfig.PinChange != null ? new AvrInterruptConfig (
-			address: portConfig.PinChange.PinChangeInterrupt,
+		_pcint = portConfig.PinChange != null ? new InterruptConfig (
+			address: portConfig.PinChange.Interrupt,
 			flagRegister: portConfig.PinChange.PCIFR,
 			flagMask: 1 << portConfig.PinChange.PCIE,
 			enableRegister: portConfig.PinChange.PCICR,
@@ -232,7 +234,7 @@ public class AvrIoPort
 		TimerOverridePin = DelegateTimerOverridePin;
 	}
 
-	private void AssignExternalInterrupts (AvrExternalInterrupt?[] externalInts)
+	private void AssignExternalInterrupts (ExternalInterrupt?[] externalInts)
 	{
 		var eicr = new HashSet<byte> (externalInts.Select (item => item?.EICR ?? 0));
 		foreach (var eicrx in eicr) {
@@ -435,7 +437,7 @@ public class AvrIoPort
 		}
 	}
 
-	private AvrExternalInterrupt? GetExternalInterrupt (byte index)
+	private ExternalInterrupt? GetExternalInterrupt (byte index)
 	{
 		if (_portConfig.ExternalInterrupts == null) {
 			return null;
@@ -443,7 +445,7 @@ public class AvrIoPort
 		return _portConfig.ExternalInterrupts.Length == 0 || _portConfig.ExternalInterrupts.Length - 1 < index ? null : _portConfig.ExternalInterrupts[index];
 	}
 	
-	private AvrInterruptConfig? GetExternalInterruptConfig (byte index)
+	private InterruptConfig? GetExternalInterruptConfig (byte index)
 	{
 		return _externalInts.Count == 0 || _externalInts.Count - 1 < index ? null : _externalInts[index];
 	}
@@ -494,7 +496,7 @@ public class AvrIoPort
 			if ((_cpu.Mmio.Data[eimsk] & (1 << index)) == 0 || pinValue) continue;
 			var configuration = (byte)((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3);
 			if (configuration == (byte)InterruptMode.LowLevel) {
-				_cpu.QueueInterrupt (new AvrInterruptConfig (
+				_cpu.QueueInterrupt (_lowLevelInts[pin] ??= new InterruptConfig (
 					address: interrupt,
 					flagRegister: eifr,
 					flagMask: (byte)(1 << index),
@@ -517,7 +519,7 @@ public class AvrIoPort
 	}
 }
 
-public class AvrExternalInterrupt (byte eicr, byte eimsk, byte eifr, byte iscOffset, byte index, byte interrupt)
+public class ExternalInterrupt (byte eicr, byte eimsk, byte eifr, byte iscOffset, byte index, byte interrupt)
 {
 	public readonly byte EICR = eicr;
 	public readonly byte EIMSK = eimsk;
@@ -529,25 +531,25 @@ public class AvrExternalInterrupt (byte eicr, byte eimsk, byte eifr, byte iscOff
 	public readonly byte Interrupt = interrupt;
 }
 
-public class AvrPinChangeInterrupt (byte pcie, byte pcicr, byte pcifr, byte pcmsk, byte pinChangeInterrupt, byte mask = 0xff, byte offset = 0)
+public class PinChangeInterrupt (byte pcie, byte pcicr, byte pcifr, byte pcmsk, byte pinChangeInterrupt, byte mask = 0xff, byte offset = 0)
 {
 	public readonly byte PCIE = pcie;
 	public readonly byte PCICR = pcicr;
 	public readonly byte PCIFR = pcifr;
 	public readonly byte PCMSK = pcmsk;
-	public readonly byte PinChangeInterrupt = pinChangeInterrupt;
+	public readonly byte Interrupt = pinChangeInterrupt;
 	public readonly byte Mask = mask;
 	public readonly byte Offset = offset;
 }
 
-public class AvrPortConfig (ushort pin, ushort ddr, ushort port, AvrPinChangeInterrupt? pinChange = null, AvrExternalInterrupt?[]? externalInterrupts = null)
+public class GpioPortConfig (ushort pin, ushort ddr, ushort port, PinChangeInterrupt? pinChange = null, ExternalInterrupt?[]? externalInterrupts = null)
 {
 	public readonly ushort PIN = pin;
 	public readonly ushort DDR = ddr;
 	public readonly ushort PORT = port;
 	
-	public readonly AvrPinChangeInterrupt? PinChange = pinChange;
-	public readonly AvrExternalInterrupt?[]? ExternalInterrupts = externalInterrupts;
+	public readonly PinChangeInterrupt? PinChange = pinChange;
+	public readonly ExternalInterrupt?[]? ExternalInterrupts = externalInterrupts;
 }
 
 public enum PinState

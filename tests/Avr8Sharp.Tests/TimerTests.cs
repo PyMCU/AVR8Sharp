@@ -68,17 +68,17 @@ public class Timer : AvrTestBase
 	// opcodes
 	const int nopOpCode = 0;
 
-	private AvrTimer _timer0;
-	private AvrTimer _timer1;
-	private AvrTimer _timer2;
+	private TimerPeripheral _timer0;
+	private TimerPeripheral _timer1;
+	private TimerPeripheral _timer2;
 
 	protected override int FlashByteCount => 0x1000;
 
 	protected override void SetupPeripherals()
 	{
-		_timer0 = new AvrTimer (Cpu, AvrTimer.Timer0Config);
-		_timer1 = new AvrTimer (Cpu, AvrTimer.Timer1Config);
-		_timer2 = new AvrTimer (Cpu, AvrTimer.Timer2Config);
+		_timer0 = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
+		_timer1 = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config);
+		_timer2 = new TimerPeripheral (Cpu, TimerPeripheral.Timer2Config);
 	}
 
 	[Test (Description = "Should update timer every tick when prescaler is 1")]
@@ -207,7 +207,7 @@ public class Timer : AvrTestBase
             Assert.That(tcnt, Is.EqualTo(3)); // TCNT = 3 (one tick + 3 interrupt-dispatch cycles, AVR spec)
             Assert.That(Cpu.ReadData(TIFR0) & TOV0, Is.Zero);
             Assert.That(Cpu.Pc, Is.EqualTo(0x20));
-            Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoAvrInterrupt) = 5
+            Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoInterrupt) = 5
         });
     }
 	
@@ -216,8 +216,8 @@ public class Timer : AvrTestBase
 	{
 		// The following values correspond ATtiny85 config:
 		Cpu = new AVR8Sharp.Core.Cpu (new ushort[0x1000]);
-		var newConfiguration = AvrTimer.Timer0Config.CreateNew (tov: 2, ocfa: 2, ocfb: 8, toie: 2, ociea: 16, ocieb: 8);
-		var timer = new AvrTimer (Cpu, newConfiguration);
+		var newConfiguration = TimerPeripheral.Timer0Config.CreateNew (tov: 2, ocfa: 2, ocfb: 8, toie: 2, ociea: 16, ocieb: 8);
+		var timer = new TimerPeripheral (Cpu, newConfiguration);
 		
 		Cpu.WriteData(TCNT0, 0xff);
 		Cpu.WriteData(TCCR0B, CS00); // Set prescaler to 1
@@ -233,7 +233,7 @@ public class Timer : AvrTestBase
 			Assert.That(tcnt, Is.EqualTo(3)); // TCNT = 3 (one tick + 3 interrupt-dispatch cycles, AVR spec)
 			Assert.That(Cpu.ReadData(TIFR0) & 2, Is.Zero);
 			Assert.That(Cpu.Pc, Is.EqualTo(0x20));
-			Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoAvrInterrupt) = 5
+			Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoInterrupt) = 5
 		});
 	}
 	
@@ -468,7 +468,7 @@ public class Timer : AvrTestBase
 			Assert.That(tcnt, Is.EqualTo(0x24)); // TCNT = 0x24 (one tick + 3 interrupt-dispatch cycles, AVR spec)
 			Assert.That(Cpu.ReadData(TIFR0) & OCF0A, Is.Zero);
 			Assert.That(Cpu.Pc, Is.EqualTo(0x1c));
-			Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoAvrInterrupt) = 5
+			Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoInterrupt) = 5
 		});
 	}
 	
@@ -510,7 +510,7 @@ public class Timer : AvrTestBase
 			Assert.That(tcnt, Is.EqualTo(0x24)); // TCNT = 0x24 (one tick + 3 interrupt-dispatch cycles, AVR spec)
 			Assert.That(Cpu.ReadData(TIFR0) & OCF0B, Is.Zero);
 			Assert.That(Cpu.Pc, Is.EqualTo(0x1e));
-			Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoAvrInterrupt) = 5
+			Assert.That(Cpu.Cycles, Is.EqualTo(5)); // cycles: 2 (tick) + 3 (DoInterrupt) = 5
 		});
 	}
 	
@@ -614,7 +614,7 @@ public class Timer : AvrTestBase
 		Cpu.WriteData(TCCR0A, COM0B1);
 		
 		// Listen to Port B's internal callback
-		var portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig) {
+		var portD = new GpioPort(Cpu, GpioPort.PortDConfig) {
 			TimerOverridePin = (pin, mode) => {
 				Assert.That(pin, Is.EqualTo(5));
 				Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
@@ -627,15 +627,15 @@ public class Timer : AvrTestBase
 	[TestFixture]
 	public class FastPwm : AvrTestBase
 	{
-		private AvrTimer _timer0;
-		private AvrTimer _timer1;
-		private AvrTimer _timer2;
+		private TimerPeripheral _timer0;
+		private TimerPeripheral _timer1;
+		private TimerPeripheral _timer2;
 
 		protected override void SetupPeripherals()
 		{
-			_timer0 = new AvrTimer (Cpu, AvrTimer.Timer0Config);
-			_timer1 = new AvrTimer (Cpu, AvrTimer.Timer1Config);
-			_timer2 = new AvrTimer (Cpu, AvrTimer.Timer2Config);
+			_timer0 = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
+			_timer1 = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config);
+			_timer2 = new TimerPeripheral (Cpu, TimerPeripheral.Timer2Config);
 		}
 
 		[Test (Description = "Should set OC0A one count after the Compare Match, clear on Bottom (issues #78, #17)")]
@@ -666,7 +666,7 @@ public class Timer : AvrTestBase
 			Cpu.LoadProgram(program.Program);
 
 			// Listen to Port D's internal callback
-			var portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig) {
+			var portD = new GpioPort(Cpu, GpioPort.PortDConfig) {
 				TimerOverridePin = (pin, mode) => {
                     Assert.Multiple(() =>
                     {
@@ -739,7 +739,7 @@ public class Timer : AvrTestBase
 			Cpu.LoadProgram(program.Program);
 			
 			// Listen to Port D's internal callback
-			var portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig) {
+			var portD = new GpioPort(Cpu, GpioPort.PortDConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Multiple(() =>
 					{
@@ -798,7 +798,7 @@ public class Timer : AvrTestBase
 			Cpu.LoadProgram(program.Program);
 			
 			// Listen to Port D's internal callback
-			var portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig) {
+			var portD = new GpioPort(Cpu, GpioPort.PortDConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Multiple(() =>
 					{
@@ -828,11 +828,11 @@ public class Timer : AvrTestBase
 	[TestFixture]
 	public class PhaseCorrectPwm : AvrTestBase
 	{
-		private AvrTimer _timer0;
+		private TimerPeripheral _timer0;
 
 		protected override void SetupPeripherals()
 		{
-			_timer0 = new AvrTimer (Cpu, AvrTimer.Timer0Config);
+			_timer0 = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
 		}
 
 		[Test (Description = "Should count up to TOP, down to 0, and then set TOV flag")]
@@ -890,10 +890,10 @@ public class Timer : AvrTestBase
         NOP   ; TCNT0 will be 0xfe again (end of test)
 ").Compile();
 			Cpu = new AVR8Sharp.Core.Cpu (program.Program);
-			var timer = new AvrTimer (Cpu, AvrTimer.Timer0Config);
+			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
 			
 			// Listen to Port D's internal callback
-			var portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig) {
+			var portD = new GpioPort(Cpu, GpioPort.PortDConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Multiple(() =>
 					{
@@ -963,7 +963,7 @@ public class Timer : AvrTestBase
 			Cpu.LoadProgram(program.Program);
 			
 			// Listen to Port D's internal callback
-			var portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig) {
+			var portD = new GpioPort(Cpu, GpioPort.PortDConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Multiple(() =>
 					{
@@ -1010,7 +1010,7 @@ public class Timer : AvrTestBase
 			Cpu.LoadProgram(program.Program);
 			
 			// Listen to Port D's internal callback
-			new AvrIoPort(Cpu, AvrIoPort.PortDConfig) {
+			new GpioPort(Cpu, GpioPort.PortDConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Fail("Should not set OC0A");
 				}
@@ -1042,7 +1042,7 @@ public class Timer : AvrTestBase
 			var calls = new List<KeyValuePair<int, PinOverrideMode>> ();
 			
 			// Listen to Port D's internal callback
-			var portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig) {
+			var portD = new GpioPort(Cpu, GpioPort.PortDConfig) {
 				TimerOverridePin = (pin, mode) => {
 					calls.Add(new KeyValuePair<int, PinOverrideMode>(pin, mode));
 				}
@@ -1166,16 +1166,16 @@ public class Timer : AvrTestBase
 	[TestFixture]
 	public class SixteenBitsTimers : AvrTestBase
 	{
-		private AvrTimer _timer0;
-		private AvrTimer _timer1;
-		private AvrTimer _timer2;
+		private TimerPeripheral _timer0;
+		private TimerPeripheral _timer1;
+		private TimerPeripheral _timer2;
 
 
 		protected override void SetupPeripherals()
 		{
-			_timer0 = new AvrTimer (Cpu, AvrTimer.Timer0Config);
-			_timer1 = new AvrTimer (Cpu, AvrTimer.Timer1Config);
-			_timer2 = new AvrTimer (Cpu, AvrTimer.Timer2Config);
+			_timer0 = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
+			_timer1 = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config);
+			_timer2 = new TimerPeripheral (Cpu, TimerPeripheral.Timer2Config);
 		}
 
 		[Test (Description = "Should increment 16-bit TCNT by 1")]
@@ -1230,7 +1230,7 @@ public class Timer : AvrTestBase
 			const int OCR1C = 0x8c;
 			const int OCR1CH = 0x8d;
 			const int OCF1C = 1 << 3;
-			var timer = new AvrTimer (Cpu, AvrTimer.Timer1Config.CreateNew (
+			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config.CreateNew (
 				ocrc: OCR1C,
 				ocfc: OCF1C
 			));
@@ -1276,7 +1276,7 @@ public class Timer : AvrTestBase
 				Assert.That(Cpu.Mmio.DataView.GetUint16(TCNT1, true), Is.EqualTo(3)); // TCNT = 3 (3 interrupt-dispatch cycles)
 				Assert.That(Cpu.ReadData(TIFR1) & TOV1, Is.Zero);
 				Assert.That(Cpu.Pc, Is.EqualTo(0x1a));
-				Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 3 (pre-interrupt) + 3 (DoAvrInterrupt) = 6
+				Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 3 (pre-interrupt) + 3 (DoInterrupt) = 6
 			});
 		}
 		
@@ -1358,10 +1358,10 @@ public class Timer : AvrTestBase
 ").Compile();
 			
 			Cpu = new AVR8Sharp.Core.Cpu (program.Program);
-			var timer = new AvrTimer (Cpu, AvrTimer.Timer1Config);
+			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config);
 			
 			// Listen to Port D's internal callback
-			var portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig) {
+			var portD = new GpioPort(Cpu, GpioPort.PortDConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Multiple(() =>
 					{
@@ -1414,15 +1414,15 @@ public class Timer : AvrTestBase
 ").Compile();
 			
 			Cpu = new AVR8Sharp.Core.Cpu (program.Program);
-			var timer = new AvrTimer (Cpu, AvrTimer.Timer1Config.CreateNew (
+			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config.CreateNew (
 				ocrc: OCR1C,
 				ocfc: OCF1C,
-				comparatorPortC: AvrIoPort.PortBConfig.PORT,
+				comparatorPortC: GpioPort.PortBConfig.PORT,
 				comparatorPinC: 3
 			));
 			
 			// Listen to Port B's internal callback
-			var portB = new AvrIoPort(Cpu, AvrIoPort.PortBConfig) {
+			var portB = new GpioPort(Cpu, GpioPort.PortBConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Multiple(() =>
 					{
@@ -1456,17 +1456,17 @@ public class Timer : AvrTestBase
 		[Test (Description = "Should toggle OC1C on when writing 1 to FOC1C")]
 		public void Timer1ToggleOnForceOutputCompareC ()
 		{
-			var timer = new AvrTimer (Cpu, AvrTimer.Timer1Config.CreateNew (
+			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config.CreateNew (
 				ocrc: OCR1C,
 				ocfc: OCF1C,
-				comparatorPortC: AvrIoPort.PortBConfig.PORT,
+				comparatorPortC: GpioPort.PortBConfig.PORT,
 				comparatorPinC: 3
 			));
 			
 			Cpu.WriteData(TCCR1A, COM1C0);
 			
 			// Listen to Port B's internal callback
-			var portB = new AvrIoPort(Cpu, AvrIoPort.PortBConfig) {
+			var portB = new GpioPort(Cpu, GpioPort.PortBConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Multiple(() =>
 					{
@@ -1482,17 +1482,17 @@ public class Timer : AvrTestBase
 		[Test (Description = "Should not toggle OC1C on when writing 1 to FOC1C in PWM mode")]
 		public void Timer1ToggleOnForceOutputCompareCPwm ()
 		{
-			var timer = new AvrTimer (Cpu, AvrTimer.Timer1Config.CreateNew (
+			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config.CreateNew (
 				ocrc: OCR1C,
 				ocfc: OCF1C,
-				comparatorPortC: AvrIoPort.PortBConfig.PORT,
+				comparatorPortC: GpioPort.PortBConfig.PORT,
 				comparatorPinC: 3
 			));
 			
 			Cpu.WriteData(TCCR1A, COM1C0 | WGM11);
 			
 			// Listen to Port B's internal callback
-			var portB = new AvrIoPort(Cpu, AvrIoPort.PortBConfig) {
+			var portB = new GpioPort(Cpu, GpioPort.PortBConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Fail("Should not toggle OC1C");
 				}
@@ -1607,17 +1607,17 @@ public class Timer : AvrTestBase
 	[TestFixture]
 	public class ExternalClock : AvrTestBase
 	{
-		private AvrTimer _timer0;
-		private AvrTimer _timer1;
-		private AvrTimer _timer2;
-		private AvrIoPort _portD;
+		private TimerPeripheral _timer0;
+		private TimerPeripheral _timer1;
+		private TimerPeripheral _timer2;
+		private GpioPort _portD;
 
 		protected override void SetupPeripherals()
 		{
-			_timer0 = new AvrTimer (Cpu, AvrTimer.Timer0Config);
-			_timer1 = new AvrTimer (Cpu, AvrTimer.Timer1Config);
-			_timer2 = new AvrTimer (Cpu, AvrTimer.Timer2Config);
-			_portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig);
+			_timer0 = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
+			_timer1 = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config);
+			_timer2 = new TimerPeripheral (Cpu, TimerPeripheral.Timer2Config);
+			_portD = new GpioPort(Cpu, GpioPort.PortDConfig);
 		}
 
 		[Test (Description = "Should count on the falling edge of T0 when CS=110")]
@@ -1672,14 +1672,14 @@ public class Timer : AvrTestBase
 		const int ICF1   = 1 << 5;  // TIFR1 bit 5
 		const int ICIE1  = 1 << 5;  // TIMSK1 bit 5
 
-		private AvrTimer _timer0;
-		private AvrTimer _timer1;
+		private TimerPeripheral _timer0;
+		private TimerPeripheral _timer1;
 
 
 		protected override void SetupPeripherals()
 		{
-			_timer0 = new AvrTimer (Cpu, AvrTimer.Timer0Config);
-			_timer1 = new AvrTimer (Cpu, AvrTimer.Timer1Config);
+			_timer0 = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
+			_timer1 = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config);
 		}
 
 		[Test (Description = "TriggerCapture latches TCNT into ICR and sets ICF1 flag")]
@@ -1763,7 +1763,7 @@ public class Timer : AvrTestBase
 		[Test (Description = "OCF1C flag is set when TCNT1 matches OCR1C")]
 		public void OCF1C_SetOnMatch ()
 		{
-			var timer = new AvrTimer (Cpu, AvrTimer.Timer1Config.CreateNew (
+			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config.CreateNew (
 				ocrc: OCR1C, ocfc: OCF1C));
 
 			Cpu.WriteData (TCCR1A, 0);
@@ -1781,7 +1781,7 @@ public class Timer : AvrTestBase
 		[Test (Description = "OCF1C flag can be cleared by writing 1 to TIFR1")]
 		public void OCF1C_ClearedByWritingTIFR1 ()
 		{
-			var timer = new AvrTimer (Cpu, AvrTimer.Timer1Config.CreateNew (
+			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config.CreateNew (
 				ocrc: OCR1C, ocfc: OCF1C));
 
 			Cpu.WriteData (TCCR1B, CS10);
@@ -1798,7 +1798,7 @@ public class Timer : AvrTestBase
 		[Test (Description = "OCIE1C in TIMSK1 enables OCF1C interrupt")]
 		public void OCIE1C_EnablesInterrupt ()
 		{
-			var timer = new AvrTimer (Cpu, AvrTimer.Timer1Config.CreateNew (
+			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config.CreateNew (
 				ocrc: OCR1C, ocfc: OCF1C, ociec: OCIE1C,
 				comparatorCInterrupt: 0x1c)); // some interrupt vector
 
@@ -1828,9 +1828,9 @@ public class Timer : AvrTestBase
 		const int TOV1   = 0x10;   // TIFR bit 4
 		const int TOIE1  = 0x10;   // TIMSK bit 4
 
-		private static AvrTimerConfig MakeTiny85Timer1Config ()
+		private static TimerConfig MakeTiny85Timer1Config ()
 		{
-			return new AvrTimerConfig (
+			return new TimerConfig (
 				bits: 8,
 				dividers: [0, 1, 2, 4, 8, 16, 32, 64],
 				captureInterrupt:     0,
@@ -1859,7 +1859,7 @@ public class Timer : AvrTestBase
 		[Test (Description = "ATtiny85 Timer1 counts up with prescaler /1 (CS10=1)")]
 		public void Timer1_Counts ()
 		{
-			var timer1 = new AvrTimer (Cpu, MakeTiny85Timer1Config ());
+			var timer1 = new TimerPeripheral (Cpu, MakeTiny85Timer1Config ());
 
 			Cpu.WriteData (TCCR1, 1); // CS10 = /1
 			Cpu.Cycles = 1; Cpu.Tick ();
@@ -1880,14 +1880,14 @@ public class Timer : AvrTestBase
 			const int TOV0   = 0x02;  // TIFR bit 1
 
 			// ATtiny85 Timer0 config (uses same TIFR/TIMSK as Timer1)
-			var timer0Config = AvrTimer.Timer0Config.CreateNew (
+			var timer0Config = TimerPeripheral.Timer0Config.CreateNew (
 				tov:  TOV0, ocfa: 0x10, ocfb: 0x08,
 				toie: TOV0, ociea: 0x10, ocieb: 0x08,
 				tccra: 0x4A, tccrb: (byte)TCCR0B, tcnt: (byte)TCNT0,
 				tifr: TIFR, timsk: TIMSK);
 
-			var timer0 = new AvrTimer (Cpu, timer0Config);
-			var timer1 = new AvrTimer (Cpu, MakeTiny85Timer1Config ());
+			var timer0 = new TimerPeripheral (Cpu, timer0Config);
+			var timer1 = new TimerPeripheral (Cpu, MakeTiny85Timer1Config ());
 
 			// Start both timers with prescaler /1
 			Cpu.WriteData (TCCR0B, 1);
@@ -1906,7 +1906,7 @@ public class Timer : AvrTestBase
 		[Test (Description = "ATtiny85 Timer1 overflow sets TOV1 in shared TIFR and fires interrupt")]
 		public void Timer1_OverflowInterrupt ()
 		{
-			var timer1 = new AvrTimer (Cpu, MakeTiny85Timer1Config ());
+			var timer1 = new TimerPeripheral (Cpu, MakeTiny85Timer1Config ());
 
 			// Start just before overflow
 			Cpu.WriteData (TCNT1, 0xFF);
@@ -1962,10 +1962,10 @@ public class Timer : AvrTestBase
 		const int Timer5OvfVector = 0xC8;
 
 		// Build the Timer5 config (same as in ArduinoMegaSimulation)
-		private static AvrTimerConfig MakeTimer5Config () =>
-			new AvrTimerConfig (
+		private static TimerConfig MakeTimer5Config () =>
+			new TimerConfig (
 				bits:                 16,
-				dividers:             AvrTimer.Timer01Dividers,
+				dividers:             TimerPeripheral.Timer01Dividers,
 				captureInterrupt:     0xB8,
 				comparatorAInterrupt: 0xBC,
 				comparatorBInterrupt: 0xC0,
@@ -1983,7 +1983,7 @@ public class Timer : AvrTestBase
 		public void Timer5_Counts ()
 		{
 			// ATmega2560 flash size triggers 22-bit PC
-			var timer = new AvrTimer (Cpu, MakeTimer5Config ());
+			var timer = new TimerPeripheral (Cpu, MakeTimer5Config ());
 
 			Cpu.WriteData (TCCR5B, 1); // CS50 = /1
 			Cpu.Cycles = 1; Cpu.Tick ();
@@ -2001,7 +2001,7 @@ public class Timer : AvrTestBase
 		[Test (Description = "ATmega2560 Timer5 overflow sets TOV5 and jumps to overflow vector")]
 		public void Timer5_OverflowInterrupt ()
 		{
-			var timer = new AvrTimer (Cpu, MakeTimer5Config ());
+			var timer = new TimerPeripheral (Cpu, MakeTimer5Config ());
 
 			// Set TCNT5 = 0xFFFF via proper 16-bit write sequence (high byte → temp register, low byte → WriteTcnt)
 			Cpu.WriteData (TCNT5H, 0xFF); // → _highByteTemp = 0xFF
@@ -2031,7 +2031,7 @@ public class Timer : AvrTestBase
 		[Test (Description = "ATmega2560 Timer5 input capture latches TCNT5 into ICR5 and sets ICF5")]
 		public void Timer5_InputCapture ()
 		{
-			var timer = new AvrTimer (Cpu, MakeTimer5Config ());
+			var timer = new TimerPeripheral (Cpu, MakeTimer5Config ());
 
 			Cpu.WriteData (TCCR5B, 1); // /1 prescaler
 			Cpu.Cycles = 1; Cpu.Tick ();

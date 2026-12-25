@@ -1,4 +1,5 @@
 #nullable enable
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AVR8Sharp.Core.Memory;
@@ -6,7 +7,7 @@ using AVR8Sharp.Core.Peripherals;
 
 namespace AVR8Sharp.Core;
 
-public class Cpu
+public unsafe class Cpu
 {
 	#region Constants
 	private const int RegisterSpace = 0x100;
@@ -14,14 +15,30 @@ public class Cpu
 	#endregion
 
 	#region Private Properties
-	readonly AvrInterruptConfig?[] _pendingInterrupts = new AvrInterruptConfig?[MaxInterrupts];
+	readonly InterruptConfig?[] _pendingInterrupts = new InterruptConfig?[MaxInterrupts];
+	// Ring buffer; its length stays a power of two (64, then doubling) so indices wrap with a mask.
 	private ClockEventEntry[] _clockEvents = new ClockEventEntry[64];
 	private int _clockEventCount = 0;
 	private int _clockHead = 0;
-	private readonly byte[] _ram;
+	internal readonly byte[] _ram;
+	// Declared before _data and _flash to keep it out of the slot next to Cycles (fields of one size are
+	// laid out in declaration order). The arm64 JIT merges loads of adjacent fields into an ldp, and an
+	// ldp that covers the Cycles just stored by the run loop is not store-forwarded: about 7 host cycles
+	// instead of 2 on an Apple M5, once per emulated instruction.
+	internal ulong _nextEventCycle = ulong.MaxValue;
+	// Raw views of Mmio.Data and ProgramMemory. Both arrays are on the Pinned Object Heap (they never
+	// move) and this object holds them, so the pointers stay valid for as long as the Cpu is reachable.
+	// Handlers get the Cpu from a caller that still holds it, and the decoders and interrupt
+	// entry use it again after each pointer access; the public getters that end on a pointer read
+	// (Sp, InterruptsEnabled) call GC.KeepAlive(this) instead.
+	// _data is not bounds-checked: index it only with values provably below RegisterSpace (register
+	// numbers decoded from opcode bits, fixed I/O addresses). Anything the guest controls (SP, X/Y/Z,
+	// absolute addresses) must go through _ram or ReadData/WriteData.
+	internal readonly byte* _data;
+	internal readonly ushort* _flash;
+	internal readonly uint _flashWords;
 	internal byte _sregArith;
-	private ulong _nextEventCycle = ulong.MaxValue;
-	private short _nextInterrupt = -1;
+	internal short _nextInterrupt = -1;
 	private short _maxInterrupt = 0;
     #endregion
 
@@ -33,8 +50,8 @@ public class Cpu
 	public byte[] ProgBytes { get; }
 	public bool Pc22Bits { get; }
 	public ushort Sp {
-		get => Mmio.DataView.GetUint16(93, true);
-		private set => Mmio.DataView.SetUint16(93, value, true);
+		get { var sp = GetReg16(93); GC.KeepAlive(this); return sp; }
+		private set => SetReg16(93, value);
 	}
 	/// <summary>
 	/// Lowest data address the stack may occupy (a chip's RAMSTART). A PUSH/CALL that
@@ -59,21 +76,25 @@ public class Cpu
 			return _ram[95];
 		}
 	}
-	public bool InterruptsEnabled => (_ram[95] & 0x80) != 0;
+	public bool InterruptsEnabled { get { var sreg = _data[95]; GC.KeepAlive(this); return (sreg & 0x80) != 0; } }
 
 	public uint Pc;
 	public ulong Cycles;
 
-	public List<AvrIoPort> GpioPorts { get; } = [];
-	public Dictionary<uint, AvrIoPort> GpioByPort { get; } = [];
+	public List<GpioPort> GpioPorts { get; } = [];
+	public Dictionary<uint, GpioPort> GpioByPort { get; } = [];
 	#endregion
 
 	public Cpu (ushort[] program, int sramBytes = 8192)
 	{
+		ArgumentOutOfRangeException.ThrowIfNegative(sramBytes); // _data relies on a full register space
 		Mmio = new MmioController (sramBytes + RegisterSpace);
 		_ram = Mmio.Data;
+		_data = Mmio.DataPtr;
 
-		ProgramMemory = new ushort[program.Length];
+		ProgramMemory = GC.AllocateArray<ushort>(program.Length, pinned: true);
+		fixed (ushort* p = ProgramMemory) _flash = p;
+		_flashWords = (uint)ProgramMemory.Length;
 		ProgBytes = new byte[program.Length * 2];
 
 		LoadProgram(program);
@@ -86,11 +107,15 @@ public class Cpu
 
 	public Cpu (byte[] program, int sramBytes = 8192)
 	{
+		ArgumentOutOfRangeException.ThrowIfNegative(sramBytes); // _data relies on a full register space
 		Mmio = new MmioController (sramBytes + RegisterSpace);
 		_ram = Mmio.Data;
+		_data = Mmio.DataPtr;
 
 		ProgBytes = new byte[program.Length];
-		ProgramMemory = new ushort[program.Length / 2];
+		ProgramMemory = GC.AllocateArray<ushort>(program.Length / 2, pinned: true);
+		fixed (ushort* p = ProgramMemory) _flash = p;
+		_flashWords = (uint)ProgramMemory.Length;
 
 		LoadProgram(program);
 
@@ -157,6 +182,29 @@ public class Cpu
 		ProgBytes[address * 2 + 1] = (byte)(value >> 8);
 	}
 	
+	// 16-bit little-endian access to the register file / SP without a bounds check: offset must be
+	// a constant or a register-pair offset decoded from opcode bits, so offset + 1 < RegisterSpace.
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal ushort GetReg16 (int offset)
+	{
+		var value = Unsafe.ReadUnaligned<ushort>(_data + offset);
+		return BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value);
+	}
+
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal void SetReg16 (int offset, ushort value) =>
+		Unsafe.WriteUnaligned(_data + offset, BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value));
+
+	// The opcode at Pc. Bounds-checked by hand so the pointer read is safe; out of flash it throws the
+	// same IndexOutOfRangeException the array fetch did (TestKit reports it as "PC out of flash").
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal ushort FetchOpcode ()
+	{
+		var pc = Pc;
+		if (pc >= _flashWords) throw new IndexOutOfRangeException();
+		return _flash[pc];
+	}
+
 	public byte ReadData (ushort address)
 	{
 		return Mmio.ReadData(address);
@@ -167,7 +215,7 @@ public class Cpu
 		Mmio.WriteData(address, value, mask);
 	}
 	
-	public void SetInterruptFlag (AvrInterruptConfig interrupt)
+	public void SetInterruptFlag (InterruptConfig interrupt)
 	{
 		if (interrupt.InverseFlag) {
 			Mmio.Data[interrupt.FlagRegister] &= (byte)~interrupt.FlagMask;
@@ -180,7 +228,7 @@ public class Cpu
 		}
 	}
 	
-	public void UpdateInterruptEnable (AvrInterruptConfig interrupt, byte registerValue)
+	public void UpdateInterruptEnable (InterruptConfig interrupt, byte registerValue)
 	{
 		if ((registerValue & interrupt.EnableMask) != 0) {
 			var bitSet = (Mmio.Data[interrupt.FlagRegister] & interrupt.FlagMask) != 0;
@@ -192,7 +240,7 @@ public class Cpu
 		}
 	}
 	
-	public void QueueInterrupt (AvrInterruptConfig interrupt)
+	public void QueueInterrupt (InterruptConfig interrupt)
 	{
 		_pendingInterrupts[interrupt.Address] = interrupt;
 		if (_nextInterrupt == -1 || _nextInterrupt > interrupt.Address) {
@@ -203,7 +251,7 @@ public class Cpu
 		}
 	}
 	
-	public void ClearInterrupt (AvrInterruptConfig interrupt, bool clearFlag = true)
+	public void ClearInterrupt (InterruptConfig interrupt, bool clearFlag = true)
 	{
 		if (clearFlag) {
 			Mmio.Data[interrupt.FlagRegister] &= (byte)~interrupt.FlagMask;
@@ -221,7 +269,7 @@ public class Cpu
 		}
 	}
 	
-	public void ClearInterruptByFlag (AvrInterruptConfig interrupt, byte registerValue)
+	public void ClearInterruptByFlag (InterruptConfig interrupt, byte registerValue)
 	{
 		if ((registerValue & interrupt.FlagMask) == 0) return;
 		Mmio.Data[interrupt.FlagRegister] &= (byte)~interrupt.FlagMask;
@@ -237,7 +285,7 @@ public class Cpu
 			// Compact circular buffer into a fresh linear array before growing
 			var newArray = new ClockEventEntry[_clockEvents.Length * 2];
 			for (int k = 0; k < _clockEventCount; k++)
-				newArray[k] = _clockEvents[(_clockHead + k) % _clockEvents.Length];
+				newArray[k] = _clockEvents[(_clockHead + k) & (_clockEvents.Length - 1)];
 			_clockEvents = newArray;
 			_clockHead = 0;
 		}
@@ -247,13 +295,13 @@ public class Cpu
 		var i = _clockEventCount - 1;
 		while (i >= 0)
 		{
-			var physIdx = (_clockHead + i) % _clockEvents.Length;
+			var physIdx = (_clockHead + i) & (_clockEvents.Length - 1);
 			if (_clockEvents[physIdx].Cycles <= targetCycles) break;
-			_clockEvents[(_clockHead + i + 1) % _clockEvents.Length] = _clockEvents[physIdx];
+			_clockEvents[(_clockHead + i + 1) & (_clockEvents.Length - 1)] = _clockEvents[physIdx];
 			i--;
 		}
 
-		_clockEvents[(_clockHead + i + 1) % _clockEvents.Length] = new ClockEventEntry { Callback = callback, Cycles = targetCycles };
+		_clockEvents[(_clockHead + i + 1) & (_clockEvents.Length - 1)] = new ClockEventEntry { Callback = callback, Cycles = targetCycles };
 		_clockEventCount++;
 
 		_nextEventCycle = _clockEvents[_clockHead].Cycles;
@@ -270,19 +318,19 @@ public class Cpu
 	{
 		for (var li = 0; li < _clockEventCount; li++)
 		{
-			var physIdx = (_clockHead + li) % _clockEvents.Length;
+			var physIdx = (_clockHead + li) & (_clockEvents.Length - 1);
 			if (_clockEvents[physIdx].Callback != callback) continue;
 
 			// Shift elements after li one logical step toward head to fill the gap
 			for (var lj = li; lj < _clockEventCount - 1; lj++)
 			{
-				var src = (_clockHead + lj + 1) % _clockEvents.Length;
-				var dst = (_clockHead + lj) % _clockEvents.Length;
+				var src = (_clockHead + lj + 1) & (_clockEvents.Length - 1);
+				var dst = (_clockHead + lj) & (_clockEvents.Length - 1);
 				_clockEvents[dst] = _clockEvents[src];
 			}
 
 			_clockEventCount--;
-			_clockEvents[(_clockHead + _clockEventCount) % _clockEvents.Length] = default;
+			_clockEvents[(_clockHead + _clockEventCount) & (_clockEvents.Length - 1)] = default;
 
 			_nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
 			return true;
@@ -298,12 +346,12 @@ public class Cpu
 			ProcessClockEvents();
 		}
 
-		if (!InterruptsEnabled || _nextInterrupt < 0) return;
+		if (_nextInterrupt < 0 || !InterruptsEnabled) return;
     
 		var interrupt = _pendingInterrupts[_nextInterrupt];
 		if (interrupt == null) return;
     
-		AvrInterrupt.DoAvrInterrupt(this, interrupt.Address);
+		Interrupt.DoInterrupt(this, interrupt.Address);
 		if (!interrupt.Constant) {
 			ClearInterrupt(interrupt);
 		}
@@ -315,7 +363,7 @@ public class Cpu
 		{
 			var callback = _clockEvents[_clockHead].Callback;
 			_clockEvents[_clockHead] = default;
-			_clockHead = (_clockHead + 1) % _clockEvents.Length;
+			_clockHead = (_clockHead + 1) & (_clockEvents.Length - 1);
 			_clockEventCount--;
 			callback();
 		}
@@ -324,7 +372,7 @@ public class Cpu
 	}
 }
 
-public class AvrInterruptConfig (byte address, ushort enableRegister, int enableMask, ushort flagRegister, int flagMask, bool constant = false, bool inverseFlag = false)
+public class InterruptConfig (byte address, ushort enableRegister, int enableMask, ushort flagRegister, int flagMask, bool constant = false, bool inverseFlag = false)
 {
 	public readonly byte Address = address;
 	public readonly ushort EnableRegister = enableRegister;

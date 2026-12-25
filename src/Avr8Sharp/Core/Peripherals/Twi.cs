@@ -2,7 +2,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrTwi
+public class TwiPeripheral
 {
     // Register bits
     const int TWCR_TWINT = 0x80; // TWI Interrupt Flag
@@ -45,7 +45,7 @@ public class AvrTwi
     // Slave transmit states
     const int STATUS_SLAVE_SLAR_ACK = 0xA8;      // SLA+R received, ACK returned
 
-    public static readonly AvrTwiConfig TwiConfig = new()
+    public static readonly TwiConfig TwiConfig = new()
     {
         TwiInterrupt = 0x30,
 
@@ -58,10 +58,10 @@ public class AvrTwi
     };
 
     private readonly Cpu _cpu;
-    private readonly AvrTwiConfig _config;
+    private readonly TwiConfig _config;
     private readonly uint _freqHz;
 
-    private readonly AvrInterruptConfig _twi;
+    private readonly InterruptConfig _twi;
 
     private bool _busy = false;
 
@@ -69,10 +69,22 @@ public class AvrTwi
     // to the handler; TWINT is raised no earlier than _eventStartCycle + _eventWireCycles.
     private ulong _eventStartCycle;
     private ulong _eventWireCycles;
-    // Incremented whenever a deferred completion is scheduled or invalidated (reset), so a
-    // stale clock event can never touch the state of a later event.
-    private int _sequence;
     private Action? _deferred;
+    // Clock event that applies _deferred. Finish replaces the queued one instead of adding
+    // another, so a stale clock event can never touch the state of a later event.
+    private Action? _completeDeferred;
+    // Completions handed to Finish, created on first use. Finishing an event supersedes whatever
+    // was deferred before, so one ack/data argument is enough.
+    private Action? _applyStart, _applyStop, _applyConnect, _applyWrite, _applyRead;
+    private bool _completionAck;
+    private byte _completionData;
+    // TWCR/TWDR of the bus event queued as _dispatchAction. _dispatchQueued is set until that
+    // event runs. A CPU reset that drops the event leaves it set, and later events then get a
+    // closure each: a reset handler must not clear it, an earlier one may just have queued the event.
+    private byte _dispatchTwcr;
+    private byte _dispatchTwdr;
+    private bool _dispatchQueued;
+    private Action? _dispatchAction;
 
     // Bus time of each event, in SCL periods. START and STOP are one period each (the
     // setup/hold times of the datasheet SCL timing are about half a period apiece). An
@@ -136,7 +148,7 @@ public class AvrTwi
     /// </summary>
     public event Action<byte>? SlaveAddressChanged;
 
-    public AvrTwi(Cpu cpu, AvrTwiConfig config, uint freqHz)
+    public TwiPeripheral(Cpu cpu, TwiConfig config, uint freqHz)
     {
         _cpu = cpu;
         _config = config;
@@ -144,7 +156,7 @@ public class AvrTwi
 
         EventHandler = new NoopTwiEventHandler(this);
 
-        _twi = new AvrInterruptConfig(
+        _twi = new InterruptConfig(
             address: _config.TwiInterrupt,
             flagRegister: _config.TWCR,
             flagMask: TWCR_TWINT,
@@ -157,7 +169,6 @@ public class AvrTwi
         cpu.OnPeripheralReset += () =>
         {
             // Cpu.Reset already dropped the pending clock events
-            _sequence++;
             _deferred = null;
             _busy = false;
             _eventWireCycles = 0;
@@ -179,34 +190,21 @@ public class AvrTwi
             if (clearInt && (value & TWCR_TWEN) != 0 && !_busy)
             {
                 var twdrValue = _cpu.Mmio.Data[_config.TWDR];
-                _cpu.AddClockEvent(() =>
+                if (_dispatchQueued)
                 {
-                    if ((value & TWCR_TWSTA) != 0)
-                    {
-                        BeginEvent(START_SCL_PERIODS);
-                        EventHandler.Start(Status != STATUS_TWI_IDLE);
-                    }
-                    else if ((value & TWCR_TWSTO) != 0)
-                    {
-                        BeginEvent(STOP_SCL_PERIODS);
-                        EventHandler.Stop();
-                    }
-                    else if (Status == STATUS_START || Status == STATUS_REPEATED_START)
-                    {
-                        BeginEvent(BYTE_SCL_PERIODS);
-                        EventHandler.ConnectToSlave((byte)(twdrValue >> 1), (twdrValue & 0x1) == 0);
-                    }
-                    else if (Status == STATUS_SLAW_ACK || Status == STATUS_DATA_SENT_ACK)
-                    {
-                        BeginEvent(BYTE_SCL_PERIODS);
-                        EventHandler.WriteByte(twdrValue);
-                    }
-                    else if (Status == STATUS_SLAR_ACK || Status == STATUS_DATA_RECEIVED_ACK)
-                    {
-                        BeginEvent(BYTE_SCL_PERIODS);
-                        var ack = (value & TWCR_TWEA) != 0;
-                        EventHandler.ReadByte(ack);
-                    }
+                    // TWCR written again before the queued event was dispatched: this one gets a
+                    // closure of its own, so each keeps its TWCR/TWDR values.
+                    _cpu.AddClockEvent(CaptureDispatch(value, twdrValue), 0);
+                    return true;
+                }
+
+                _dispatchTwcr = value;
+                _dispatchTwdr = twdrValue;
+                _dispatchQueued = true;
+                _cpu.AddClockEvent(_dispatchAction ??= () =>
+                {
+                    _dispatchQueued = false;
+                    Dispatch(_dispatchTwcr, _dispatchTwdr);
                 }, 0);
                 return true;
             }
@@ -214,6 +212,38 @@ public class AvrTwi
             return false;
         });
     }
+
+    private void Dispatch(byte value, byte twdrValue)
+    {
+        if ((value & TWCR_TWSTA) != 0)
+        {
+            BeginEvent(START_SCL_PERIODS);
+            EventHandler.Start(Status != STATUS_TWI_IDLE);
+        }
+        else if ((value & TWCR_TWSTO) != 0)
+        {
+            BeginEvent(STOP_SCL_PERIODS);
+            EventHandler.Stop();
+        }
+        else if (Status == STATUS_START || Status == STATUS_REPEATED_START)
+        {
+            BeginEvent(BYTE_SCL_PERIODS);
+            EventHandler.ConnectToSlave((byte)(twdrValue >> 1), (twdrValue & 0x1) == 0);
+        }
+        else if (Status == STATUS_SLAW_ACK || Status == STATUS_DATA_SENT_ACK)
+        {
+            BeginEvent(BYTE_SCL_PERIODS);
+            EventHandler.WriteByte(twdrValue);
+        }
+        else if (Status == STATUS_SLAR_ACK || Status == STATUS_DATA_RECEIVED_ACK)
+        {
+            BeginEvent(BYTE_SCL_PERIODS);
+            var ack = (value & TWCR_TWEA) != 0;
+            EventHandler.ReadByte(ack);
+        }
+    }
+
+    private Action CaptureDispatch(byte value, byte twdrValue) => () => Dispatch(value, twdrValue);
 
     private void BeginEvent(int sclPeriods)
     {
@@ -231,18 +261,16 @@ public class AvrTwi
         var remaining = _busy ? (long)(_eventStartCycle + _eventWireCycles) - (long)_cpu.Cycles : 0;
         if (remaining <= 0)
         {
-            _sequence++;
             _deferred = null;
             _busy = false;
             apply();
             return;
         }
 
-        var sequence = ++_sequence;
         _deferred = apply;
-        _cpu.AddClockEvent(() =>
+        _cpu.UpdateClockEvent(_completeDeferred ??= () =>
         {
-            if (sequence != _sequence || _deferred == null) return;
+            if (_deferred == null) return;
             var action = _deferred;
             _deferred = null;
             _busy = false;
@@ -252,12 +280,12 @@ public class AvrTwi
 
     public void CompleteStart()
     {
-        Finish(() => UpdateStatus(Status == STATUS_TWI_IDLE ? STATUS_START : STATUS_REPEATED_START));
+        Finish(_applyStart ??= () => UpdateStatus(Status == STATUS_TWI_IDLE ? STATUS_START : STATUS_REPEATED_START));
     }
 
     public void CompleteStop()
     {
-        Finish(() =>
+        Finish(_applyStop ??= () =>
         {
             _cpu.Mmio.Data[_config.TWCR] &= ~TWCR_TWSTO & 0xff;
             UpdateStatus(STATUS_TWI_IDLE);
@@ -274,30 +302,33 @@ public class AvrTwi
 
     public void CompleteConnect(bool ack)
     {
-        Finish(() =>
+        _completionAck = ack;
+        Finish(_applyConnect ??= () =>
         {
             if ((_cpu.Mmio.Data[_config.TWDR] & 0x1) != 0)
             {
-                UpdateStatus(ack ? STATUS_SLAR_ACK : STATUS_SLAR_NACK);
+                UpdateStatus(_completionAck ? STATUS_SLAR_ACK : STATUS_SLAR_NACK);
             }
             else
             {
-                UpdateStatus(ack ? STATUS_SLAW_ACK : STATUS_SLAW_NACK);
+                UpdateStatus(_completionAck ? STATUS_SLAW_ACK : STATUS_SLAW_NACK);
             }
         });
     }
 
     public void CompleteWrite(bool ack)
     {
-        Finish(() => UpdateStatus(ack ? STATUS_DATA_SENT_ACK : STATUS_DATA_SENT_NACK));
+        _completionAck = ack;
+        Finish(_applyWrite ??= () => UpdateStatus(_completionAck ? STATUS_DATA_SENT_ACK : STATUS_DATA_SENT_NACK));
     }
 
     public void CompleteRead(byte data)
     {
-        Finish(() =>
+        _completionData = data;
+        Finish(_applyRead ??= () =>
         {
             var ack = (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEA) != 0;
-            _cpu.Mmio.Data[_config.TWDR] = data;
+            _cpu.Mmio.Data[_config.TWDR] = _completionData;
             UpdateStatus(ack ? STATUS_DATA_RECEIVED_ACK : STATUS_DATA_RECEIVED_NACK);
         });
     }
@@ -357,7 +388,7 @@ public class AvrTwi
     }
 }
 
-public class NoopTwiEventHandler(AvrTwi twi) : ITwiEventHandler
+public class NoopTwiEventHandler(TwiPeripheral twi) : ITwiEventHandler
 {
     public void Start(bool repeated)
     {
@@ -386,7 +417,7 @@ public class NoopTwiEventHandler(AvrTwi twi) : ITwiEventHandler
     }
 }
 
-public struct AvrTwiConfig
+public struct TwiConfig
 {
     public byte TwiInterrupt { get; init; }
 

@@ -29,57 +29,57 @@ public class AvrBuilder (AvrRunner @base, int flashSize = 0x8000)
 		return this;
 	}
 	
-	public AvrBuilder AddGpioPort(AvrPortConfig config, out AvrIoPort port)
+	public AvrBuilder AddGpioPort(GpioPortConfig config, out GpioPort port)
 	{
-		port = new AvrIoPort (@base.Cpu, config);
+		port = new GpioPort (@base.Cpu, config);
 		return this;
 	}
 	
-	public AvrBuilder AddTimer(AvrTimerConfig config, out AvrTimer timer)
+	public AvrBuilder AddTimer(TimerConfig config, out TimerPeripheral timer)
 	{
-		timer = new AvrTimer (@base.Cpu, config);
+		timer = new TimerPeripheral (@base.Cpu, config);
 		return this;
 	}
 	
-	public AvrBuilder AddUsart(AvrUsartConfig config, out AvrUsart usart)
+	public AvrBuilder AddUsart(UsartConfig config, out UsartPeripheral usart)
 	{
-		usart = new AvrUsart (@base.Cpu, config, @base.Speed);
+		usart = new UsartPeripheral (@base.Cpu, config, @base.Speed);
 		return this;
 	}
 	
-	public AvrBuilder AddUsi(AvrIoPort portObj, int portPin, int dataPin, int clockPin, out AvrUsi usi)
+	public AvrBuilder AddUsi(GpioPort portObj, int portPin, int dataPin, int clockPin, out UsiPeripheral usi)
 	{
-		usi = new AvrUsi (@base.Cpu, portObj, portPin, dataPin, clockPin);
+		usi = new UsiPeripheral (@base.Cpu, portObj, portPin, dataPin, clockPin);
 		return this;
 	}
 	
-	public AvrBuilder AddSpi(AvrSpiConfig config, out AvrSpi spi)
+	public AvrBuilder AddSpi(SpiConfig config, out SpiPeripheral spi)
 	{
-		spi = new AvrSpi (@base.Cpu, config, @base.Speed);
+		spi = new SpiPeripheral (@base.Cpu, config, @base.Speed);
 		return this;
 	}
 	
-	public AvrBuilder AddTwi(AvrTwiConfig config, out AvrTwi twim)
+	public AvrBuilder AddTwi(TwiConfig config, out TwiPeripheral twim)
 	{
-		twim = new AvrTwi (@base.Cpu, config, @base.Speed);
+		twim = new TwiPeripheral (@base.Cpu, config, @base.Speed);
 		return this;
 	}
 	
-	public AvrBuilder AddEeprom(AvrEepromConfig config, IEepromBackend backend, out AvrEeprom eeprom)
+	public AvrBuilder AddEeprom(EepromConfig config, IEepromBackend backend, out EepromPeripheral eeprom)
 	{
-		eeprom = new AvrEeprom (@base.Cpu, backend, config);
+		eeprom = new EepromPeripheral (@base.Cpu, backend, config);
 		return this;
 	}
 	
-	public AvrBuilder AddAdc(AvrAdcConfig config, out AvrAdc adc)
+	public AvrBuilder AddAdc(AdcConfig config, out AdcPeripheral adc)
 	{
-		adc = new AvrAdc (@base.Cpu, config);
+		adc = new AdcPeripheral (@base.Cpu, config);
 		return this;
 	}
 	
-	public AvrBuilder AddWatchdog(AvrWatchdogConfig config, AvrClock clock, out AvrWatchdog watchdog)
+	public AvrBuilder AddWatchdog(WatchdogConfig config, ClockPeripheral clock, out WatchdogPeripheral watchdog)
 	{
-		watchdog = new AvrWatchdog (@base.Cpu, config, clock);
+		watchdog = new WatchdogPeripheral (@base.Cpu, config, clock);
 		return this;
 	}
 

@@ -12,11 +12,11 @@ namespace Avr8Sharp.TestKit.Probes;
 public class SerialProbe
 {
     private readonly List<byte> _rawBytes = new();
-    private readonly AvrUsart _usart;
+    private readonly UsartPeripheral _usart;
     private ReadOnlyCollection<string>? _linesCache;
     private string? _textCache;
 
-    internal SerialProbe(AvrUsart usart)
+    internal SerialProbe(UsartPeripheral usart)
     {
         _usart = usart;
         usart.OnByteTransmit = b =>

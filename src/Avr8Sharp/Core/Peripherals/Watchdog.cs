@@ -2,7 +2,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrWatchdog
+public class WatchdogPeripheral
 {
     // Register Bits
     const int MCUSR_PORF = 0x1; // Power-on Reset Flag
@@ -22,7 +22,7 @@ public class AvrWatchdog
 
     const int WDTCSR_PROTECT_MASK = WDTCSR_WDE | WDTCSR_WDP3 | WDTCSR_WDP210;
 
-    public static readonly AvrWatchdogConfig WatchdogConfig = new AvrWatchdogConfig
+    public static readonly WatchdogConfig WatchdogConfig = new WatchdogConfig
     {
         WatchdogInterrupt = 0x0c,
 
@@ -33,8 +33,8 @@ public class AvrWatchdog
     readonly long _clockFrequency = 128_000;
 
     private readonly Cpu _cpu;
-    private readonly AvrWatchdogConfig _config;
-    private readonly AvrClock _clock;
+    private readonly WatchdogConfig _config;
+    private readonly ClockPeripheral _clock;
 
     private ulong _changeEnabledCycles = 0;
     private ulong _watchdogTimeout = 0;
@@ -42,7 +42,8 @@ public class AvrWatchdog
     private bool _scheduled = false;
     private bool _watchdogReset = false;
 
-    private readonly AvrInterruptConfig _watchdog;
+    private readonly InterruptConfig _watchdog;
+    private readonly Action _checkWatchdogAction;
 
     public bool Enabled
     {
@@ -62,13 +63,13 @@ public class AvrWatchdog
         }
     }
 
-    public AvrWatchdog(Cpu cpu, AvrWatchdogConfig config, AvrClock clock)
+    public WatchdogPeripheral(Cpu cpu, WatchdogConfig config, ClockPeripheral clock)
     {
         _cpu = cpu;
         _clock = clock;
         _config = config;
 
-        _watchdog = new AvrInterruptConfig(
+        _watchdog = new InterruptConfig(
             address: config.WatchdogInterrupt,
             flagRegister: config.WDTCSR,
             flagMask: WDTCSR_WDIF,
@@ -77,6 +78,7 @@ public class AvrWatchdog
         );
 
         _cpu.OnWatchdogReset = ResetWatchdog;
+        _checkWatchdogAction = CheckWatchdog;
 
         // MCUSR is owned here because the watchdog is the peripheral that reports reset causes.
         // Constructing the peripheral models the power-on of the chip, so PORF starts set.
@@ -118,12 +120,12 @@ public class AvrWatchdog
             {
                 ResetWatchdog();
 
-                _cpu.UpdateClockEvent(CheckWatchdog, (int)(_watchdogTimeout - _cpu.Cycles));
+                _cpu.UpdateClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
                 _scheduled = true;
             }
             else if (_scheduled)
             {
-                _cpu.ClearClockEvent(CheckWatchdog);
+                _cpu.ClearClockEvent(_checkWatchdogAction);
                 _scheduled = false;
             }
 
@@ -181,7 +183,7 @@ public class AvrWatchdog
         if (Enabled)
         {
             _scheduled = true;
-            _cpu.AddClockEvent(CheckWatchdog, (int)(_watchdogTimeout - _cpu.Cycles));
+            _cpu.AddClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
         }
         else
         {
@@ -190,7 +192,7 @@ public class AvrWatchdog
     }
 }
 
-public class AvrWatchdogConfig
+public class WatchdogConfig
 {
     public byte WatchdogInterrupt { get; set; }
 

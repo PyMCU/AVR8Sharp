@@ -25,21 +25,21 @@ target chip.
 ### GPIO port
 
 ```csharp
-var portConfig = new AvrPortConfig(
+var portConfig = new GpioPortConfig(
     pin: 0x09, ddr: 0x0A, port: 0x0B,
-    pinChange: new AvrPinChangeInterrupt(...),
+    pinChange: new PinChangeInterrupt(...),
     externalInterrupts: [...]);
 ```
 
 ### Timer
 
-Timers are configured with `AvrTimerConfig`, which takes the register addresses, interrupt
+Timers are configured with `TimerConfig`, which takes the register addresses, interrupt
 vectors (as word addresses), comparator pins, and prescaler table:
 
 ```csharp
-var timerConfig = new AvrTimerConfig(
+var timerConfig = new TimerConfig(
     bits: 8,
-    dividers: AvrTimer.Timer01Dividers,
+    dividers: TimerPeripheral.Timer01Dividers,
     overflowInterrupt:    0x12,
     comparatorAInterrupt: 0x14,
     ...
@@ -54,7 +54,7 @@ the real register — see `ATtiny85Simulation` for a worked example.
 ### USART
 
 ```csharp
-var usartConfig = new AvrUsartConfig(
+var usartConfig = new UsartConfig(
     rxCompleteInterrupt: 0x26,
     dataRegisterEmptyInterrupt: 0x28,
     txCompleteInterrupt: 0x2A,
@@ -65,7 +65,7 @@ var usartConfig = new AvrUsartConfig(
 ### EEPROM
 
 ```csharp
-var eepromConfig = new AvrEepromConfig(
+var eepromConfig = new EepromConfig(
     eepromReadyInterrupt: 0x2C,   // word address of EE_RDY vector
     eecr: 0x3F, eedr: 0x40, eearl: 0x41, eearh: 0x42,
     eraseCycles: 28800, writeCycles: 28800);
@@ -83,16 +83,16 @@ public sealed class ATmega32Simulation : AvrTestSimulation
     private const int Flash = 0x8000;
     private const int Sram  = 2048;
 
-    public AvrIoPort PortA { get; }
-    public AvrIoPort PortB { get; }
+    public GpioPort PortA { get; }
+    public GpioPort PortB { get; }
     public SerialProbe Serial { get; }
 
     public ATmega32Simulation() : base(Flash, Sram)
     {
         WithFrequency(16_000_000);
         AddGpio(PortAConfig, out var a); PortA = a;
-        AddGpio(AvrIoPort.PortBConfig, out var b); PortB = b;
-        AddUsart(AvrUsart.Usart0Config, out var serial); Serial = serial;
+        AddGpio(GpioPort.PortBConfig, out var b); PortB = b;
+        AddUsart(UsartPeripheral.Usart0Config, out var serial); Serial = serial;
     }
 
     // ... define PortAConfig from the ATmega32 datasheet

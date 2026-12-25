@@ -22,9 +22,9 @@ namespace Avr8Sharp.TestKit;
 /// var sim = AvrTestSimulation.Create()
 ///     .WithFrequency(16_000_000)
 ///     .WithHex(File.ReadAllText("blink.hex"))
-///     .AddGpio(AvrIoPort.PortBConfig, out var portB)
-///     .AddUsart(AvrUsart.Usart0Config, out var serial)
-///     .AddTimer(AvrTimer.Timer0Config);
+///     .AddGpio(GpioPort.PortBConfig, out var portB)
+///     .AddUsart(UsartPeripheral.Usart0Config, out var serial)
+///     .AddTimer(TimerPeripheral.Timer0Config);
 ///
 /// sim.RunMilliseconds(500);
 ///
@@ -40,9 +40,9 @@ public class AvrTestSimulation
 
     public AvrCpu Cpu => Runner.Cpu;
 
-    private LutDecoder _decoder;
+    private NativeLutDecoder _decoder;
 
-    private AvrClock? _clock;
+    private ClockPeripheral? _clock;
 
     // PORT register addresses of the GPIO ports mounted through AddGpio.
     private readonly HashSet<ushort> _mountedPorts = new();
@@ -51,11 +51,11 @@ public class AvrTestSimulation
     private readonly List<string> _warnings = new();
 
     // Low-I/O ports whose registers never overlap another peripheral on the ATmega parts.
-    private static readonly (char Letter, AvrPortConfig Config)[] KnownPorts =
+    private static readonly (char Letter, GpioPortConfig Config)[] KnownPorts =
     [
-        ('A', AvrIoPort.PortAConfig), ('B', AvrIoPort.PortBConfig), ('C', AvrIoPort.PortCConfig),
-        ('D', AvrIoPort.PortDConfig), ('E', AvrIoPort.PortEConfig), ('F', AvrIoPort.PortFConfig),
-        ('G', AvrIoPort.PortGConfig),
+        ('A', GpioPort.PortAConfig), ('B', GpioPort.PortBConfig), ('C', GpioPort.PortCConfig),
+        ('D', GpioPort.PortDConfig), ('E', GpioPort.PortEConfig), ('F', GpioPort.PortFConfig),
+        ('G', GpioPort.PortGConfig),
     ];
 
     /// <summary>
@@ -94,12 +94,12 @@ public class AvrTestSimulation
     }
 
     public byte[] Data => Runner.Cpu.Mmio.Data;
-    public AvrMemoryView Memory => new(Runner.Cpu.Mmio.Data);
+    public MemoryView Memory => new(Runner.Cpu.Mmio.Data);
 
     protected AvrTestSimulation(int flashSize, int sramBytes)
     {
         Runner = new AvrRunner(new byte[flashSize], sramBytes);
-        _decoder = new LutDecoder();
+        _decoder = new NativeLutDecoder();
     }
 
     /// <summary>Creates a new blank simulation with the given flash and SRAM sizes.</summary>
@@ -154,77 +154,77 @@ public class AvrTestSimulation
 
     // ── Peripheral setup ─────────────────────────────────────────────────────
 
-    /// <summary>Adds a GPIO port and returns an <see cref="AvrIoPort"/> for assertions and pin driving.</summary>
-    public AvrTestSimulation AddGpio(AvrPortConfig config, out AvrIoPort port)
+    /// <summary>Adds a GPIO port and returns an <see cref="GpioPort"/> for assertions and pin driving.</summary>
+    public AvrTestSimulation AddGpio(GpioPortConfig config, out GpioPort port)
     {
-        port = new AvrIoPort(Runner.Cpu, config);
+        port = new GpioPort(Runner.Cpu, config);
         _mountedPorts.Add(config.PORT);
         return this;
     }
 
     /// <summary>Adds a USART and attaches a <see cref="SerialProbe"/> that captures all transmitted bytes.</summary>
-    public AvrTestSimulation AddUsart(AvrUsartConfig config, out SerialProbe serial)
+    public AvrTestSimulation AddUsart(UsartConfig config, out SerialProbe serial)
     {
-        var usart = new AvrUsart(Runner.Cpu, config, Runner.Speed);
+        var usart = new UsartPeripheral(Runner.Cpu, config, Runner.Speed);
         serial = new SerialProbe(usart);
         return this;
     }
 
     /// <summary>Adds a USART without a capture probe (use when you only need RX injection).</summary>
-    public AvrTestSimulation AddUsart(AvrUsartConfig config)
+    public AvrTestSimulation AddUsart(UsartConfig config)
     {
-        _ = new AvrUsart(Runner.Cpu, config, Runner.Speed);
+        _ = new UsartPeripheral(Runner.Cpu, config, Runner.Speed);
         return this;
     }
 
     /// <summary>Adds a timer peripheral.</summary>
-    public AvrTestSimulation AddTimer(AvrTimerConfig config)
+    public AvrTestSimulation AddTimer(TimerConfig config)
     {
-        _ = new AvrTimer(Runner.Cpu, config);
+        _ = new TimerPeripheral(Runner.Cpu, config);
         return this;
     }
 
     /// <summary>Adds a timer peripheral and returns the instance for further configuration.</summary>
-    public AvrTestSimulation AddTimer(AvrTimerConfig config, out AvrTimer timer)
+    public AvrTestSimulation AddTimer(TimerConfig config, out TimerPeripheral timer)
     {
-        timer = new AvrTimer(Runner.Cpu, config);
+        timer = new TimerPeripheral(Runner.Cpu, config);
         return this;
     }
 
     /// <summary>Adds an EEPROM peripheral with a volatile in-memory backend.</summary>
-    public AvrTestSimulation AddEeprom(AvrEepromConfig config, out AvrEeprom eeprom, uint eepromSize = 1024)
+    public AvrTestSimulation AddEeprom(EepromConfig config, out EepromPeripheral eeprom, uint eepromSize = 1024)
     {
         var backend = new EepromMemoryBackend(eepromSize);
-        eeprom = new AvrEeprom(Runner.Cpu, backend, config);
+        eeprom = new EepromPeripheral(Runner.Cpu, backend, config);
         return this;
     }
 
     /// <summary>Adds an EEPROM peripheral (no out handle).</summary>
-    public AvrTestSimulation AddEeprom(AvrEepromConfig config, uint eepromSize = 1024)
+    public AvrTestSimulation AddEeprom(EepromConfig config, uint eepromSize = 1024)
     {
         var backend = new EepromMemoryBackend(eepromSize);
-        _ = new AvrEeprom(Runner.Cpu, backend, config);
+        _ = new EepromPeripheral(Runner.Cpu, backend, config);
         return this;
     }
 
     /// <summary>Adds an SPI peripheral.</summary>
-    public AvrTestSimulation AddSpi(AvrSpiConfig config, out AvrSpi spi)
+    public AvrTestSimulation AddSpi(SpiConfig config, out SpiPeripheral spi)
     {
-        spi = new AvrSpi(Runner.Cpu, config, Runner.Speed);
+        spi = new SpiPeripheral(Runner.Cpu, config, Runner.Speed);
         return this;
     }
 
     /// <summary>Adds a TWI (I²C) peripheral.</summary>
-    public AvrTestSimulation AddTwi(AvrTwiConfig config, out AvrTwi twi)
+    public AvrTestSimulation AddTwi(TwiConfig config, out TwiPeripheral twi)
     {
-        twi = new AvrTwi(Runner.Cpu, config, Runner.Speed);
+        twi = new TwiPeripheral(Runner.Cpu, config, Runner.Speed);
         return this;
     }
 
     /// <summary>Adds an ADC peripheral.</summary>
-    public AvrTestSimulation AddAdc(AvrAdcConfig config, out AvrAdc adc)
+    public AvrTestSimulation AddAdc(AdcConfig config, out AdcPeripheral adc)
     {
-        adc = new AvrAdc(Runner.Cpu, config);
+        adc = new AdcPeripheral(Runner.Cpu, config);
         return this;
     }
 
@@ -232,10 +232,10 @@ public class AvrTestSimulation
     /// Adds the watchdog together with its system clock. The peripheral owns MCUSR, so MCUSR reads
     /// PORF after this call and a CPU reset sets EXTRF (a watchdog reset sets WDRF).
     /// </summary>
-    public AvrTestSimulation AddWatchdog(AvrWatchdogConfig config, out AvrWatchdog watchdog)
+    public AvrTestSimulation AddWatchdog(WatchdogConfig config, out WatchdogPeripheral watchdog)
     {
-        _clock ??= new AvrClock(Runner.Cpu, Runner.Speed, AvrClock.ClockConfig);
-        watchdog = new AvrWatchdog(Runner.Cpu, config, _clock);
+        _clock ??= new ClockPeripheral(Runner.Cpu, Runner.Speed, ClockPeripheral.ClockConfig);
+        watchdog = new WatchdogPeripheral(Runner.Cpu, config, _clock);
         return this;
     }
 
@@ -290,15 +290,41 @@ public class AvrTestSimulation
             _decoder.Decode(Runner.Cpu);
             Runner.Cpu.Tick();
         }
-        catch (IndexOutOfRangeException)
+        catch (IndexOutOfRangeException) when (OutOfFlashCrash() is { } crash)
         {
-            var pc = Runner.Cpu.Pc;
-            if (pc < Runner.Cpu.ProgramMemory.Length) throw;
-            var flash = Runner.Cpu.ProgramMemory.Length * 2;
-            throw new InvalidOperationException(
-                $"Simulation crashed: PC=0x{pc:X4} (byte addr 0x{pc * 2:X5}) is out of flash " +
-                $"(flash={flash} bytes, 0x{flash:X}). " +
-                $"Cycles={Runner.Cpu.Cycles}, SREG=0x{Runner.Cpu.Sreg:X2}, SP=0x{Runner.Cpu.Sp:X4}.");
+            throw crash;
+        }
+    }
+
+    /// <summary>
+    /// The diagnostic for an <see cref="IndexOutOfRangeException"/> raised with PC out of
+    /// flash, or <c>null</c> when PC is in range and the exception is something else.
+    /// </summary>
+    private InvalidOperationException? OutOfFlashCrash()
+    {
+        var pc = Runner.Cpu.Pc;
+        if (pc < Runner.Cpu.ProgramMemory.Length) return null;
+        var flash = Runner.Cpu.ProgramMemory.Length * 2;
+        return new InvalidOperationException(
+            $"Simulation crashed: PC=0x{pc:X4} (byte addr 0x{pc * 2:X5}) is out of flash " +
+            $"(flash={flash} bytes, 0x{flash:X}). " +
+            $"Cycles={Runner.Cpu.Cycles}, SREG=0x{Runner.Cpu.Sreg:X2}, SP=0x{Runner.Cpu.Sp:X4}.");
+    }
+
+    /// <summary>
+    /// <see cref="Step()"/> repeated until the cycle counter reaches <paramref name="target"/>,
+    /// with one try/catch around the loop instead of one per instruction.
+    /// </summary>
+    private void StepUntilCycle(long target)
+    {
+        var cpu = Runner.Cpu;
+        try
+        {
+            if (target > 0) _decoder.RunUntil(cpu, (ulong)target);
+        }
+        catch (IndexOutOfRangeException) when (OutOfFlashCrash() is { } crash)
+        {
+            throw crash;
         }
     }
 
@@ -310,8 +336,7 @@ public class AvrTestSimulation
     {
         var target = (long)Runner.Cpu.Cycles + cycles;
         if (!_counting)
-            while ((long)Runner.Cpu.Cycles < target)
-                Step();
+            StepUntilCycle(target);
         else
             while ((long)Runner.Cpu.Cycles < target)
                 StepCounted();
@@ -560,15 +585,9 @@ public class AvrTestSimulation
             _countingDecoder.Decode(Runner.Cpu);
             Runner.Cpu.Tick();
         }
-        catch (IndexOutOfRangeException)
+        catch (IndexOutOfRangeException) when (OutOfFlashCrash() is { } crash)
         {
-            var pc = Runner.Cpu.Pc;
-            if (pc < Runner.Cpu.ProgramMemory.Length) throw;
-            var flash = Runner.Cpu.ProgramMemory.Length * 2;
-            throw new InvalidOperationException(
-                $"Simulation crashed: PC=0x{pc:X4} (byte addr 0x{pc * 2:X5}) is out of flash " +
-                $"(flash={flash} bytes, 0x{flash:X}). " +
-                $"Cycles={Runner.Cpu.Cycles}, SREG=0x{Runner.Cpu.Sreg:X2}, SP=0x{Runner.Cpu.Sp:X4}.");
+            throw crash;
         }
     }
 
@@ -585,15 +604,9 @@ public class AvrTestSimulation
             decoder.Decode(Runner.Cpu);
             Runner.Cpu.Tick();
         }
-        catch (IndexOutOfRangeException)
+        catch (IndexOutOfRangeException) when (OutOfFlashCrash() is { } crash)
         {
-            var pc = Runner.Cpu.Pc;
-            if (pc < Runner.Cpu.ProgramMemory.Length) throw;
-            var flash = Runner.Cpu.ProgramMemory.Length * 2;
-            throw new InvalidOperationException(
-                $"Simulation crashed: PC=0x{pc:X4} (byte addr 0x{pc * 2:X5}) is out of flash " +
-                $"(flash={flash} bytes, 0x{flash:X}). " +
-                $"Cycles={Runner.Cpu.Cycles}, SREG=0x{Runner.Cpu.Sreg:X2}, SP=0x{Runner.Cpu.Sp:X4}.");
+            throw crash;
         }
     }
 

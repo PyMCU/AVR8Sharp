@@ -56,14 +56,14 @@ public abstract class AvrTestBase
     protected const int SREG_I = 0b10000000;
 
     protected AVR8Sharp.Core.Cpu Cpu;
-    protected AvrClock Clock;
+    protected ClockPeripheral Clock;
     protected const int DefaultFreq = 16_000_000;
 
     [SetUp]
     public void Setup()
     {
         Cpu = new AVR8Sharp.Core.Cpu(new ushort[FlashByteCount], SramByteCount);
-        Clock = new AvrClock(Cpu, DefaultFreq, AvrClock.ClockConfig);
+        Clock = new ClockPeripheral(Cpu, DefaultFreq, ClockPeripheral.ClockConfig);
 
         SetupPeripherals();
     }

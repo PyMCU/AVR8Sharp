@@ -26,6 +26,10 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Avr8Sharp.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
         <None Include="..\..\README.md" Pack="true" PackagePath="\"/>
         <None Include="..\..\LICENSE-BUSL.txt" Pack="true" PackagePath="" Visible="false" />
         <None Include="..\..\NOTICE.txt" Pack="true" PackagePath="" Visible="false" />

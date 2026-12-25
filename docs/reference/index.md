@@ -10,13 +10,13 @@
 | `ArduinoMegaSimulation` | `Avr8Sharp.TestKit.Boards` | Arduino Mega 2560 (ATmega2560) board preset. |
 | `ATtiny85Simulation` | `Avr8Sharp.TestKit.Boards` | ATtiny85 board preset. |
 | `SerialProbe` | `Avr8Sharp.TestKit.Probes` | Captures all bytes transmitted by a USART. |
-| `AvrIoPort` | `AVR8Sharp.Core.Peripherals` | GPIO port — `SetPin`, `GetPinState`, listeners. |
-| `AvrUsart` | `AVR8Sharp.Core.Peripherals` | USART peripheral — `OnByteTransmit`, `WriteByte`. |
-| `AvrTimer` | `AVR8Sharp.Core.Peripherals` | Timer peripheral — `OnOutputCompareMatch`. |
-| `AvrEeprom` | `AVR8Sharp.Core.Peripherals` | EEPROM peripheral — `Backend.Data[]`. |
-| `AvrAdc` | `AVR8Sharp.Core.Peripherals` | ADC peripheral — `ChannelValues[]`. |
-| `AvrSpi` | `AVR8Sharp.Core.Peripherals` | SPI peripheral — `OnTransfer`. |
-| `AvrTwi` | `AVR8Sharp.Core.Peripherals` | TWI (I²C) peripheral — master mode. |
+| `GpioPort` | `AVR8Sharp.Core.Peripherals` | GPIO port — `SetPin`, `GetPinState`, listeners. |
+| `UsartPeripheral` | `AVR8Sharp.Core.Peripherals` | USART peripheral — `OnByteTransmit`, `WriteByte`. |
+| `TimerPeripheral` | `AVR8Sharp.Core.Peripherals` | Timer peripheral — `OnOutputCompareMatch`. |
+| `EepromPeripheral` | `AVR8Sharp.Core.Peripherals` | EEPROM peripheral — `Backend.Data[]`. |
+| `AdcPeripheral` | `AVR8Sharp.Core.Peripherals` | ADC peripheral — `ChannelValues[]`. |
+| `SpiPeripheral` | `AVR8Sharp.Core.Peripherals` | SPI peripheral — `OnTransfer`. |
+| `TwiPeripheral` | `AVR8Sharp.Core.Peripherals` | TWI (I²C) peripheral — master mode. |
 | `LutDecoder` / `NativeLutDecoder` | `AVR8Sharp.Core.Decoders` | Instruction decoders (delegate vs. `delegate*`). |
 
 ## Instruction decoders

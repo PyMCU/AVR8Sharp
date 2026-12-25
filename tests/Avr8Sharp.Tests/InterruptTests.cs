@@ -4,7 +4,7 @@ using Avr8Sharp.Tests.Utils;
 namespace Avr8Sharp.Tests;
 
 [TestFixture]
-public class Interrupt : AvrTestBase
+public class InterruptTests : AvrTestBase
 {
 	protected override int FlashByteCount => 0x80000;
 
@@ -20,7 +20,7 @@ public class Interrupt : AvrTestBase
 		Cpu.Mmio.Data[93] = 0x80; // SP <- 0x80
 		Cpu.Mmio.Data[95] = 0b10000001; // SREG <- I------C
 
-		AvrInterrupt.DoAvrInterrupt (Cpu, 5);
+		Interrupt.DoInterrupt (Cpu, 5);
 
 		Assert.Multiple(() =>
 		{
@@ -43,7 +43,7 @@ public class Interrupt : AvrTestBase
 		Cpu.Mmio.Data[93] = 0x80; // SP <- 0x80
 		Cpu.Mmio.Data[95] = 0b10000001; // SREG <- I------C
 
-		AvrInterrupt.DoAvrInterrupt (Cpu, 5);
+		Interrupt.DoInterrupt (Cpu, 5);
 
 		Assert.Multiple(() =>
 		{
@@ -57,18 +57,18 @@ public class Interrupt : AvrTestBase
 		});
 	}
 
-	[Test(Description = "Interrupt latency must be exactly 3 cycles from DoAvrInterrupt (4 total incl. executing instruction)")]
+	[Test(Description = "Interrupt latency must be exactly 3 cycles from DoInterrupt (4 total incl. executing instruction)")]
 	public void InterruptLatency_ThreeCycles ()
 	{
 		// AVR spec: after a pending interrupt is recognized, the current instruction
 		// finishes (1 cycle), then the PC is pushed onto the stack (2 cycles),
 		// then the vector address is fetched (1 cycle) = 4 cycles total.
-		// DoAvrInterrupt is called *after* the instruction cycle, so it must add exactly 3.
+		// DoInterrupt is called *after* the instruction cycle, so it must add exactly 3.
 		Cpu.Mmio.Data[93] = 0x80;
 		Cpu.Mmio.Data[95] = 0b10000001; // I flag + C flag
 
 		var cyclesBefore = Cpu.Cycles;
-		AvrInterrupt.DoAvrInterrupt(Cpu, 10);
+		Interrupt.DoInterrupt(Cpu, 10);
 		Assert.That(Cpu.Cycles - cyclesBefore, Is.EqualTo(3));
 	}
 
@@ -90,7 +90,7 @@ public class Interrupt : AvrTestBase
 		Cpu.LoadProgram(program);
 
 		uint? capturedPc = null;
-		AvrInterrupt.OnBreakpoint = pc => capturedPc = pc;
+		Interrupt.OnBreakpoint = pc => capturedPc = pc;
 		try
 		{
 			var decoder = new AVR8Sharp.Core.Decoders.SwitchDecoder();
@@ -99,7 +99,7 @@ public class Interrupt : AvrTestBase
 		}
 		finally
 		{
-			AvrInterrupt.OnBreakpoint = null;
+			Interrupt.OnBreakpoint = null;
 		}
 	}
 
@@ -110,7 +110,7 @@ public class Interrupt : AvrTestBase
 		Cpu.LoadProgram(program);
 
 		uint? capturedPc = null;
-		AvrInterrupt.OnBreakpoint = pc => capturedPc = pc;
+		Interrupt.OnBreakpoint = pc => capturedPc = pc;
 		try
 		{
 			var decoder = new AVR8Sharp.Core.Decoders.LutDecoder();
@@ -119,7 +119,7 @@ public class Interrupt : AvrTestBase
 		}
 		finally
 		{
-			AvrInterrupt.OnBreakpoint = null;
+			Interrupt.OnBreakpoint = null;
 		}
 	}
 
@@ -130,7 +130,7 @@ public class Interrupt : AvrTestBase
 		Cpu.LoadProgram(program);
 
 		uint? capturedPc = null;
-		AvrInterrupt.OnBreakpoint = pc => capturedPc = pc;
+		Interrupt.OnBreakpoint = pc => capturedPc = pc;
 		try
 		{
 			var decoder = new AVR8Sharp.Core.Decoders.NativeLutDecoder();
@@ -139,7 +139,7 @@ public class Interrupt : AvrTestBase
 		}
 		finally
 		{
-			AvrInterrupt.OnBreakpoint = null;
+			Interrupt.OnBreakpoint = null;
 		}
 	}
 
@@ -148,7 +148,7 @@ public class Interrupt : AvrTestBase
 	{
 		var program = new ushort[] { 0x9598 };
 		Cpu.LoadProgram(program);
-		AvrInterrupt.OnBreakpoint = null;
+		Interrupt.OnBreakpoint = null;
 
 		Assert.DoesNotThrow(() =>
 		{
@@ -167,7 +167,7 @@ public class Interrupt : AvrTestBase
 		Cpu.Mmio.Data[0x53] = 0b0000_0010; // SM0=1, SM1=0 → sleep mode bits = 0b001 = 1
 
 		byte? capturedMode = null;
-		AvrInterrupt.OnSleep = mode => capturedMode = mode;
+		Interrupt.OnSleep = mode => capturedMode = mode;
 		try
 		{
 			var decoder = new AVR8Sharp.Core.Decoders.SwitchDecoder();
@@ -177,7 +177,7 @@ public class Interrupt : AvrTestBase
 		}
 		finally
 		{
-			AvrInterrupt.OnSleep = null;
+			Interrupt.OnSleep = null;
 		}
 	}
 
@@ -189,7 +189,7 @@ public class Interrupt : AvrTestBase
 		Cpu.Mmio.Data[0x53] = 0b0000_0100; // SM1=1, SM0=0 → sleep mode bits = 0b010 = 2
 
 		byte? capturedMode = null;
-		AvrInterrupt.OnSleep = mode => capturedMode = mode;
+		Interrupt.OnSleep = mode => capturedMode = mode;
 		try
 		{
 			var decoder = new AVR8Sharp.Core.Decoders.LutDecoder();
@@ -199,7 +199,7 @@ public class Interrupt : AvrTestBase
 		}
 		finally
 		{
-			AvrInterrupt.OnSleep = null;
+			Interrupt.OnSleep = null;
 		}
 	}
 
@@ -211,7 +211,7 @@ public class Interrupt : AvrTestBase
 		Cpu.Mmio.Data[0x53] = 0b0000_0110; // SM1=1, SM0=1 → sleep mode bits = 0b011 = 3
 
 		byte? capturedMode = null;
-		AvrInterrupt.OnSleep = mode => capturedMode = mode;
+		Interrupt.OnSleep = mode => capturedMode = mode;
 		try
 		{
 			var decoder = new AVR8Sharp.Core.Decoders.NativeLutDecoder();
@@ -221,7 +221,7 @@ public class Interrupt : AvrTestBase
 		}
 		finally
 		{
-			AvrInterrupt.OnSleep = null;
+			Interrupt.OnSleep = null;
 		}
 	}
 
@@ -230,7 +230,7 @@ public class Interrupt : AvrTestBase
 	{
 		var program = new ushort[] { 0x9588 };
 		Cpu.LoadProgram(program);
-		AvrInterrupt.OnSleep = null;
+		Interrupt.OnSleep = null;
 
 		Assert.DoesNotThrow(() =>
 		{

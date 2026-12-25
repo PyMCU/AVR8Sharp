@@ -26,9 +26,9 @@ public class LowLevelSamples
         // Build a simulation sized for ATmega328P flash/SRAM.
         var sim = AvrTestSimulation.Create(flashSize: 0x8000, sramBytes: 2048)
             .WithFrequency(16_000_000)
-            .AddGpio(AvrIoPort.PortBConfig, out var portB)
-            .AddTimer(AvrTimer.Timer0Config)
-            .AddTimer(AvrTimer.Timer1Config);
+            .AddGpio(GpioPort.PortBConfig, out var portB)
+            .AddTimer(TimerPeripheral.Timer0Config)
+            .AddTimer(TimerPeripheral.Timer1Config);
 
         sim.WithAsm(@"
             ldi r16, 0xFF
@@ -121,7 +121,7 @@ public class LowLevelSamples
     /// an external stimulus test (a button, an echo pin, a bit-banged sensor reply) is built
     /// from. Mirrors what a real firmware's <c>pulseio.PulseIn</c> would capture on the pin.
     /// <para>
-    /// <see cref="AvrIoPort.GetPinState"/> reports what the chip itself is driving (its DDR/PORT
+    /// <see cref="GpioPort.GetPinState"/> reports what the chip itself is driving (its DDR/PORT
     /// configuration), not an externally injected level, so reading the pulse back — the way
     /// firmware reads its own PIN register — goes through <see cref="Cpu.ReadData"/> instead.
     /// </para>
@@ -134,7 +134,7 @@ public class LowLevelSamples
 
         var sim = AvrTestSimulation.Create()
             .WithFrequency(16_000_000)
-            .AddGpio(AvrIoPort.PortDConfig, out var portD);
+            .AddGpio(GpioPort.PortDConfig, out var portD);
 
         // PD2 stays at its reset default (input, no pull-up): driving it is uncontested.
         portD.SetPinValue(2, true);
@@ -161,13 +161,13 @@ public class LowLevelSamples
     {
         var sim = AvrTestSimulation.Create(flashSize: 0x8000, sramBytes: 2048)
             .WithFrequency(16_000_000)
-            .AddGpio(AvrIoPort.PortBConfig, out _)
-            .AddGpio(AvrIoPort.PortCConfig, out _)
-            .AddGpio(AvrIoPort.PortDConfig, out _)
-            .AddTimer(AvrTimer.Timer0Config)
-            .AddTimer(AvrTimer.Timer1Config)
-            .AddTimer(AvrTimer.Timer2Config)
-            .AddUsart(AvrUsart.Usart0Config, out var serial);
+            .AddGpio(GpioPort.PortBConfig, out _)
+            .AddGpio(GpioPort.PortCConfig, out _)
+            .AddGpio(GpioPort.PortDConfig, out _)
+            .AddTimer(TimerPeripheral.Timer0Config)
+            .AddTimer(TimerPeripheral.Timer1Config)
+            .AddTimer(TimerPeripheral.Timer2Config)
+            .AddUsart(UsartPeripheral.Usart0Config, out var serial);
 
         var path = Path.Combine(TestContext.CurrentContext.TestDirectory, "Firmware", "serial_hello.hex");
         sim.WithHex(File.ReadAllText(path));    // TODO: sim.WithHex(File.ReadAllText("firmware/hello.hex"))
@@ -175,5 +175,22 @@ public class LowLevelSamples
         sim.RunMilliseconds(100);
 
         serial.Should().Contain("Hello");
+    }
+
+    /// <summary>
+    /// A PC that leaves flash is reported with the crash diagnostic, both by the batched
+    /// cycle loop and by the single-instruction step.
+    /// </summary>
+    [Test]
+    public void PcOutOfFlash_ReportsTheCrashDiagnostic()
+    {
+        var sim = AvrTestSimulation.Create().WithAsm("nop");
+        sim.Cpu.Pc = (uint)sim.Cpu.ProgramMemory.Length;
+
+        var ex = Assert.Throws<InvalidOperationException>(() => sim.RunCycles(10))!;
+        Assert.That(ex.Message, Does.Contain("is out of flash"));
+
+        ex = Assert.Throws<InvalidOperationException>(() => sim.RunInstructions(1))!;
+        Assert.That(ex.Message, Does.Contain("is out of flash"));
     }
 }

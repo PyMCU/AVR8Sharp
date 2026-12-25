@@ -45,15 +45,15 @@ void loop() {
 }
 ";
 	private const int FLASH_SIZE = 0x8000;
-	private static AvrExternalInterrupt INT0 = new AvrExternalInterrupt (eicr: 0x55, iscOffset: 0, eimsk: 0x5b, eifr: 0x5a, index: 6, interrupt: 1);
-	private static AvrPortConfig attinyPortB = new AvrPortConfig (
+	private static ExternalInterrupt INT0 = new ExternalInterrupt (eicr: 0x55, iscOffset: 0, eimsk: 0x5b, eifr: 0x5a, index: 6, interrupt: 1);
+	private static GpioPortConfig attinyPortB = new GpioPortConfig (
 		pin: 0x36, 
 		ddr: 0x37, 
 		port: 0x38, 
-		pinChange: new AvrPinChangeInterrupt (pcie: 5, pcicr: 0x5b, pcifr: 0x5a, pcmsk: 0x35, pinChangeInterrupt: 2, mask: 0x3f, offset: 0),
+		pinChange: new PinChangeInterrupt (pcie: 5, pcicr: 0x5b, pcifr: 0x5a, pcmsk: 0x35, pinChangeInterrupt: 2, mask: 0x3f, offset: 0),
 		externalInterrupts: new [] { null, null, INT0, }
 	);
-	private static AvrTimerConfig attinyTimer0 = new AvrTimerConfig (
+	private static TimerConfig attinyTimer0 = new TimerConfig (
 		bits: 8,
 		captureInterrupt: 0,
 		tccra: 0x4a,
@@ -78,7 +78,7 @@ void loop() {
 		comparatorPinC: 0,
 		externalClockPort: attinyPortB.PORT,
 		externalClockPin: 2,
-		dividers: AvrTimer.Timer0Config.Dividers,
+		dividers: TimerPeripheral.Timer0Config.Dividers,
 			
 		// TIFR bits
 		tov: 2,
@@ -116,13 +116,13 @@ void loop() {
 		var runner = AvrBuilder.Create ()
 			.SetSpeed (16_000_000)
 			.SetHex (hex)
-			.AddGpioPort (AvrIoPort.PortBConfig, out var portB)
-			.AddGpioPort (AvrIoPort.PortCConfig, out _)
-			.AddGpioPort (AvrIoPort.PortDConfig, out _)
-			.AddUsart (AvrUsart.Usart0Config, out var usart)
-			.AddTimer (AvrTimer.Timer0Config, out _)
-			.AddTimer (AvrTimer.Timer1Config, out _)
-			.AddTimer (AvrTimer.Timer2Config, out _)
+			.AddGpioPort (GpioPort.PortBConfig, out var portB)
+			.AddGpioPort (GpioPort.PortCConfig, out _)
+			.AddGpioPort (GpioPort.PortDConfig, out _)
+			.AddUsart (UsartPeripheral.Usart0Config, out var usart)
+			.AddTimer (TimerPeripheral.Timer0Config, out _)
+			.AddTimer (TimerPeripheral.Timer1Config, out _)
+			.AddTimer (TimerPeripheral.Timer2Config, out _)
 			.UseSwitchDecoder()
 			.Build ();
 		

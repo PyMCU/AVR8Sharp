@@ -26,11 +26,11 @@ public class Spi : AvrTestBase
 	const int SPIF = 0x80;
 	const int SPI2X = 1;
 
-	private AvrSpi _spi;
+	private SpiPeripheral _spi;
 
 	protected override void SetupPeripherals()
 	{
-		_spi = new AvrSpi (Cpu, AvrSpi.SpiConfig, FREQ_16MHZ);
+		_spi = new SpiPeripheral (Cpu, SpiPeripheral.SpiConfig, FREQ_16MHZ);
 	}
 
 	[Test (Description = "Should correctly calculate the frequency based on SPCR/SPST values")]
@@ -246,11 +246,11 @@ public class Spi : AvrTestBase
 		const int SPIE = 0x80;
 		const int SPIF = 0x80;
 
-		private AvrSpi _spi;
+		private SpiPeripheral _spi;
 
 		protected override void SetupPeripherals()
 		{
-			_spi = new AvrSpi (Cpu, AvrSpi.SpiConfig, FREQ_16MHZ);
+			_spi = new SpiPeripheral (Cpu, SpiPeripheral.SpiConfig, FREQ_16MHZ);
 		}
 
 		[Test (Description = "Slave mode: SimulateIncomingMasterByte stores byte in SPDR and sets SPIF")]

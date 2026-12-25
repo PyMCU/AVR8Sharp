@@ -12,11 +12,11 @@ public class Clock : AvrTestBase
 	// Register bit names
 	const int CLKPCE = 128;
 
-	private AvrClock _clock;
+	private ClockPeripheral _clock;
 
 	protected override void SetupPeripherals()
 	{
-		_clock = new AvrClock (Cpu, 16_000_000, AvrClock.ClockConfig);
+		_clock = new ClockPeripheral (Cpu, 16_000_000, ClockPeripheral.ClockConfig);
 	}
 
 	[Test (Description = "Should set the prescaler when double-writing CLKPC")]

@@ -3,7 +3,7 @@ using ADCMuxConfiguration = System.Collections.Generic.Dictionary<int, AVR8Sharp
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrAdc
+public class AdcPeripheral
 {
     public static ADCMuxConfiguration Atmega328Channels { get; } = new ADCMuxConfiguration
     {
@@ -41,7 +41,7 @@ public class AvrAdc
     }
 
     /// <summary>ATmega2560 ADC: same register block as the ATmega328P, 16 channels, ADC vector 29.</summary>
-    public static readonly AvrAdcConfig Atmega2560AdcConfig = new AvrAdcConfig(
+    public static readonly AdcConfig Atmega2560AdcConfig = new AdcConfig(
         admux: 0x7c,
         adcsra: 0x7a,
         adcsrb: 0x7b,
@@ -63,7 +63,7 @@ public class AvrAdc
 
     public static readonly AdcMuxInput FallbackMuxInput = new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 0);
 
-    public static readonly AvrAdcConfig AdcConfig = new AvrAdcConfig(
+    public static readonly AdcConfig AdcConfig = new AdcConfig(
         admux: 0x7c,
         adcsra: 0x7a,
         adcsrb: 0x7b,
@@ -102,8 +102,8 @@ public class AvrAdc
     readonly Cpu _cpu;
     bool _converting = false;
     int _conversionCycles = 25;
-    readonly AvrAdcConfig _config;
-    readonly AvrInterruptConfig _adc;
+    readonly AdcConfig _config;
+    readonly InterruptConfig _adc;
     readonly double avcc = 5.0;
     readonly double aref = 5.0;
     
@@ -189,11 +189,11 @@ public class AvrAdc
     /// </summary>
     public double TemperatureVoltage { get; set; } = 0.378125;
 
-    public AvrAdc(Cpu cpu, AvrAdcConfig config)
+    public AdcPeripheral(Cpu cpu, AdcConfig config)
     {
         _cpu = cpu;
         _config = config;
-        _adc = new AvrInterruptConfig(
+        _adc = new InterruptConfig(
             address: _config.AdcInterrupt,
             flagRegister: _config.ADCSRA,
             flagMask: ADIF,
@@ -408,7 +408,7 @@ public class AdcMuxInput(
     public readonly int Gain = gain;
 }
 
-public class AvrAdcConfig(
+public class AdcConfig(
     byte admux,
     byte adcsra,
     byte adcsrb,

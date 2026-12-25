@@ -30,13 +30,13 @@ public class Usi : AvrTestBase
     const int DATA_PIN = 0; // bit 0 = SDA
     const int CLOCK_PIN = 2; // bit 2 = SCL
 
-    private AvrIoPort _portB;
-    private AvrUsi _usi;
+    private GpioPort _portB;
+    private UsiPeripheral _usi;
 
     protected override void SetupPeripherals()
     {
-        _portB = new AvrIoPort(Cpu, AvrIoPort.PortBConfig);
-        _usi = new AvrUsi(Cpu, _portB, (int)AvrIoPort.PortBConfig.PIN,
+        _portB = new GpioPort(Cpu, GpioPort.PortBConfig);
+        _usi = new UsiPeripheral(Cpu, _portB, (int)GpioPort.PortBConfig.PIN,
             dataPin: DATA_PIN, clockPin: CLOCK_PIN);
     }
 

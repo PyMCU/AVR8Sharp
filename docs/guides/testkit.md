@@ -22,9 +22,9 @@ using Avr8Sharp.TestKit;
 var sim = AvrTestSimulation.Create(flashSize: 0x8000, sramBytes: 2048)
     .WithFrequency(16_000_000)
     .WithHex(File.ReadAllText("firmware.hex"))
-    .AddGpio(AvrIoPort.PortBConfig, out var portB)
-    .AddUsart(AvrUsart.Usart0Config, out var serial)
-    .AddTimer(AvrTimer.Timer0Config);
+    .AddGpio(GpioPort.PortBConfig, out var portB)
+    .AddUsart(UsartPeripheral.Usart0Config, out var serial)
+    .AddTimer(TimerPeripheral.Timer0Config);
 ```
 
 ## Running the simulation
@@ -135,7 +135,7 @@ on the next ADC conversion:
 ```csharp
 var uno = new ArduinoUnoSimulation()
     .WithHex(hex)
-    .AddAdc(AvrAdc.AdcConfig, out var adc);
+    .AddAdc(AdcPeripheral.AdcConfig, out var adc);
 
 // 2500 mV on A0 → mid-scale (512 counts at 10-bit / 5 V reference)
 adc.ChannelValues[0] = 2500;
@@ -159,7 +159,7 @@ to the firmware, hook the TWI events:
 ```csharp
 var uno = new ArduinoUnoSimulation()
     .WithHex(hex)
-    .AddTwi(AvrTwi.TwiConfig, out var twi);
+    .AddTwi(TwiPeripheral.TwiConfig, out var twi);
 
 // Respond to address 0x48 (a temperature sensor) with two bytes
 twi.EventHandler = (eventType, data) =>

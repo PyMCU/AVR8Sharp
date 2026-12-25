@@ -2,7 +2,7 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
-public class AvrSpi
+public class SpiPeripheral
 {
 	const int SPCR_SPIE = 0x80; // SPI Interrupt Enable
 	const int SPCR_SPE = 0x40; // SPI Enable
@@ -20,7 +20,7 @@ public class AvrSpi
 	
 	const byte BitsPerByte = 8;
 	
-	public static readonly AvrSpiConfig SpiConfig = new AvrSpiConfig {
+	public static readonly SpiConfig SpiConfig = new SpiConfig {
 		SpiInterrupt = 0x22,
 		
 		SPCR = 0x4c,
@@ -29,13 +29,16 @@ public class AvrSpi
 	};
 	
 	readonly Cpu _cpu;
-	readonly AvrSpiConfig _config;
+	readonly SpiConfig _config;
 	readonly uint _freqHz;
 	
 	bool _transmissionActive = false;
 	byte _shiftRegister = 0;
+	// One completion callback per received byte value (CompleteTransfer only uses the low byte),
+	// created on first use: a queued transfer keeps its own value without a closure per byte.
+	readonly Action?[] _completeTransferActions = new Action?[256];
 
-	readonly AvrInterruptConfig _spi;
+	readonly InterruptConfig _spi;
 
 	public Func<byte, int> OnTransfer { get; set; }
 	public Action<byte> OnByte { get; set; }
@@ -86,13 +89,13 @@ public class AvrSpi
 		}
 	}
 
-	public AvrSpi (Cpu cpu, AvrSpiConfig config, uint freqHz)
+	public SpiPeripheral (Cpu cpu, SpiConfig config, uint freqHz)
 	{
 		_cpu = cpu;
 		_config = config;
 		_freqHz = freqHz;
 		
-		_spi = new AvrInterruptConfig (
+		_spi = new InterruptConfig (
 			address: _config.SpiInterrupt,
 			flagRegister: _config.SPSR,
 			flagMask: SPSR_SPIF,
@@ -102,7 +105,7 @@ public class AvrSpi
 		
 		OnByte = value => {
 			var valueIn = OnTransfer?.Invoke(value) ?? 0;
-			_cpu.AddClockEvent (() => CompleteTransfer (valueIn), TransferCycles);
+			_cpu.AddClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), TransferCycles);
 		};
 		
 		OnTransfer = _ => 0;
@@ -141,6 +144,8 @@ public class AvrSpi
 		});
 	}
 
+	Action CaptureTransfer (int receivedByte) => () => CompleteTransfer (receivedByte);
+
 	public void CompleteTransfer (int receivedByte)
 	{
 		// Two-stage model: shift register receives bits during transfer,
@@ -168,7 +173,7 @@ public class AvrSpi
 	}
 }
 
-public class AvrSpiConfig
+public class SpiConfig
 {
 	public byte SpiInterrupt { get; set; }
 	

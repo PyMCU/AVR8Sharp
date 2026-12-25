@@ -17,11 +17,11 @@ public class CycleBoundary : AvrTestBase
 	const int CS01 = 2;
 	const int CS00 = 1;
 
-	private AvrTimer _timer0;
+	private TimerPeripheral _timer0;
 
 	protected override void SetupPeripherals()
 	{
-		_timer0 = new AvrTimer (Cpu, AvrTimer.Timer0Config);
+		_timer0 = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
 	}
 
 	private static readonly ulong[] Boundaries = [1UL << 31, 1UL << 32];

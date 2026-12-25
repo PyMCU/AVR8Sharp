@@ -173,10 +173,10 @@ public static unsafe class Exports
         {
             var cfg = which switch
             {
-                0 => AvrIoPort.PortBConfig,
-                1 => AvrIoPort.PortCConfig,
-                2 => AvrIoPort.PortDConfig,
-                _ => (AvrPortConfig?)null,
+                0 => GpioPort.PortBConfig,
+                1 => GpioPort.PortCConfig,
+                2 => GpioPort.PortDConfig,
+                _ => (GpioPortConfig?)null,
             };
             if (cfg is null) return ErrBadIndex;
             s.Sim.AddGpio(cfg, out var port);
@@ -193,7 +193,7 @@ public static unsafe class Exports
         if (Get(h) is not { } s) return ErrBadHandle;
         try
         {
-            s.Sim.AddUsart(AvrUsart.Usart0Config, out var serial);
+            s.Sim.AddUsart(UsartPeripheral.Usart0Config, out var serial);
             s.Serials.Add(serial);
             return s.Serials.Count - 1;
         }
@@ -209,10 +209,10 @@ public static unsafe class Exports
         {
             var cfg = which switch
             {
-                0 => AvrTimer.Timer0Config,
-                1 => AvrTimer.Timer1Config,
-                2 => AvrTimer.Timer2Config,
-                _ => (AvrTimerConfig?)null,
+                0 => TimerPeripheral.Timer0Config,
+                1 => TimerPeripheral.Timer1Config,
+                2 => TimerPeripheral.Timer2Config,
+                _ => (TimerConfig?)null,
             };
             if (cfg is null) return ErrBadIndex;
             s.Sim.AddTimer(cfg, out var timer);

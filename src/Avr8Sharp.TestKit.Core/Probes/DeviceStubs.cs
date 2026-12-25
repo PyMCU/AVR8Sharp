@@ -27,7 +27,7 @@ public sealed class SpiDeviceStub
 /// (0xFF when drained). The response queue is shared across addresses, the way a scripted
 /// bench with one responder per pin would be wired.
 /// </summary>
-public sealed class TwiDeviceStub(AvrTwi twi) : ITwiEventHandler
+public sealed class TwiDeviceStub(TwiPeripheral twi) : ITwiEventHandler
 {
     /// <summary>7-bit slave addresses this device answers to.</summary>
     public readonly HashSet<byte> Addresses = new();

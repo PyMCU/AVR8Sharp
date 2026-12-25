@@ -1,33 +1,47 @@
 #nullable enable
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Avr8Sharp.Core.Memory;
 
 namespace AVR8Sharp.Core.Memory;
 
-public class MmioController
+public unsafe class MmioController
 {
     public byte[] Data { get; }
 
+    // First byte of Data, which is allocated on the Pinned Object Heap and therefore never moves.
+    // Only valid while this object (which holds Data) is reachable.
+    internal readonly byte* DataPtr;
+
     public DataView DataView { get; }
 
-    private readonly Func<ushort, byte>?[] _readHooks = new Func<ushort, byte>?[0x10000];
+    // Both hook tables cover addresses [0, Length) with Length >= _hookLimit; they grow as hooks are
+    // registered (EnsureHookCapacity) instead of always spanning the whole 64K address space.
+    private Func<ushort, byte>?[] _readHooks = [];
 
     // Each entry holds up to 4 write handlers inline — no closure allocation when chaining.
-    private readonly WriteHookChain[] _writeHookChains = new WriteHookChain[0x10000];
+    private WriteHookChain[] _writeHookChains = [];
+
+    // Highest hooked address + 1 (0 while no hook is registered). Addresses at or above it are plain
+    // memory, so ReadData/WriteData skip the hook tables for them.
+    private int _hookLimit;
 
     public MmioController(int memorySize)
     {
-        Data = new byte[memorySize];
+        Data = GC.AllocateArray<byte>(memorySize, pinned: true);
+        fixed (byte* p = Data) DataPtr = p;
         DataView = new DataView(Data);
     }
 
     public void RegisterRead(ushort address, Func<ushort, byte> hook)
     {
+        EnsureHookCapacity(address);
         _readHooks[address] = hook;
     }
 
     public void RegisterWrite(ushort address, Func<byte, byte, ushort, byte, bool> hook)
     {
+        EnsureHookCapacity(address);
         ref var chain = ref _writeHookChains[address];
         switch (chain.Count)
         {
@@ -40,9 +54,23 @@ public class MmioController
         chain.Count++;
     }
 
+    // Raises _hookLimit to cover address, growing both tables first when it lies beyond them.
+    private void EnsureHookCapacity(ushort address)
+    {
+        if (address < _hookLimit) return;
+        if (address >= _readHooks.Length)
+        {
+            var size = Math.Max(0x100, (int)BitOperations.RoundUpToPowerOf2(address + 1u));
+            Array.Resize(ref _writeHookChains, size);
+            Array.Resize(ref _readHooks, size);
+        }
+        _hookLimit = address + 1;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public byte ReadData(ushort address)
     {
+        if (address >= _hookLimit) return Data[address];
         var hook = _readHooks[address];
         return hook == null ? Data[address] : hook(address);
     }
@@ -50,19 +78,35 @@ public class MmioController
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteData(ushort address, byte value, byte mask = 0xff)
     {
+        if (address >= _hookLimit)
+        {
+            Data[address] = (byte)((Data[address] & ~mask) | (value & mask));
+            return;
+        }
+        WriteHooked(address, value, mask);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void WriteHooked(ushort address, byte value, byte mask)
+    {
         ref var chain = ref _writeHookChains[address];
         var oldValue = Data[address];
 
         if (chain.Count > 0)
         {
             // Run all registered handlers; the write is vetoed if any returns true.
+            // The chain is looked up again after each call: a handler may register a hook,
+            // which can replace the table.
             var vetoed = chain.H0!(value, oldValue, address, mask);
+            chain = ref _writeHookChains[address];
             if (chain.Count > 1)
             {
                 vetoed |= chain.H1!(value, oldValue, address, mask);
+                chain = ref _writeHookChains[address];
                 if (chain.Count > 2)
                 {
                     vetoed |= chain.H2!(value, oldValue, address, mask);
+                    chain = ref _writeHookChains[address];
                     if (chain.Count > 3)
                         vetoed |= chain.H3!(value, oldValue, address, mask);
                 }

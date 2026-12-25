@@ -86,7 +86,7 @@ public class InstructionCycles : AvrTestBase
 ").Compile();
 
         Cpu.LoadProgram(program.Program);
-        var portD = new AvrIoPort(Cpu, AvrIoPort.PortDConfig);
+        var portD = new GpioPort(Cpu, GpioPort.PortDConfig);
         var runner = new TestProgramRunner(Cpu);
 
         runner.RunToAddress(program.Labels["loop"]);
