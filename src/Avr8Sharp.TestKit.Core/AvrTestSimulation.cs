@@ -40,7 +40,7 @@ public class AvrTestSimulation
 
     public AvrCpu Cpu => Runner.Cpu;
 
-    private LutDecoder _decoder;
+    private NativeLutDecoder _decoder;
 
     private AvrClock? _clock;
 
@@ -99,7 +99,7 @@ public class AvrTestSimulation
     protected AvrTestSimulation(int flashSize, int sramBytes)
     {
         Runner = new AvrRunner(new byte[flashSize], sramBytes);
-        _decoder = new LutDecoder();
+        _decoder = new NativeLutDecoder();
     }
 
     /// <summary>Creates a new blank simulation with the given flash and SRAM sizes.</summary>
@@ -290,15 +290,45 @@ public class AvrTestSimulation
             _decoder.Decode(Runner.Cpu);
             Runner.Cpu.Tick();
         }
-        catch (IndexOutOfRangeException)
+        catch (IndexOutOfRangeException) when (OutOfFlashCrash() is { } crash)
         {
-            var pc = Runner.Cpu.Pc;
-            if (pc < Runner.Cpu.ProgramMemory.Length) throw;
-            var flash = Runner.Cpu.ProgramMemory.Length * 2;
-            throw new InvalidOperationException(
-                $"Simulation crashed: PC=0x{pc:X4} (byte addr 0x{pc * 2:X5}) is out of flash " +
-                $"(flash={flash} bytes, 0x{flash:X}). " +
-                $"Cycles={Runner.Cpu.Cycles}, SREG=0x{Runner.Cpu.Sreg:X2}, SP=0x{Runner.Cpu.Sp:X4}.");
+            throw crash;
+        }
+    }
+
+    /// <summary>
+    /// The diagnostic for an <see cref="IndexOutOfRangeException"/> raised with PC out of
+    /// flash, or <c>null</c> when PC is in range and the exception is something else.
+    /// </summary>
+    private InvalidOperationException? OutOfFlashCrash()
+    {
+        var pc = Runner.Cpu.Pc;
+        if (pc < Runner.Cpu.ProgramMemory.Length) return null;
+        var flash = Runner.Cpu.ProgramMemory.Length * 2;
+        return new InvalidOperationException(
+            $"Simulation crashed: PC=0x{pc:X4} (byte addr 0x{pc * 2:X5}) is out of flash " +
+            $"(flash={flash} bytes, 0x{flash:X}). " +
+            $"Cycles={Runner.Cpu.Cycles}, SREG=0x{Runner.Cpu.Sreg:X2}, SP=0x{Runner.Cpu.Sp:X4}.");
+    }
+
+    /// <summary>
+    /// <see cref="Step()"/> repeated until the cycle counter reaches <paramref name="target"/>,
+    /// with one try/catch around the loop instead of one per instruction.
+    /// </summary>
+    private void StepUntilCycle(long target)
+    {
+        var cpu = Runner.Cpu;
+        try
+        {
+            while ((long)cpu.Cycles < target)
+            {
+                _decoder.Decode(cpu);
+                cpu.Tick();
+            }
+        }
+        catch (IndexOutOfRangeException) when (OutOfFlashCrash() is { } crash)
+        {
+            throw crash;
         }
     }
 
@@ -310,8 +340,7 @@ public class AvrTestSimulation
     {
         var target = (long)Runner.Cpu.Cycles + cycles;
         if (!_counting)
-            while ((long)Runner.Cpu.Cycles < target)
-                Step();
+            StepUntilCycle(target);
         else
             while ((long)Runner.Cpu.Cycles < target)
                 StepCounted();
@@ -560,15 +589,9 @@ public class AvrTestSimulation
             _countingDecoder.Decode(Runner.Cpu);
             Runner.Cpu.Tick();
         }
-        catch (IndexOutOfRangeException)
+        catch (IndexOutOfRangeException) when (OutOfFlashCrash() is { } crash)
         {
-            var pc = Runner.Cpu.Pc;
-            if (pc < Runner.Cpu.ProgramMemory.Length) throw;
-            var flash = Runner.Cpu.ProgramMemory.Length * 2;
-            throw new InvalidOperationException(
-                $"Simulation crashed: PC=0x{pc:X4} (byte addr 0x{pc * 2:X5}) is out of flash " +
-                $"(flash={flash} bytes, 0x{flash:X}). " +
-                $"Cycles={Runner.Cpu.Cycles}, SREG=0x{Runner.Cpu.Sreg:X2}, SP=0x{Runner.Cpu.Sp:X4}.");
+            throw crash;
         }
     }
 
@@ -585,15 +608,9 @@ public class AvrTestSimulation
             decoder.Decode(Runner.Cpu);
             Runner.Cpu.Tick();
         }
-        catch (IndexOutOfRangeException)
+        catch (IndexOutOfRangeException) when (OutOfFlashCrash() is { } crash)
         {
-            var pc = Runner.Cpu.Pc;
-            if (pc < Runner.Cpu.ProgramMemory.Length) throw;
-            var flash = Runner.Cpu.ProgramMemory.Length * 2;
-            throw new InvalidOperationException(
-                $"Simulation crashed: PC=0x{pc:X4} (byte addr 0x{pc * 2:X5}) is out of flash " +
-                $"(flash={flash} bytes, 0x{flash:X}). " +
-                $"Cycles={Runner.Cpu.Cycles}, SREG=0x{Runner.Cpu.Sreg:X2}, SP=0x{Runner.Cpu.Sp:X4}.");
+            throw crash;
         }
     }
 

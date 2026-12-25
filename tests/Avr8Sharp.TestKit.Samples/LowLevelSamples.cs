@@ -176,4 +176,21 @@ public class LowLevelSamples
 
         serial.Should().Contain("Hello");
     }
+
+    /// <summary>
+    /// A PC that leaves flash is reported with the crash diagnostic, both by the batched
+    /// cycle loop and by the single-instruction step.
+    /// </summary>
+    [Test]
+    public void PcOutOfFlash_ReportsTheCrashDiagnostic()
+    {
+        var sim = AvrTestSimulation.Create().WithAsm("nop");
+        sim.Cpu.Pc = (uint)sim.Cpu.ProgramMemory.Length;
+
+        var ex = Assert.Throws<InvalidOperationException>(() => sim.RunCycles(10))!;
+        Assert.That(ex.Message, Does.Contain("is out of flash"));
+
+        ex = Assert.Throws<InvalidOperationException>(() => sim.RunInstructions(1))!;
+        Assert.That(ex.Message, Does.Contain("is out of flash"));
+    }
 }
