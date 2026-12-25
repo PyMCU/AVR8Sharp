@@ -815,6 +815,7 @@ public class TimerPeripheral
         _ocrC = 0;
         _nextOcrC = 0;
         _icr = 0;
+        UpdateCachedTop();
         _tcnt = 0;
         _tcntNext = 0;
         _tcntUpdated = false;
@@ -1099,9 +1100,8 @@ public class TimerPeripheral
         int val = _tcnt, next;
         if (_timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect)
         {
-            // PhasePwmCount() reads the cached TOP for one clock and TOP for several: they
-            // differ after Reset(). At BOTTOM it either holds (TOP = 0) or underflows.
-            if (_cachedTop != TOP || val == 0 && (_cachedTop == 0 || !_countingUp)) return 0;
+            // At BOTTOM it either holds (TOP = 0) or underflows.
+            if (val == 0 && (_cachedTop == 0 || !_countingUp)) return 0;
             if (!_countingUp)
             {
                 next = 0;
@@ -1180,7 +1180,7 @@ public class TimerPeripheral
         {
             if (_countingUp)
             {
-                value++;
+                value = (ushort)((value + 1) & _max);
                 if (value == _cachedTop && !_tcntUpdated)
                 {
                     _countingUp = false;
@@ -1195,7 +1195,7 @@ public class TimerPeripheral
             }
             else
             {
-                value--;
+                value = (ushort)((value - 1) & _max);
                 if (value == 0 && !_tcntUpdated)
                 {
                     _countingUp = true;
@@ -1224,8 +1224,8 @@ public class TimerPeripheral
         {
             if (_countingUp)
             {
-                value++;
-                if (value == TOP && !_tcntUpdated)
+                value = (ushort)((value + 1) & _max);
+                if (value == _cachedTop && !_tcntUpdated)
                 {
                     _countingUp = false;
                     if (_ocrUpdateMode == OcrUpdateMode.Top)
@@ -1239,7 +1239,7 @@ public class TimerPeripheral
             }
             else
             {
-                value--;
+                value = (ushort)((value - 1) & _max);
                 if (value == 0 && !_tcntUpdated)
                 {
                     _countingUp = true;
