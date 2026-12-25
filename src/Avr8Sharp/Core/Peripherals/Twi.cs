@@ -91,9 +91,8 @@ public class TwiPeripheral
     private Action? _applyStart, _applyStop, _applyConnect, _applyWrite, _applyRead;
     private bool _completionAck;
     private byte _completionData;
-    // TWCR/TWDR of the bus event queued as _dispatchAction. _dispatchQueued is set until that
-    // event runs. A CPU reset that drops the event leaves it set, and later events then get a
-    // closure each: a reset handler must not clear it, an earlier one may just have queued the event.
+    // TWCR/TWDR of the bus event queued as _dispatchAction. _dispatchQueued is set while that
+    // event is queued; the reset handler clears it when Cpu.Reset() has dropped the event.
     private byte _dispatchTwcr;
     private byte _dispatchTwdr;
     private bool _dispatchQueued;
@@ -185,6 +184,9 @@ public class TwiPeripheral
             _deferred = null;
             _busy = false;
             _eventWireCycles = 0;
+            // Left set, every later event would get a closure. Asked, not cleared: a reset handler that
+            // ran before this one may have written TWCR and queued the event again.
+            if (_dispatchQueued) _dispatchQueued = _cpu.HasClockEvent(_dispatchAction!);
             // TWSR resets to idle (TWS = 0xF8) and TWDR to 0xFF (datasheet register summary).
             // TWAR is left at 0, which this model reads as "not a slave".
             _cpu.Mmio.Data[_config.TWSR] = STATUS_TWI_IDLE;

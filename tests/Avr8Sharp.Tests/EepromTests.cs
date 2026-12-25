@@ -404,6 +404,30 @@ public class Eeprom : AvrTestBase
 		});
 	}
 
+	[Test(Description = "A write still queued when Reset() is called directly completes with its own address and data")]
+	public void DirectResetKeepsQueuedWrite()
+	{
+		Cpu.WriteData(EEARL, 1);
+		Cpu.WriteData(EEDR, 0x11);
+		Cpu.WriteData(EECR, (byte)EEMPE);
+		Cpu.WriteData(EECR, (byte)EEPE);
+
+		_eeprom.Reset(); // not Cpu.Reset(): the completion event stays queued
+
+		Cpu.WriteData(EEARL, 2);
+		Cpu.WriteData(EEDR, 0x22);
+		Cpu.WriteData(EECR, (byte)EEMPE);
+		Cpu.WriteData(EECR, (byte)EEPE);
+		Cpu.Cycles += 100_000;
+		Cpu.Tick();
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(_backend.ReadMemory(1), Is.EqualTo(0x11));
+			Assert.That(_backend.ReadMemory(2), Is.EqualTo(0x22));
+		});
+	}
+
 	[Test(Description = "Safety: Setting EEPE more than 4 cycles after EEMPE should not trigger a write")]
 	public void EempeTimeout_ShouldFailAfterFourCycles()
 	{

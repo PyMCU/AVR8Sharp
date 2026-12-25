@@ -577,13 +577,6 @@ public class TimerPeripheral
 
         UpdateWgmConfig();
 
-        // Cpu.Reset() drops every clock event, the count event included
-        cpu.OnPeripheralReset += () =>
-        {
-            Sync();
-            _boring = 0;
-        };
-
         cpu.Mmio.RegisterRead(config.TCNT, ReadTcnt);
         cpu.Mmio.RegisterWrite(config.TCNT, WriteTcnt);
 
@@ -691,6 +684,9 @@ public class TimerPeripheral
     /// </summary>
     private void ResetFromCpu()
     {
+        // Cpu.Reset() dropped the count event with the others: no plain clocks are left to count, and
+        // Reset() must not queue the event again for them
+        _boring = 0;
         Reset();
         _countingUp = true;
         _highByteTemp = 0;

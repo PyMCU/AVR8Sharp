@@ -174,6 +174,7 @@ public class SpiPeripheral
 			// Any transfer in flight lost its completion event with the clock events
 			_transmissionActive = false;
 			_shiftRegister = 0;
+			_spsrReadWithSpif = false;
 		};
 	}
 

@@ -47,9 +47,8 @@ public class EepromPeripheral
 
     private ulong _writeEnabledCycles = 0;
     private ulong _writeCompleteCycles = 0;
-    // The write that _completeWriteAction will complete. _completionQueued is set until that
-    // event runs. A CPU reset that drops the event leaves it set, and later writes then get a
-    // closure each: a reset handler must not clear it, an earlier one may just have queued the event.
+    // The write that _completeWriteAction will complete. _completionQueued is set while that
+    // event is queued; Reset() clears it when Cpu.Reset() has dropped the event.
     private bool _pendingErase;
     private bool _pendingWrite;
     private ushort _pendingAddr;
@@ -212,6 +211,9 @@ public class EepromPeripheral
         _writeEnabledCycles = 0;
         _writeCompleteCycles = 0;
         _cpu.Mmio.Data[_config.EECR] &= unchecked((byte)~(EEPE | EEMPE));
+        // Left set, every later write would get a closure. Asked, not cleared: called directly, or after
+        // a reset handler that wrote EECR, the completion is still queued.
+        _completionQueued &= _cpu.HasClockEvent(_completeWriteAction);
     }
 }
 

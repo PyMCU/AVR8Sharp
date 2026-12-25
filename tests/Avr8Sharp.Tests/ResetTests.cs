@@ -141,6 +141,36 @@ public class Reset : AvrTestBase
 		Assert.That(Cpu.ReadData(UCSR0A) & UDRE, Is.EqualTo(UDRE));
 	}
 
+	[Test(Description = "SPI transfers again after a reset in the middle of a transfer")]
+	public void SpiTransfersAfterResetMidTransfer()
+	{
+		const int SPCR = 0x4c;
+		const int SPSR = 0x4d;
+		const int SPDR = 0x4e;
+		const int SPE = 0x40;
+		const int MSTR = 0x10;
+		const int SPIF = 0x80;
+		const int WCOL = 0x40;
+		var spi = new SpiPeripheral(Cpu, SpiPeripheral.SpiConfig, FREQ_16MHZ) { OnTransfer = b => b ^ 0xff };
+		Cpu.WriteData(SPCR, SPE | MSTR);
+		Cpu.WriteData(SPDR, 0x11);
+
+		Cpu.Reset(); // drops the completion event of that transfer
+
+		Cpu.WriteData(SPCR, SPE | MSTR);
+		Cpu.WriteData(SPDR, 0x22);
+		Cpu.Cycles += (ulong)spi.TransferCycles;
+		Cpu.Tick();
+
+		// Read past the SPSR and SPDR hooks: reading them in that order clears SPIF
+		Assert.Multiple(() =>
+		{
+			Assert.That(Cpu.Mmio.Data[SPSR] & WCOL, Is.Zero, "write collision with the dropped transfer");
+			Assert.That(Cpu.Mmio.Data[SPSR] & SPIF, Is.EqualTo(SPIF), "the new transfer completed");
+			Assert.That(Cpu.Mmio.Data[SPDR], Is.EqualTo(0xdd));
+		});
+	}
+
 	[Test(Description = "A manual reset sets EXTRF and keeps the other MCUSR flags")]
 	public void ManualResetSetsExtrf()
 	{
