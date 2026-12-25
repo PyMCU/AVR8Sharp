@@ -164,7 +164,7 @@ public class InterruptTests : AvrTestBase
 
 		Assert.DoesNotThrow(() =>
 		{
-			var decoder = new AVR8Sharp.Core.Decoders.SwitchDecoder();
+			var decoder = new AVR8Sharp.Core.Decoders.NativeLutDecoder();
 			decoder.Decode(Cpu);
 		});
 	}
@@ -246,7 +246,7 @@ public class InterruptTests : AvrTestBase
 
 		Assert.DoesNotThrow(() =>
 		{
-			var decoder = new AVR8Sharp.Core.Decoders.SwitchDecoder();
+			var decoder = new AVR8Sharp.Core.Decoders.NativeLutDecoder();
 			decoder.Decode(Cpu);
 		});
 	}

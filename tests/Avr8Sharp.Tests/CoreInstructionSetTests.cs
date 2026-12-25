@@ -90,7 +90,7 @@ public class CoreInstructionSet : AvrTestBase
         LoadProgram(["nop", instruction.Source]);
         Cpu.Mmio.DataView.SetUint16(Z, 0x100, true);
         Cpu.Mmio.Data[0x100] = 0x5a;
-        var decoder = new SwitchDecoder();
+        var decoder = new NativeLutDecoder();
         decoder.Decode(Cpu); // the NOP, so the failing PC is not trivially 0
 
         var ex = Assert.Throws<AvrUnsupportedInstructionException>(() => decoder.Decode(Cpu));
@@ -129,7 +129,7 @@ public class CoreInstructionSet : AvrTestBase
         Cpu.Core = AvrCore.Xmega;
         Cpu.Mmio.DataView.SetUint16(Z, 0x100, true);
 
-        new SwitchDecoder().Decode(Cpu);
+        new NativeLutDecoder().Decode(Cpu);
 
         Assert.Multiple(() =>
         {

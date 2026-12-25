@@ -441,7 +441,7 @@ done:   RET
 		private readonly List<(ulong Cycle, uint Vector)> _interrupts = [];
 		// How much of each log Difference() has found equal already
 		private readonly int[] _compared = new int[17];
-		private SwitchDecoder _decoder;
+		private NativeLutDecoder _decoder;
 
 		public int InterruptsTaken => _interrupts.Count;
 

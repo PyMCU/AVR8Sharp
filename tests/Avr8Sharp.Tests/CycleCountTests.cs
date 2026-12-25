@@ -1,3 +1,4 @@
+using AVR8Sharp.Core.Decoders;
 using AVR8Sharp.Core.Peripherals;
 using Avr8Sharp.Tests.Utils;
 
@@ -8,19 +9,21 @@ namespace Avr8Sharp.Tests;
 /// (AVRe+, the ATmega328P), measured against an Arduino Uno with an oscilloscope on
 /// 2026-09-14.
 /// </summary>
-[TestFixture]
-public class InstructionCycles : AvrTestBase
+[TestFixture(typeof(SwitchDecoder))]
+[TestFixture(typeof(LutDecoder))]
+[TestFixture(typeof(NativeLutDecoder))]
+public class InstructionCycles<TDecoder> : AvrTestBase where TDecoder : struct, IInstructionDecoder
 {
     protected override int FlashByteCount => 0x1000;
 
-    private AVR8Sharp.Core.Decoders.SwitchDecoder _decoder;
+    private TDecoder _decoder;
 
     private const int DDRD = 0x0a;  // I/O address, 0x2a in data space
     private const int PORTD = 0x0b; // I/O address, 0x2b in data space
 
     protected override void SetupPeripherals()
     {
-        _decoder = new AVR8Sharp.Core.Decoders.SwitchDecoder();
+        _decoder = new TDecoder();
     }
 
     [Test(Description = "CBI takes 2 cycles on the classic AVR core; 1 cycle is the reduced-core timing (issue #18)")]
