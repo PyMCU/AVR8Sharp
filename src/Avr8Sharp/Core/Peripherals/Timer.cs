@@ -924,37 +924,36 @@ public class TimerPeripheral
                 // A CPU write overrides (has priority over) all counter clear or count operations.
                 if (!_tcntUpdated) _tcnt = (ushort)newVal;
             }
-            else if (val > _cachedTop)
+            else
             {
-                var newVal = val + clocks;
-                while (newVal > _cachedTop)
+                if (val > _cachedTop && clocks > _max - val)
                 {
-                    newVal -= (_cachedTop + 1);
+                    // Above TOP no match clears the counter: it runs up to MAX and wraps (15.7.2, 16.9.3)
+                    clocks = Wrap(val, _max, clocks, _tovUpdateMode == TovUpdateMode.Max);
+                    val = 0;
                 }
 
-                Advance(newVal, val, (ulong)clocks);
-                Bottom(_tovUpdateMode == TovUpdateMode.Top || _cachedTop == _max);
-            }
-            else if (clocks > _cachedTop - val)
-            {
-                // OCRUpdateMode.Bottom only occurs in Phase Correct modes, handled by phasePwmCount().
-                // Thus we only handle TOVUpdateMode.Top or TOVUpdateMode.Max here.
-                clocks = Wrap(val, _cachedTop, clocks, _tovUpdateMode == TovUpdateMode.Top || _cachedTop == _max);
-                if (clocks <= _cachedTop)
+                if (val > _cachedTop || clocks <= _cachedTop - val)
                 {
-                    Advance(clocks, 0, (ulong)clocks);
+                    Advance(val + clocks, val, (ulong)clocks);
                 }
                 else
                 {
-                    // Whole periods more: the last wrap came after every match but those up to where the count ends
-                    var end = clocks % (_cachedTop + 1);
-                    Advance(end, 0, (ulong)clocks);
-                    if (_timerMode == TimerMode.FastPWM) BottomPins(end);
+                    // OCRUpdateMode.Bottom only occurs in Phase Correct modes, handled by phasePwmCount().
+                    // Thus we only handle TOVUpdateMode.Top or TOVUpdateMode.Max here.
+                    clocks = Wrap(val, _cachedTop, clocks, _tovUpdateMode == TovUpdateMode.Top || _cachedTop == _max);
+                    if (clocks <= _cachedTop)
+                    {
+                        Advance(clocks, 0, (ulong)clocks);
+                    }
+                    else
+                    {
+                        // Whole periods more: the last wrap came after every match but those up to where the count ends
+                        var end = clocks % (_cachedTop + 1);
+                        Advance(end, 0, (ulong)clocks);
+                        if (_timerMode == TimerMode.FastPWM) BottomPins(end);
+                    }
                 }
-            }
-            else
-            {
-                Advance(val + clocks, val, (ulong)clocks);
             }
         }
 

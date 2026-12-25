@@ -21,6 +21,7 @@ public class TimerMultiClockCount
 	private const ushort OCR0B = 0x48;
 	private const byte TOV0 = 1;
 	private const byte OCF0A = 2;
+	private const byte OCF0B = 4;
 	private const byte WGM00 = 1;
 	private const byte WGM01 = 2;
 	private const byte WGM02 = 8;
@@ -162,6 +163,138 @@ public class TimerMultiClockCount
 				reference.WriteData (TIFR0, OCF0A);
 			}
 		});
+	}
+
+	// "If the new value written to OCR0A is lower than the current value of TCNT0, the counter
+	// will miss the compare match. The counter will then have to count to its maximum value
+	// (0xFF) and wrap around starting at 0x00 before the compare match can occur", and "the TOV0
+	// Flag is set in the same timer clock cycle that the counter counts from MAX to 0x00" (15.7.2)
+	[Test]
+	public void CtcAboveTopCountsToMaxAndWraps ([Values] bool eager)
+	{
+		var wrong = new List<string> ();
+		foreach (var top in new[] { 0, 1, 9, 100 })
+		foreach (var start in new[] { top + 1, 200, 254, 255 }) {
+			if (start <= top) continue;
+			foreach (var ocrB in new[] { 3, 230 })
+			foreach (var clocksPerCount in new[] { 1, 2, 3, 5, 7, 11, 300 }) {
+				var cpu = StartAboveTop (false, top, ocrB, start, eager);
+				var model = new SingleSlopeModel { Top = top, OcrB = ocrB, Value = start, Pin = Oc0a (cpu) };
+				for (var clock = clocksPerCount; clock <= 700; clock += clocksPerCount) {
+					Step (cpu, clocksPerCount);
+					for (var i = 0; i < clocksPerCount; i++) model.Clock (false);
+					var got = (cpu.ReadData (TCNT0), cpu.Mmio.Data[TIFR0] & 7, Oc0a (cpu));
+					var expected = (model.Value, model.Flags, model.Pin);
+					if (got != expected) {
+						wrong.Add ($"TOP {top}, from {start}, OCR0B {ocrB}, {clocksPerCount} clocks per count, clock {clock}: (TCNT0, TIFR0, OC0A) {got}, expected {expected}");
+						break;
+					}
+					cpu.WriteData (TIFR0, 7);
+					model.Flags = 0;
+				}
+			}
+		}
+		Assert.That (wrong, Is.Empty, $"{wrong.Count} runs differ, first ones");
+	}
+
+	// The 16-bit timer counts "to its maximum value (0xFFFF) and wrap around starting at 0x0000"
+	// (16.9.2), and TOV1 is set as it counts from MAX to 0x0000
+	[Test]
+	public void Timer1CtcAboveTopCountsToMaxAndWraps ([Values] bool eager)
+	{
+		var cpu = new AvrCpu (new ushort[0x400]);
+		_ = new TimerPeripheral (cpu, TimerPeripheral.Timer1Config) { EagerScheduling = eager };
+		cpu.WriteData (0x89, 0); // OCR1AH
+		cpu.WriteData (0x88, 9); // OCR1A: TOP
+		cpu.WriteData (0x81, 0x09); // TCCR1B: CTC (WGM12), no prescaler
+		Step (cpu, 1);
+		cpu.WriteData (0x85, 0xff); // TCNT1H
+		cpu.WriteData (0x84, 0xf0); // TCNT1 = 0xFFF0, above TOP
+		Step (cpu, 1);
+		Step (cpu, 15);
+		Assert.Multiple (() => {
+			Assert.That (cpu.ReadData (0x84) | cpu.Mmio.Data[0x85] << 8, Is.EqualTo (0xffff), "TCNT1 15 clocks later");
+			Assert.That (cpu.Mmio.Data[0x36], Is.Zero, "TIFR1 15 clocks later");
+		});
+		Step (cpu, 11);
+		Assert.Multiple (() => {
+			Assert.That (cpu.ReadData (0x84) | cpu.Mmio.Data[0x85] << 8, Is.Zero, "TCNT1 11 clocks later: through 0, up to TOP and cleared");
+			Assert.That (cpu.Mmio.Data[0x36], Is.EqualTo (0x07), "TIFR1: TOV1 at MAX, OCF1B at 0 (OCR1B = 0), OCF1A at TOP");
+		});
+	}
+
+	// Fast PWM with TOP = OCR0A counts "until the counter value matches the TOP value" (15.7.3):
+	// above TOP it runs to MAX and wraps to BOTTOM as in CTC. TOV0 is set at TOP only (Table 15-8)
+	[Test]
+	public void FastPwmAboveTopCountsToMaxAndWraps ([Values] bool eager)
+	{
+		var wrong = new List<string> ();
+		foreach (var top in new[] { 1, 9, 100 })
+		foreach (var start in new[] { top + 1, 200, 254, 255 }) {
+			if (start <= top) continue;
+			foreach (var ocrB in new[] { 0, 230 })
+			foreach (var clocksPerCount in new[] { 1, 2, 3, 5, 7, 11, 300 }) {
+				var cpu = StartAboveTop (true, top, ocrB, start, eager);
+				var model = new SingleSlopeModel { Top = top, OcrB = ocrB, Value = start };
+				for (var clock = clocksPerCount; clock <= 700; clock += clocksPerCount) {
+					Step (cpu, clocksPerCount);
+					for (var i = 0; i < clocksPerCount; i++) model.Clock (true);
+					var got = (cpu.ReadData (TCNT0), cpu.Mmio.Data[TIFR0] & 7);
+					var expected = (model.Value, model.Flags);
+					if (got != expected) {
+						wrong.Add ($"TOP {top}, from {start}, OCR0B {ocrB}, {clocksPerCount} clocks per count, clock {clock}: (TCNT0, TIFR0) {got}, expected {expected}");
+						break;
+					}
+					cpu.WriteData (TIFR0, 7);
+					model.Flags = 0;
+				}
+			}
+		}
+		Assert.That (wrong, Is.Empty, $"{wrong.Count} runs differ, first ones");
+	}
+
+	// The datasheet's single-slope counter, one timer clock at a time: TCNT0, TIFR0 and OC0A
+	// toggled on compare match A as in CTC with COM0A0
+	private class SingleSlopeModel
+	{
+		public int Top, OcrB, Value, Flags;
+		public bool Pin;
+
+		public void Clock (bool fastPwm)
+		{
+			if (Value == Top) {
+				Value = 0;
+				if (fastPwm || Top == 0xff) Flags |= TOV0;
+			} else if (Value == 0xff) {
+				Value = 0;
+				if (!fastPwm) Flags |= TOV0;
+			} else {
+				Value++;
+			}
+			if (Value == Top) {
+				Flags |= OCF0A;
+				Pin = !Pin;
+			}
+			if (Value == OcrB) Flags |= OCF0B;
+		}
+	}
+
+	// Timer 0 in CTC or fast PWM with TOP = OCR0A = top, TCNT0 written to start (above TOP);
+	// in CTC OC0A (PD6, an output) toggles on compare match
+	private static AvrCpu StartAboveTop (bool fastPwm, int top, int ocrB, int start, bool eager)
+	{
+		var cpu = NewCpu (eager);
+		_ = new GpioPort (cpu, GpioPort.PortDConfig);
+		cpu.WriteData (DDRD, 0x40);
+		cpu.WriteData (OCR0A, (byte)top);
+		cpu.WriteData (OCR0B, (byte)ocrB);
+		cpu.WriteData (TCCR0A, (byte)(fastPwm ? WGM01 | WGM00 : COM0A0 | WGM01));
+		cpu.WriteData (TCCR0B, (byte)((fastPwm ? WGM02 : 0) | CS00));
+		Step (cpu, 1); // The count event applies the clock select
+		cpu.WriteData (TCNT0, (byte)start);
+		Step (cpu, 1); // The write takes the place of this clock's count
+		cpu.WriteData (TIFR0, 7);
+		return cpu;
 	}
 
 	// Fast PWM sets OC0B at BOTTOM and clears it on the match (15.7.3): a count that covers
