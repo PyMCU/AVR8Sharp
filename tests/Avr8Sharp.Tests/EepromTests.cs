@@ -236,6 +236,44 @@ public class Eeprom : AvrTestBase
 			});
 		}
 		
+		// "The EEPROM Ready interrupt generates a constant interrupt when EEPE is cleared. The
+		// interrupt will not be generated during EEPROM write or SPM." (ATmega328P datasheet 8.6.3)
+		[TestCase (true, TestName = "EeReadyNotDuringWriteWithEerieSetBefore")]
+		[TestCase (false, TestName = "EeReadyNotDuringWriteWithEerieSetDuring")]
+		public void EeReadyNotDuringWrite (bool eerieBefore)
+		{
+			var eerie = eerieBefore ? EERIE : 0;
+			Cpu.WriteData (EEARL, 15);
+			Cpu.WriteData (EEDR, 0x55);
+			Cpu.WriteData (EECR, (byte)(EEMPE | eerie));
+			Cpu.WriteData (EECR, (byte)(EEPE | eerie));
+			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I-------
+			if (!eerieBefore) {
+				Cpu.Cycles += 100;
+				Cpu.Tick ();
+				Cpu.WriteData (EECR, EERIE);
+			}
+
+			for (var i = 0; i < 10; i++) {
+				Cpu.Cycles += 1000;
+				Cpu.Tick ();
+				Assert.That (Cpu.Pc, Is.EqualTo (0), $"EE READY taken {Cpu.Cycles} cycles in, EECR 0x{Cpu.Mmio.Data[EECR]:x2}");
+			}
+
+			Cpu.Cycles += 100_000;
+			Cpu.Tick ();
+			Assert.Multiple (() => {
+				Assert.That (_backend.ReadMemory (15), Is.EqualTo (0x55));
+				Assert.That (Cpu.Pc, Is.EqualTo (0x2c), "EE READY once the write completes");
+			});
+
+			// Constant while EEPE is clear: requested again after the RETI
+			Cpu.Pc = 0x40;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (0x2c), "EE READY again after the RETI");
+		}
+
 		[Test (Description = "Should skip the write if EEMPE is clear")]
 		public void NoWrite ()
 		{
