@@ -23,6 +23,60 @@ public class CoreInstructionSet : AvrTestBase
         ("LAT", "lat Z, r0"),
     ];
 
+    private static readonly (string Mnemonic, string Source)[] NeedsRampzOrEind =
+    [
+        ("ELPM", "elpm"),
+        ("ELPM", "elpm r5, Z"),
+        ("ELPM", "elpm r6, Z+"),
+        ("EIJMP", "eijmp"),
+        ("EICALL", "eicall"),
+    ];
+
+    private static readonly IInstructionDecoder[] Decoders = [new SwitchDecoder(), new LutDecoder(), new NativeLutDecoder()];
+
+    [TestCaseSource(nameof(NeedsRampzOrEind))]
+    [Description("A part of 64 KB or less has neither RAMPZ nor EIND (DS40002198, 2.2 and 2.3): every decoder refuses the instruction and changes nothing")]
+    public void Small_Part_Refuses_Elpm_Eijmp_And_Eicall((string Mnemonic, string Source) instruction)
+    {
+        LoadProgram([instruction.Source]);
+        Cpu.Mmio.DataView.SetUint16(Z, 0x10, true);
+        var sp = Cpu.Sp;
+
+        foreach (var decoder in Decoders)
+        {
+            var ex = Assert.Throws<AvrUnsupportedInstructionException>(() => decoder.Decode(Cpu), decoder.GetType().Name);
+            Assert.Multiple(() =>
+            {
+                Assert.That(ex.Mnemonic, Is.EqualTo(instruction.Mnemonic));
+                Assert.That(ex.Opcode, Is.EqualTo(Cpu.ProgramMemory[0]));
+                Assert.That(ex.Message, Does.Contain(instruction.Mnemonic).And.Contain("flash").And.Not.Contain("XMEGA"));
+                Assert.That(Cpu.Pc, Is.Zero);
+                Assert.That(Cpu.Sp, Is.EqualTo(sp));
+                Assert.That(Cpu.Mmio.DataView.GetUint16(Z, true), Is.EqualTo(0x10));
+            });
+        }
+    }
+
+    [Test(Description = "A 128 KB part has RAMPZ but a 16-bit PC and no EIND: ELPM runs, EIJMP and EICALL are refused")]
+    public void A_128K_Part_Has_Elpm_But_Neither_Eijmp_Nor_Eicall()
+    {
+        foreach (var decoder in Decoders)
+        {
+            Cpu = new AVR8Sharp.Core.Cpu(new ushort[0x10000]);
+            LoadProgram(["elpm r5, Z", "eijmp"]);
+            Cpu.Mmio.DataView.SetUint16(Z, 0, true);
+            decoder.Decode(Cpu);
+            Assert.That(Cpu.Mmio.Data[5], Is.EqualTo(Cpu.ProgBytes[0]), decoder.GetType().Name);
+            Assert.Throws<AvrUnsupportedInstructionException>(() => decoder.Decode(Cpu), decoder.GetType().Name);
+
+            Cpu = new AVR8Sharp.Core.Cpu(new ushort[0x10000]);
+            LoadProgram(["eicall"]);
+            var sp = Cpu.Sp;
+            Assert.Throws<AvrUnsupportedInstructionException>(() => decoder.Decode(Cpu), decoder.GetType().Name);
+            Assert.That(Cpu.Sp, Is.EqualTo(sp), decoder.GetType().Name);
+        }
+    }
+
     [Test(Description = "A Cpu models the classic core unless told otherwise")]
     public void Default_Core_Is_Classic()
     {

@@ -431,6 +431,7 @@ public class Instruction : AvrTestBase
 	[Test (Description = "Should execute EICALL instruction")]
 	public void EICALL ()
 	{
+		Cpu = new AVR8Sharp.Core.Cpu(new ushort[0x20000]);
 		LoadProgram ([
 			"eicall",
 		]);
@@ -441,7 +442,7 @@ public class Instruction : AvrTestBase
 		decoder.Decode(Cpu);
 		Assert.Multiple (() =>
 		{
-			Assert.That (Cpu.Pc, Is.EqualTo (0x1234));
+			Assert.That (Cpu.Pc, Is.EqualTo (0x11234));
 			Assert.That (Cpu.Cycles, Is.EqualTo (4));
 			Assert.That (Cpu.Mmio.Data[0x80], Is.EqualTo (1)); // Return address low byte
 			Assert.That (Cpu.Mmio.Data[SP], Is.EqualTo (0x80 - 3)); // SP should be decremented 

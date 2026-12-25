@@ -212,6 +212,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void EICALL(Cpu cpu, ushort opcode)
     {
+        RequireEind(cpu, opcode, "EICALL");
         var retAddr = cpu.Pc + 1;
         var sp = cpu.GetReg16(93);
         var eind = cpu._data[0x5c];
@@ -228,6 +229,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void EIJMP(Cpu cpu, ushort opcode)
     {
+        RequireEind(cpu, opcode, "EIJMP");
         var eind = cpu._data[0x5c];
         cpu.Pc = (uint)(((eind << 16) | cpu.GetReg16(30)) - 1);
         cpu.Cycles++;
@@ -236,6 +238,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ELPM(Cpu cpu, ushort opcode)
     {
+        RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
         cpu._data[0] = cpu.ProgBytes[(rampz << 16) | cpu.GetReg16(30)];
         cpu.Cycles += 2;
@@ -244,6 +247,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ELPM_REG(Cpu cpu, ushort opcode)
     {
+        RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[rampz << 16 | cpu.GetReg16(30)];
         cpu.Cycles += 2;
@@ -252,6 +256,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ELPM_INC(Cpu cpu, ushort opcode)
     {
+        RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
         var i = cpu.GetReg16(30);
         cpu._data[(opcode & 0x1f0) >> 4] = cpu.ProgBytes[rampz << 16 | i];
@@ -965,6 +970,31 @@ public static unsafe class Opcodes
     {
         if (cpu.Core != AvrCore.Xmega)
             throw new AvrUnsupportedInstructionException(cpu.Pc, opcode, mnemonic, cpu.Core);
+    }
+
+    /// <summary>
+    /// EIJMP and EICALL need EIND, which only parts with more than 128 KB of flash have
+    /// (DS40002198, 2.3 and Appendix A). On a part with a 16-bit PC the opcode is undefined,
+    /// and running it would push three bytes for a RET that pops two.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void RequireEind(Cpu cpu, ushort opcode, string mnemonic)
+    {
+        if (!cpu.Pc22Bits)
+            throw new AvrUnsupportedInstructionException(cpu.Pc, opcode, mnemonic, cpu.Core,
+                "it needs EIND, which only parts with more than 128 KB of flash have");
+    }
+
+    /// <summary>
+    /// ELPM needs RAMPZ, which only parts with more than 64 KB of flash have (DS40002198, 2.2
+    /// and Appendix A).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void RequireRampz(Cpu cpu, ushort opcode)
+    {
+        if (cpu.ProgBytes.Length <= 0x10000)
+            throw new AvrUnsupportedInstructionException(cpu.Pc, opcode, "ELPM", cpu.Core,
+                "it needs RAMPZ, which only parts with more than 64 KB of flash have");
     }
 
     // SREG of the 8-bit addition d + r (+ carry in) = sum, untruncated.
