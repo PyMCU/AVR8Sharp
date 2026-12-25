@@ -47,9 +47,9 @@ var timerConfig = new TimerConfig(
     tcnt:  0x46, ocra:  0x47, ...);
 ```
 
-For chips that share a single `TCCR` register (e.g. ATtiny85 TC1), map `tccra` to an
-unused address (e.g. `R0 = 0x00` which reads as 0 in well-behaved code) and `tccrb` to
-the real register — see `ATtiny85Simulation` for a worked example.
+The ATtiny85 TC1 is a different timer (one `TCCR1`, OCR1C as TOP, prescalers up to /16384),
+so it has its own peripheral, `AttinyTimer1Peripheral`, configured with `AttinyTimer1Config`:
+see `ATtiny85Simulation`.
 
 ### USART
 

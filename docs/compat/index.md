@@ -35,7 +35,6 @@ registers), which is a strict subset.
 Known limitations:
 
 - `SPM` (Store Program Memory) — not emulated; self-programming flash is not modelled.
-- ATtiny85 TC1 CTC and PWM modes — not emulated (Normal mode only).
 - TWI slave state machine — not emulated (master mode only).
 
 ## Accuracy fixes vs. avr8js
