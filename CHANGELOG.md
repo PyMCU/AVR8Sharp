@@ -141,6 +141,41 @@ The handlers in `Opcodes` and the `OpcodeAction` delegate were
 handler directly or builds its own `OpcodeAction` table drops the two `ref`s. The decoders and
 `IInstructionDecoder` are unchanged.
 
+### Breaking: `Cpu.ProgBytes` is a view, flash is stored once
+
+`Cpu.ProgBytes` was a `byte[]` copy of `ProgramMemory` that every write had to keep in step, and a
+direct write to either array did not. It is now a `Span<byte>` view over `ProgramMemory`, so a write
+through either one is seen by the opcode fetch and by LPM and ELPM alike. Indexing, assigning
+through the indexer and `.Length` compile as before. Code that stores `ProgBytes` in a `byte[]`,
+passes it to array APIs (`Array.Copy`, `Buffer.BlockCopy`, LINQ) or captures it in a lambda no
+longer compiles: use `cpu.ProgBytes.ToArray()` for a copy, the span APIs (`CopyTo`, `Slice`) to work
+in place, or `ProgramMemory` for words.
+
+A `Cpu` built from a `byte[]` of odd length rounds up to whole words, so `ProgBytes.Length` is
+always even and the last byte is no longer missing from the fetch path. Each `Cpu` allocates half
+as much for flash.
+
+### Deprecated: clock events by delegate
+
+`Cpu.ScheduleClockEvent(callback, cycles)` returns a `ClockEventHandle` that names that one
+occurrence. `Cpu.CancelClockEvent(handle)` removes it, and `Cpu.IsClockEventPending(handle)` is
+false once it has run, was cancelled or a reset dropped it. Two occurrences of one delegate can now
+be told apart, and the peripherals no longer keep "event queued" flags of their own that a reset
+could leave stale. Timing and order are unchanged.
+
+`Cpu.AddClockEvent`, `Cpu.UpdateClockEvent` and `Cpu.ClearClockEvent(Action)` are obsolete and will
+be removed in the release after this one. Until then they behave as before, on the same queue.
+
+```csharp
+// before
+cpu.ClearClockEvent(callback);
+cpu.AddClockEvent(callback, cycles);
+
+// after
+cpu.CancelClockEvent(_event);
+_event = cpu.ScheduleClockEvent(callback, cycles);
+```
+
 ### Bug Fixes: emulator fidelity
 
 Fidelity fixes from an audit of the CPU, the peripherals and the iCircuit integration.
@@ -244,6 +279,9 @@ that fails without it.
   TOP no longer sets its flag at every wrap (15.5).
 - **`TimerPeripheral.Reset()`** left a phase-correct timer counting down from BOTTOM
   (0, 255, 254). It now counts up.
+- **The ATtiny timer 1 queued two count events** when a register was written between a TCCR1
+  write and its first count. The counts stayed right, but every timer clock ran two events from
+  then on. It keeps one.
 
 ### New: fidelity additions
 
