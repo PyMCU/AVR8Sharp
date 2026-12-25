@@ -86,17 +86,17 @@ public class TwiPeripheral
     // Clock event that applies _deferred. Finish replaces the queued one instead of adding
     // another, so a stale clock event can never touch the state of a later event.
     private Action? _completeDeferred;
+    private ClockEventHandle _completeDeferredEvent;
     // Completions handed to Finish, created on first use. Finishing an event supersedes whatever
     // was deferred before, so one ack/data argument is enough.
     private Action? _applyStart, _applyStop, _applyConnect, _applyWrite, _applyRead;
     private bool _completionAck;
     private byte _completionData;
-    // TWCR/TWDR of the bus event queued as _dispatchAction. _dispatchQueued is set while that
-    // event is queued; the reset handler clears it when Cpu.Reset() has dropped the event.
+    // TWCR/TWDR of the bus event _dispatchEvent names
     private byte _dispatchTwcr;
     private byte _dispatchTwdr;
-    private bool _dispatchQueued;
     private Action? _dispatchAction;
+    private ClockEventHandle _dispatchEvent;
 
     // Bus time of each event, in SCL periods. START and STOP are one period each (the
     // setup/hold times of the datasheet SCL timing are about half a period apiece). An
@@ -184,9 +184,6 @@ public class TwiPeripheral
             _deferred = null;
             _busy = false;
             _eventWireCycles = 0;
-            // Left set, every later event would get a closure. Asked, not cleared: a reset handler that
-            // ran before this one may have written TWCR and queued the event again.
-            if (_dispatchQueued) _dispatchQueued = _cpu.HasClockEvent(_dispatchAction!);
             // TWSR resets to idle (TWS = 0xF8) and TWDR to 0xFF (datasheet register summary).
             // TWAR is left at 0, which this model reads as "not a slave".
             _cpu.Mmio.Data[_config.TWSR] = STATUS_TWI_IDLE;
@@ -211,22 +208,17 @@ public class TwiPeripheral
             if (clearInt && (value & TWCR_TWEN) != 0 && !_busy)
             {
                 var twdrValue = _cpu.Mmio.Data[_config.TWDR];
-                if (_dispatchQueued)
+                if (_cpu.IsClockEventPending(_dispatchEvent))
                 {
                     // TWCR written again before the queued event was dispatched: this one gets a
                     // closure of its own, so each keeps its TWCR/TWDR values.
-                    _cpu.AddClockEvent(CaptureDispatch(value, twdrValue), 0);
+                    _cpu.ScheduleClockEvent(CaptureDispatch(value, twdrValue), 0);
                     return true;
                 }
 
                 _dispatchTwcr = value;
                 _dispatchTwdr = twdrValue;
-                _dispatchQueued = true;
-                _cpu.AddClockEvent(_dispatchAction ??= () =>
-                {
-                    _dispatchQueued = false;
-                    Dispatch(_dispatchTwcr, _dispatchTwdr);
-                }, 0);
+                _dispatchEvent = _cpu.ScheduleClockEvent(_dispatchAction ??= () => Dispatch(_dispatchTwcr, _dispatchTwdr), 0);
                 return true;
             }
 
@@ -289,7 +281,8 @@ public class TwiPeripheral
         }
 
         _deferred = apply;
-        _cpu.UpdateClockEvent(_completeDeferred ??= () =>
+        _cpu.CancelClockEvent(_completeDeferredEvent);
+        _completeDeferredEvent = _cpu.ScheduleClockEvent(_completeDeferred ??= () =>
         {
             if (_deferred == null) return;
             var action = _deferred;

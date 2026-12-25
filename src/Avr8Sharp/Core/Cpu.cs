@@ -463,16 +463,6 @@ public unsafe class Cpu
 	/// <summary>False once the occurrence has started running, was cancelled, or a reset dropped it.</summary>
 	public bool IsClockEventPending(ClockEventHandle handle) => FindClockEvent(handle) >= 0;
 
-	// Lets a reset handler tell whether Cpu.Reset() dropped its event or another handler queued it again
-	internal bool HasClockEvent(Action callback)
-	{
-		for (var i = 0; i < _clockEventCount; i++)
-		{
-			if (_clockEvents[(_clockHead + i) & (_clockEvents.Length - 1)].Callback == callback) return true;
-		}
-		return false;
-	}
-
 	private int FindClockEvent(ClockEventHandle handle)
 	{
 		for (var li = 0; li < _clockEventCount; li++)

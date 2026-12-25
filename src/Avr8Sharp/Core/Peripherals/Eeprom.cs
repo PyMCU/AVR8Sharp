@@ -55,6 +55,7 @@ public class EepromPeripheral
     private byte _pendingData;
     private bool _completionQueued;
     private readonly Action _completeWriteAction;
+    private ClockEventHandle _completeWriteEvent;
     readonly EepromConfig _config;
     readonly InterruptConfig _eer;
     readonly IEepromBackend _backend;
@@ -96,7 +97,7 @@ public class EepromPeripheral
             {
                 var eempeCycles = 4;
                 _writeEnabledCycles = cpu.Cycles + (ulong)eempeCycles;
-                cpu.AddClockEvent(() => { cpu.Mmio.Data[_config.EECR] &= ~EEMPE & 0xFF; }, eempeCycles);
+                cpu.ScheduleClockEvent(() => { cpu.Mmio.Data[_config.EECR] &= ~EEMPE & 0xFF; }, eempeCycles);
             }
 
             // Read
@@ -170,7 +171,7 @@ public class EepromPeripheral
                 _pendingAddr = capturedAddr;
                 _pendingData = capturedData;
                 _completionQueued = true;
-                cpu.AddClockEvent(_completeWriteAction, duration);
+                _completeWriteEvent = cpu.ScheduleClockEvent(_completeWriteAction, duration);
 
                 cpu.Cycles += 2;
             }
@@ -192,7 +193,7 @@ public class EepromPeripheral
     private void CompletePendingWrite()
     {
         if (!_completionQueued) return;
-        _cpu.ClearClockEvent(_completeWriteAction);
+        _cpu.CancelClockEvent(_completeWriteEvent);
         _completeWriteAction();
     }
 

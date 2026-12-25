@@ -115,7 +115,7 @@ public class SpiPeripheral
 		
 		OnByte = value => {
 			var valueIn = OnTransfer?.Invoke(value) ?? 0;
-			_cpu.AddClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), TransferCycles);
+			_cpu.ScheduleClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), TransferCycles);
 		};
 		
 		OnTransfer = _ => 0;

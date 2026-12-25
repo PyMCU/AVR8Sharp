@@ -48,11 +48,11 @@ public class WatchdogPeripheral
     private ulong _changeEnabledCycles = 0;
     private ulong _watchdogTimeout = 0;
     private bool _enabledValue = false;
-    private bool _scheduled = false;
     private bool _watchdogReset = false;
 
     private readonly InterruptConfig _watchdog;
     private readonly Action _checkWatchdogAction;
+    private ClockEventHandle _checkWatchdogEvent;
 
     public bool Enabled
     {
@@ -107,7 +107,6 @@ public class WatchdogPeripheral
         {
             // WDTCSR was zeroed by Cpu.Reset: the watchdog is off and its timer event is gone
             _enabledValue = false;
-            _scheduled = false;
             if (!_watchdogReset) _cpu.Mmio.Data[config.MCUSR] |= MCUSR_EXTRF;
         };
 
@@ -132,17 +131,12 @@ public class WatchdogPeripheral
                 _cpu.Mmio.Data[config.WDTCSR] = value;
             }
 
+            _cpu.CancelClockEvent(_checkWatchdogEvent);
             if (Enabled)
             {
                 ResetWatchdog();
 
-                _cpu.UpdateClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
-                _scheduled = true;
-            }
-            else if (_scheduled)
-            {
-                _cpu.ClearClockEvent(_checkWatchdogAction);
-                _scheduled = false;
+                _checkWatchdogEvent = _cpu.ScheduleClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
             }
 
             _cpu.ClearInterruptByFlag(_watchdog, written);
@@ -187,7 +181,6 @@ public class WatchdogPeripheral
                     _watchdogReset = true;
                     try { _cpu.Reset(); }
                     finally { _watchdogReset = false; }
-                    _scheduled = false;
                     _cpu.Mmio.Data[_config.MCUSR] |= MCUSR_WDRF;
                     return;
                 }
@@ -198,12 +191,7 @@ public class WatchdogPeripheral
 
         if (Enabled)
         {
-            _scheduled = true;
-            _cpu.AddClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
-        }
-        else
-        {
-            _scheduled = false;
+            _checkWatchdogEvent = _cpu.ScheduleClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
         }
     }
 }
