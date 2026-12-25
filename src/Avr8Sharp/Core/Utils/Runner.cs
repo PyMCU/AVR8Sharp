@@ -114,7 +114,7 @@ public class AvrRunner(byte[] program, int sramBytes)
 				RunLoop (ref _lutDecoder, _runTarget);
 				break;
 			case DecoderType.NativeLut:
-				RunLoop (ref _nativeLutDecoder, _runTarget);
+				_nativeLutDecoder.RunUntil (Cpu, _runTarget);
 				break;
 			default:
 				throw new NotImplementedException ("Decoder type not implemented");
