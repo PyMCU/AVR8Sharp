@@ -282,7 +282,7 @@ public unsafe class Cpu
 	public void SetProgramByte (int address, byte value)
 	{
 		ProgBytes[address] = value;
-		ProgramMemory[address / 2] = (ushort)(ProgBytes[address] | ProgBytes[address + 1] << 8);
+		ProgramMemory[address / 2] = (ushort)(ProgBytes[address & ~1] | ProgBytes[address | 1] << 8);
 	}
 	
 	public void SetProgramWord (int address, ushort value)
