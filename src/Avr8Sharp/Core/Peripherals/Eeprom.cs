@@ -48,7 +48,7 @@ public class EepromPeripheral
     private ulong _writeEnabledCycles = 0;
     private ulong _writeCompleteCycles = 0;
     // The write that _completeWriteAction will complete. _completionQueued is set while that
-    // event is queued; Reset() clears it when Cpu.Reset() has dropped the event.
+    // event is queued, or until Reset() completes the write if Cpu.Reset() dropped the event.
     private bool _pendingErase;
     private bool _pendingWrite;
     private ushort _pendingAddr;
@@ -162,24 +162,16 @@ public class EepromPeripheral
                     duration = (int)Math.Max(1L, (long)duration * FrequencyHz / ReferenceFrequencyHz);
                 }
 
+                // The write before is done, only no Tick() has applied it yet: one write in flight at a time
+                CompletePendingWrite();
                 _writeCompleteCycles = cpu.Cycles + (ulong)duration;
                 cpu.Mmio.Data[_config.EECR] |= EEPE;
-
-                if (_completionQueued)
-                {
-                    // A completion is still queued (the clock was not ticked since it came due, or
-                    // Reset() was called): this write gets a closure of its own, so each keeps its data.
-                    cpu.AddClockEvent(CaptureWrite(doErase, doWrite, capturedAddr, capturedData), duration);
-                }
-                else
-                {
-                    _pendingErase = doErase;
-                    _pendingWrite = doWrite;
-                    _pendingAddr = capturedAddr;
-                    _pendingData = capturedData;
-                    _completionQueued = true;
-                    cpu.AddClockEvent(_completeWriteAction, duration);
-                }
+                _pendingErase = doErase;
+                _pendingWrite = doWrite;
+                _pendingAddr = capturedAddr;
+                _pendingData = capturedData;
+                _completionQueued = true;
+                cpu.AddClockEvent(_completeWriteAction, duration);
 
                 cpu.Cycles += 2;
             }
@@ -198,22 +190,25 @@ public class EepromPeripheral
         _cpu.SetInterruptFlag(_eer);
     }
 
-    private Action CaptureWrite(bool doErase, bool doWrite, ushort capturedAddr, byte capturedData) =>
-        () => CompleteWrite(doErase, doWrite, capturedAddr, capturedData);
+    private void CompletePendingWrite()
+    {
+        if (!_completionQueued) return;
+        _cpu.ClearClockEvent(_completeWriteAction);
+        _completeWriteAction();
+    }
 
     /// <summary>
-    /// Resets EEPROM state after a CPU reset. Clears the write-enable window and
-    /// the write-in-progress flag so stale cycle values from before the reset cannot
-    /// block or spuriously allow writes in the new execution context.
+    /// Resets EEPROM state after a CPU reset. A write in progress is completed at once, as the
+    /// datasheet says it completes across a reset (8.4.2 "Preventing EEPROM Corruption"). Then the
+    /// write-enable window and the write-in-progress flag are cleared, so stale cycle values from
+    /// before the reset cannot block or spuriously allow writes in the new execution context.
     /// </summary>
     public void Reset()
     {
+        CompletePendingWrite();
         _writeEnabledCycles = 0;
         _writeCompleteCycles = 0;
         _cpu.Mmio.Data[_config.EECR] &= unchecked((byte)~(EEPE | EEMPE));
-        // Left set, every later write would get a closure. Asked, not cleared: called directly, or after
-        // a reset handler that wrote EECR, the completion is still queued.
-        _completionQueued &= _cpu.HasClockEvent(_completeWriteAction);
     }
 }
 

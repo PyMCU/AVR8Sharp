@@ -505,6 +505,52 @@ public class Eeprom : AvrTestBase
 			});
 		}
 
+		// "If a reset occurs while a write operation is in progress, the write operation will be
+		// completed provided that the power supply voltage is sufficient" (ATmega328P datasheet 8.4.2)
+		[Test]
+		public void WriteInProgressAtResetIsStored()
+		{
+			Cpu.WriteData(EEARL, 5);
+			Cpu.WriteData(EEDR, 0xAA);
+			Cpu.WriteData(EECR, (byte)(EERIE | EEMPE));
+			Cpu.WriteData(EECR, (byte)(EERIE | EEPE));
+			Cpu.Cycles += 100;
+
+			Cpu.Reset();
+
+			Assert.Multiple(() =>
+			{
+				Assert.That(_backend.ReadMemory(5), Is.EqualTo(0xAA), "the byte being written at the reset");
+				Assert.That(Cpu.ReadData(EECR), Is.Zero, "EECR after the reset");
+			});
+			Cpu.WriteData(SREG, 0x80);
+			Cpu.Cycles += 100_000;
+			Cpu.Tick();
+			Assert.That(Cpu.Pc, Is.Zero, "no EE READY interrupt: the reset cleared EERIE");
+		}
+
+		[Test]
+		public void WritesStillQueuedAtResetAreAllStored()
+		{
+			Cpu.WriteData(EEARL, 1);
+			Cpu.WriteData(EEDR, 0x11);
+			Cpu.WriteData(EECR, (byte)EEMPE);
+			Cpu.WriteData(EECR, (byte)EEPE);
+			Cpu.Cycles += 100_000; // The first write is done, but no Tick() has applied it yet
+			Cpu.WriteData(EEARL, 2);
+			Cpu.WriteData(EEDR, 0x22);
+			Cpu.WriteData(EECR, (byte)EEMPE);
+			Cpu.WriteData(EECR, (byte)EEPE);
+
+			Cpu.Reset();
+
+			Assert.Multiple(() =>
+			{
+				Assert.That(_backend.ReadMemory(1), Is.EqualTo(0x11), "the write done before the reset");
+				Assert.That(_backend.ReadMemory(2), Is.EqualTo(0x22), "the write in progress at the reset");
+			});
+		}
+
 		[Test(Description = "After CPU reset, the EEMPE write-enable window must be invalidated")]
 		public void WriteEnableWindow_ResetInvalidatesWindow()
 		{
