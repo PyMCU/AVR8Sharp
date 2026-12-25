@@ -217,6 +217,33 @@ that fails without it.
   TOP. A count that spans a whole period never matched a compare value, so with TOP = 0 the
   compare flag never set and OCnx never toggled, where the datasheet gives a match on every
   clock.
+- **ELPM, EIJMP and EICALL on a part that lacks them.** ELPM needs RAMPZ (more than 64 KB of
+  flash) and EIJMP and EICALL need EIND (more than 128 KB). On smaller parts the opcodes are
+  undefined, but the emulator ran them: ELPM read like LPM or threw a bare
+  `IndexOutOfRangeException`, and EICALL pushed three bytes for a RET that pops two. They now
+  throw `AvrUnsupportedInstructionException`, as XCH, LAC, LAS and LAT do on a classic core.
+- **POP on an empty stack** moved SP past the end of memory and threw a bare
+  `IndexOutOfRangeException`. It now throws `AvrStackUnderflowException` before it changes SP,
+  as RET and RETI do.
+- **A CPU reset raised pin edges.** When a pin that was high read low after the reset, the port
+  told the timers about a falling edge, so an input capture flag (ICFn) or a count on T0/T1
+  survived the reset. The pins now take their reset level without an edge; `OnGpioChange`
+  listeners are still told.
+- **EEPROM.** A write in progress when the CPU resets is completed instead of lost (datasheet
+  8.4.2). The EEPROM Ready interrupt is no longer taken while a write is in progress, and a read
+  no longer clears EEPE or cancels that interrupt (8.6.3). A read attempted during a write is
+  ignored.
+- **INTFn in level mode** reads 0, as the datasheet says (13.2.3); the low level still requests
+  the interrupt.
+- **A counter above TOP** in CTC and fast PWM (after OCRnA or ICRn is lowered below TCNTn, or
+  TCNTn is written above TOP) counts on to MAX and wraps before it can match TOP (15.7.2),
+  instead of jumping back into range.
+- **Fast PWM across BOTTOM.** When one count passed both BOTTOM and a compare match, the BOTTOM
+  level was applied last whatever the real order, so at prescaler 1 a small OCRnx left the
+  output high for a whole period. Events are now taken in clock order. A compare register above
+  TOP no longer sets its flag at every wrap (15.5).
+- **`TimerPeripheral.Reset()`** left a phase-correct timer counting down from BOTTOM
+  (0, 255, 254). It now counts up.
 
 ### New: fidelity additions
 
