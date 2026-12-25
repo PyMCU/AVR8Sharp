@@ -238,8 +238,6 @@ public class GpioPort
 	);
 
 	private readonly List<InterruptConfig?> _externalInts = [];
-	// Constant (level-triggered) twin of each pin's external interrupt, created on first use
-	private readonly InterruptConfig?[] _lowLevelInts = new InterruptConfig?[8];
 	public event Action<byte, byte>? OnGpioChange;
 	private readonly InterruptConfig? _pcint;
 	private readonly Cpu _cpu;
@@ -514,11 +512,9 @@ public class GpioPort
 			if ((_cpu.Mmio.Data[eimsk] & (1 << externalConfig.Index)) != 0) {
 				var configuration = (InterruptMode)((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3);
 				var generateInterrupt = false;
-				var shouldBeConstant = false;
 				switch (configuration) {
 					case InterruptMode.LowLevel:
 						generateInterrupt = !risingEdge;
-						shouldBeConstant = !external!.Constant;
 						break;
 					case InterruptMode.Change:
 						generateInterrupt = true;
@@ -530,10 +526,7 @@ public class GpioPort
 						generateInterrupt = risingEdge;
 						break;
 				}
-				if (shouldBeConstant) {
-					external.Constant = true;
-					_externalInts[index] = external;
-				}
+				external.Constant = configuration == InterruptMode.LowLevel;
 				if (generateInterrupt) {
 					_cpu.SetInterruptFlag (external!);
 				} else if (external!.Constant) {
@@ -605,23 +598,18 @@ public class GpioPort
 			var external = _portConfig.ExternalInterrupts?[pin];
 			if (external == null) continue;
 			var pinValue = (_lastPin & (1 << pin)) != 0;
-			var eifr = external.EIFR;
 			var eimsk = external.EIMSK;
 			var index = external.Index;
 			var eicr = external.EICR;
 			var iscOffset = external.IscOffset;
-			var interrupt = external.Interrupt;
+			var request = _externalInts[pin]!;
+			var lowLevel = ((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3) == (int)InterruptMode.LowLevel;
+			// A level request lasts only as long as the level is selected: switching away withdraws it
+			if (request.Constant && !lowLevel) _cpu.ClearInterrupt (request);
+			request.Constant = lowLevel;
 			if ((_cpu.Mmio.Data[eimsk] & (1 << index)) == 0 || pinValue) continue;
-			var configuration = (byte)((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3);
-			if (configuration == (byte)InterruptMode.LowLevel) {
-				_cpu.QueueInterrupt (_lowLevelInts[pin] ??= new InterruptConfig (
-					address: interrupt,
-					flagRegister: eifr,
-					flagMask: (byte)(1 << index),
-					enableRegister: eimsk,
-					enableMask: (byte)(1 << index),
-					constant: true
-				));
+			if (lowLevel) {
+				_cpu.QueueInterrupt (request);
 			}
 		}
 	}

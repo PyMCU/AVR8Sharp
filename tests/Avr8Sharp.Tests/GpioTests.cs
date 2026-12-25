@@ -477,6 +477,59 @@ public class Gpio : AvrTestBase
 			portD.SetPinValue (PD2, true);
 			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0));
 		}
+
+		[Test (Description = "An INT0 switched from low level to falling edge clears its flag when its vector runs")]
+		public void Int0LowLevelThenFallingEdge ()
+		{
+			Cpu.WriteData (EIMSK, 1 << INT0);
+			Cpu.WriteData (EICRA, 0);
+			portD.SetPinValue (PD2, true);
+			portD.SetPinValue (PD2, false);
+			portD.SetPinValue (PD2, true);
+
+			Cpu.WriteData (EICRA, 1 << ISC01);
+			portD.SetPinValue (PD2, false);
+			Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (1 << INT0));
+
+			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I------- (enable interrupts)
+			Cpu.Tick ();
+			Assert.Multiple (() => {
+				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
+				Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0), "INTF0 once the vector has run");
+			});
+
+			// After the RETI the interrupt is not taken again
+			Cpu.Pc = 0x40;
+			Cpu.Mmio.Data[SREG] = 0x80;
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (0x40));
+		}
+
+		[Test (Description = "A low-level INT0 request still pending when INT0 is switched to falling edge goes away")]
+		public void Int0PendingLowLevelThenFallingEdge ()
+		{
+			portD.SetPinValue (PD2, false);
+			Cpu.WriteData (EICRA, 0);
+			Cpu.WriteData (EIMSK, 1 << INT0); // the pin is already low: the request is pending
+
+			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I------- (enable interrupts)
+			Cpu.Tick ();
+			Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_INT0));
+
+			// The handler switches INT0 to the falling edge, then the pin goes high
+			Cpu.WriteData (EICRA, 1 << ISC01);
+			portD.SetPinValue (PD2, true);
+
+			var taken = 0;
+			for (var i = 0; i < 3; i++) {
+				Cpu.Pc = 0x40;
+				Cpu.Mmio.Data[SREG] = 0x80;
+				Cpu.Tick ();
+				if (Cpu.Pc == PC_INT_INT0) taken++;
+			}
+
+			Assert.That (taken, Is.Zero, "INT0 taken without a falling edge");
+		}
 	}
 
 	[TestFixture]
