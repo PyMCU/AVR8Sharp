@@ -33,6 +33,7 @@ public class Cpu : AvrTestBase
 	{
 		protected override ushort SramByteCount => 0x1000;
 
+#pragma warning disable CS0618 // these test the obsolete delegate methods
 		[Test(Description = "The queued events should be executed after a given number of cycles")]
 		public void Execute_Queued_Events ()
 		{
@@ -97,6 +98,7 @@ public class Cpu : AvrTestBase
 			});
 		}
 
+#pragma warning restore CS0618
 		[TestFixture]
 		public class Handles : AvrTestBase
 		{
@@ -256,6 +258,7 @@ public class Cpu : AvrTestBase
 			}
 		}
 
+#pragma warning disable CS0618 // these test the obsolete delegate methods
 		[TestFixture]
 		class UpdateClockEvent : AvrTestBase
 		{
@@ -355,5 +358,6 @@ public class Cpu : AvrTestBase
                 }
 			}
 		}
+#pragma warning restore CS0618
 	}
 }

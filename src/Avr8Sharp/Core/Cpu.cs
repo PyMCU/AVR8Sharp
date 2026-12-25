@@ -389,6 +389,7 @@ public unsafe class Cpu
 	}
 	
 	/// <summary>Queues <paramref name="callback"/> to run <paramref name="cycles"/> cycles from now (at least one).</summary>
+	[Obsolete("Use ScheduleClockEvent, which returns a handle that names this occurrence.")]
 	public Action AddClockEvent(Action callback, int cycles)
 	{
 		ScheduleClockEvent(callback, cycles);
@@ -396,6 +397,7 @@ public unsafe class Cpu
 	}
 
 	/// <summary>Removes the first queued occurrence of <paramref name="callback"/>, then queues it again.</summary>
+	[Obsolete("Use CancelClockEvent with the handle of the occurrence, then ScheduleClockEvent.")]
 	public void UpdateClockEvent(Action callback, int cycles)
 	{
 		ClearClockEvent(callback);
@@ -403,6 +405,7 @@ public unsafe class Cpu
 	}
 
 	/// <summary>Removes the first queued occurrence of <paramref name="callback"/>; true if there was one.</summary>
+	[Obsolete("Use CancelClockEvent with the handle ScheduleClockEvent returned.")]
 	public bool ClearClockEvent(Action callback)
 	{
 		for (var li = 0; li < _clockEventCount; li++)

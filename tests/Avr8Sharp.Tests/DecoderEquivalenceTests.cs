@@ -135,6 +135,7 @@ public class DecoderEquivalenceTests
 		public readonly AvrCpu Cpu;
 		private readonly ushort[] _flash;
 		private readonly Action _clockEvent;
+		private AVR8Sharp.Core.ClockEventHandle _clockEventHandle;
 		private Exception? _thrown;
 		public Exception? Thrown => _thrown;
 		private int _breaks, _sleeps, _watchdogs, _clockEvents, _dispatches;
@@ -162,7 +163,7 @@ public class DecoderEquivalenceTests
 			if (!state.LastWord) Cpu.SetProgramWord ((int)state.Pc + 1, state.Next);
 			_thrown = null;
 			_breaks = _sleeps = _watchdogs = _clockEvents = _dispatches = 0;
-			if (pending == 1) Cpu.AddClockEvent (_clockEvent, 1);
+			if (pending == 1) _clockEventHandle = Cpu.ScheduleClockEvent (_clockEvent, 1);
 			if (pending == 2) Cpu.QueueInterrupt (Irq);
 		}
 
@@ -198,7 +199,7 @@ public class DecoderEquivalenceTests
 		{
 			Cpu.SetProgramWord ((int)state.Pc, _flash[state.Pc]);
 			if (!state.LastWord) Cpu.SetProgramWord ((int)state.Pc + 1, _flash[state.Pc + 1]);
-			Cpu.ClearClockEvent (_clockEvent);
+			Cpu.CancelClockEvent (_clockEventHandle);
 			Cpu.ClearInterrupt (Irq, false);
 		}
 
