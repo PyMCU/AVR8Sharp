@@ -140,19 +140,20 @@ public class Attiny13Audit5PortsSynchroniserAndInterruptCycleTests
         });
     }
 
-    [Test(Description = "9.3.1: \"The value on the INT0 pin is sampled before detecting edges\" names no delay, and Table 10-2 has " +
-                        "the alternate function \"use its own synchronizer\" without a count; Figure 9-1 is drawn for the pin change " +
-                        "interrupt only. The reading the emulator takes (a choice, docs/peripherals/index.md, GPIO row): INTF0 is set " +
-                        "where the edge reaches the pin, so OUT in c is read in GIFR from c + 1, one cycle before PINB shows it")]
-    public void Int0EdgeFlagHasNoSynchroniserDelay()
+    [Test(Description = "9.3.1: \"The value on the INT0 pin is sampled before detecting edges\", and 9.2: recognition of an edge " +
+                        "\"requires the presence of an I/O clock\": the edge is flagged on the sampled pin. OUT in c: GIFR still reads " +
+                        "INTF0 clear in c + 1, where PINB shows the old level too, and set from c + 2")]
+    public void Int0EdgeFlagIsSetOnTheSampledPin()
     {
-        var sim = new ATtiny13Simulation();
-        sim.Cpu.WriteData(MCUCR, 0x03);
-        sim.Cpu.WriteData(DDRB, 0x02);
-        sim.WithAsm("ldi r16, 2\nout 0x18, r16\nin r17, 0x3A\nbreak");
-        sim.RunToBreak();
-        // PINB1 reads the old level in c + 1 (PinbShowsAWriteFromTheCycleAfterNext)
-        Assert.That(sim.Data[17] & 0x40, Is.EqualTo(0x40), "INTF0 read in c + 1");
+        foreach (var (nops, intf0) in new[] { (0, 0), (1, 0x40) })
+        {
+            var sim = new ATtiny13Simulation();
+            sim.Cpu.WriteData(MCUCR, 0x03);
+            sim.Cpu.WriteData(DDRB, 0x02);
+            sim.WithAsm("ldi r16, 2\nout 0x18, r16\n" + string.Concat(Enumerable.Repeat("nop\n", nops)) + "in r17, 0x3A\nbreak");
+            sim.RunToBreak();
+            Assert.That(sim.Data[17] & 0x40, Is.EqualTo(intf0), $"INTF0 read in c + {1 + nops}");
+        }
     }
 
     [Test(Description = "9.3.3 INTF0: \"If the I-bit in SREG and the INT0 bit in GIMSK are set (one), the MCU will jump to the " +
