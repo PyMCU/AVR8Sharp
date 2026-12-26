@@ -379,6 +379,9 @@ public class AdcPeripheral
     // In cycles of _clock: the last reset of the ADC prescaler, the start and the end of the conversion in flight
     private ulong _prescalerOrigin;
     private ulong _startAt;
+    // Until when a write of ADMUX (or MUX5) still selects the conversion in flight: its start edge, and for an auto triggered
+    // one at the latest one ADC clock after the trigger
+    private ulong _lockAt;
     private ulong _completeAt;
     // REFS changed during a conversion: the next one is extended (ATtiny25/45/85, ATtiny24/44/84)
     private bool _longNext;
@@ -502,8 +505,8 @@ public class AdcPeripheral
             var refs = (_config.RefsMask << REFS_SHIFT) | _config.Refs2Mask;
             if (_config.RefsChangeExtendsConversion && ((value ^ oldValue) & refs) != 0)
             {
-                // A conversion not yet at its start edge takes the new reference, so it is the next one
-                if (_converting && Now >= _startAt) _longNext = true;
+                // A conversion whose selection is not locked yet takes the new reference, so it is the next one
+                if (_converting && Now >= _lockAt) _longNext = true;
                 else _conversionCycles = 25;
             }
 
@@ -749,15 +752,21 @@ public class AdcPeripheral
                 // signal. Three additional CPU clock cycles are used for synchronization logic."
                 _prescalerOrigin = now + 3;
                 _startAt = _prescalerOrigin + n / 2;
+                // "ADMUX can be safely updated ... During conversion, minimum one ADC clock cycle after the trigger event
+                // ... the new settings will affect the next ADC conversion": the selection is the triggered conversion's
+                // no later than one ADC clock after the trigger, which at clk/2 and clk/4 is before its start edge
+                _lockAt = Math.Min(_startAt, now + n);
                 break;
             case StartKind.FreeRunning:
                 // "In Free Running mode, a new conversion will be started immediately after the conversion completes"
                 _startAt = _completeAt;
+                _lockAt = _startAt;
                 break;
             default:
                 // "When initiating a single ended conversion by setting the ADSC bit in ADCSRA, the conversion starts
                 // at the following rising edge of the ADC clock cycle"
                 _startAt = NextEdge(now, n);
+                _lockAt = _startAt;
                 // CKADC2 as it is when the user initiates the conversion
                 _ckAdc2High = CkAdc2High(now, n);
                 break;
@@ -811,7 +820,7 @@ public class AdcPeripheral
     // "Changing the ADLAR bit will affect the ADC Data Register immediately, regardless of any ongoing conversions"
     private void SelectionWritten(ushort address, byte oldValue, byte newValue)
     {
-        if (_converting && Now < _startAt) Latch(SelectedInput());
+        if (_converting && Now < _lockAt) Latch(SelectedInput());
 
         if (address == _config.AdlarRegister && ((oldValue ^ newValue) & _config.AdlarMask) != 0) Present();
     }
