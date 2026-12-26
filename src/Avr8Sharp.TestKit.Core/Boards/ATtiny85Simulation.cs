@@ -135,7 +135,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     /// <summary>Flash self-programming (with SELFPRGEN), fuses, lock bits and signature.</summary>
     public SelfProgrammingPeripheral SelfProgramming { get; }
 
-    public ATtiny85Simulation() : base(Flash, Sram)
+    public ATtiny85Simulation() : base(Flash, Sram, 0x60)
     {
         WithFrequency(Frequency);
         Cpu.RamStart = 0x60;

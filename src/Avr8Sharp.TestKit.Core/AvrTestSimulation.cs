@@ -102,9 +102,12 @@ public class AvrTestSimulation
     public byte[] Data => Runner.Cpu.Mmio.Data;
     public MemoryView Memory => new(Runner.Cpu.Mmio.Data);
 
-    protected AvrTestSimulation(int flashSize, int sramBytes)
+    /// <param name="flashSize">The flash in bytes.</param>
+    /// <param name="sramBytes">The internal SRAM in bytes.</param>
+    /// <param name="ramStart">The first SRAM address; given, the data space ends at the last SRAM byte, so an access beyond it stops the run.</param>
+    protected AvrTestSimulation(int flashSize, int sramBytes, int ramStart = -1)
     {
-        Runner = new AvrRunner(AvrRunner.ErasedFlash(flashSize), sramBytes);
+        Runner = new AvrRunner(AvrRunner.ErasedFlash(flashSize), sramBytes, ramStart);
         _decoder = new NativeLutDecoder();
     }
 

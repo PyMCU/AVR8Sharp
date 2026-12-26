@@ -6,9 +6,9 @@ namespace AVR8Sharp.Core.Utils;
 
 public enum DecoderType { Switch, Lut, NativeLut }
 
-public class AvrRunner(byte[] program, int sramBytes)
+public class AvrRunner(byte[] program, int sramBytes, int ramStart = -1)
 {
-	public readonly Cpu Cpu = new(program, sramBytes);
+	public readonly Cpu Cpu = new(program, sramBytes, ramStart);
 	private int _workUnitCycles = 500000;
 	
 	public uint Speed { get; private set; } = 16_000_000U;

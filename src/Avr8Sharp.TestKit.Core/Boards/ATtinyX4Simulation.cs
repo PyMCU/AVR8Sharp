@@ -126,7 +126,7 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
     /// <summary>Flash self-programming (with SELFPRGEN), fuses, lock bits and signature.</summary>
     public SelfProgrammingPeripheral SelfProgramming { get; }
 
-    public ATtinyX4Simulation(int flash, int sram) : base(flash, sram)
+    public ATtinyX4Simulation(int flash, int sram) : base(flash, sram, 0x60)
     {
         WithFrequency(Frequency);
         Cpu.StackLowLimit = 0x60;   // SRAM starts at 0x60 on ATtiny parts

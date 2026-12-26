@@ -226,6 +226,8 @@ public unsafe partial class Cpu
 	public int StackLowLimit { get; set; } = 0;
 
 	private int _ramStart = -1;
+	// The address the data array places the SRAM at: RegisterSpace, or the first SRAM address given to the constructor
+	private readonly int _sramBase = RegisterSpace;
 	/// <summary>
 	/// The chip's first SRAM address, i.e. the end of the register/I/O space that
 	/// <see cref="Reset"/> returns to reset values. When not set it is 0x200 for cores
@@ -243,11 +245,11 @@ public unsafe partial class Cpu
 	}
 
 	/// <summary>
-	/// The chip's last SRAM address (RAMEND), where the stack pointer points after a reset. The data
-	/// space is sized for SRAM that starts at 0x100, so a chip whose SRAM starts lower (the ATtinies,
-	/// at 0x60) ends that much lower too: 0x9F for the 64 bytes of an ATtiny13.
+	/// The chip's last SRAM address (RAMEND), where the stack pointer points after a reset. Built with its first SRAM
+	/// address, the data space ends here: 0x9F for the 64 bytes of an ATtiny13. Built without it, the data space is
+	/// sized for SRAM that starts at 0x100, and a chip whose SRAM starts lower ends that much lower than the array.
 	/// </summary>
-	public int RamEnd => Mmio.Data.Length - 1 - Math.Max (0, RegisterSpace - RamStart);
+	public int RamEnd => Mmio.Data.Length - 1 - Math.Max (0, _sramBase - RamStart);
 	/// <summary>
 	/// The core variant this CPU models. Instructions the variant does not have throw
 	/// <see cref="AvrUnsupportedInstructionException"/> instead of executing. Every instruction
@@ -306,10 +308,21 @@ public unsafe partial class Cpu
 	public Dictionary<uint, GpioPort> GpioByPort { get; } = [];
 	#endregion
 
-	public Cpu (ushort[] program, int sramBytes = 8192)
+	/// <param name="program">The flash, one word per element.</param>
+	/// <param name="sramBytes">The internal SRAM in bytes.</param>
+	/// <param name="ramStart">
+	/// The first SRAM address, as <see cref="RamStart"/>. Given, the data space ends at the last SRAM byte, so an
+	/// access beyond it stops the run as one beyond the array does; at least 0x60, the end of the 64 I/O registers,
+	/// which the core reads without a bounds check. Left out, the SRAM is placed at 0x100 (0x200 on the ATmega2560's
+	/// array, which also starts there).
+	/// </param>
+	public Cpu (ushort[] program, int sramBytes = 8192, int ramStart = -1)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegative(sramBytes); // _data relies on a full register space
-		Mmio = new MmioController (sramBytes + RegisterSpace);
+		if (ramStart >= 0) ArgumentOutOfRangeException.ThrowIfLessThan(ramStart, 0x60);
+		_sramBase = ramStart >= 0 ? ramStart : RegisterSpace;
+		_ramStart = ramStart;
+		Mmio = new MmioController (sramBytes + _sramBase);
 		_ram = Mmio.Data;
 		_data = Mmio.DataPtr;
 		_stackLimit = _ram.Length;
@@ -326,10 +339,14 @@ public unsafe partial class Cpu
 		Reset ();
 	}
 
-	public Cpu (byte[] program, int sramBytes = 8192)
+	/// <inheritdoc cref="Cpu(ushort[], int, int)"/>
+	public Cpu (byte[] program, int sramBytes = 8192, int ramStart = -1)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegative(sramBytes); // _data relies on a full register space
-		Mmio = new MmioController (sramBytes + RegisterSpace);
+		if (ramStart >= 0) ArgumentOutOfRangeException.ThrowIfLessThan(ramStart, 0x60);
+		_sramBase = ramStart >= 0 ? ramStart : RegisterSpace;
+		_ramStart = ramStart;
+		Mmio = new MmioController (sramBytes + _sramBase);
 		_ram = Mmio.Data;
 		_data = Mmio.DataPtr;
 		_stackLimit = _ram.Length;

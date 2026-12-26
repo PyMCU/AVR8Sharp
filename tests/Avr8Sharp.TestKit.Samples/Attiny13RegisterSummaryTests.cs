@@ -110,7 +110,7 @@ public class Attiny13RegisterSummaryTests
                 ldi r31, 0
             loop:
                 st Z+, r16
-                cpi r30, 0x60
+                cpi r30, 0x5F       ; SREG left alone: I set would let an interrupt push onto SP = 0xFF, past RAMEND
                 brne loop
                 break
             """);

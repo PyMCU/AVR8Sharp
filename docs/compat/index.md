@@ -45,7 +45,8 @@ Known limitations:
 - Where no datasheet says what the chip does, the emulator has a rule of its own and says
   so: a reserved opcode and `DES` do nothing, and a data address beyond the internal RAM,
   without external memory, stops the run with an exception, as a stack that leaves the RAM
-  does.
+  does. The data space ends at RAMEND on every preset, on the ATtinies too, whose SRAM starts at
+  0x60 (0x9F on the ATtiny13A); a custom `Cpu` given its first SRAM address ends there as well.
 - Levels change on whole CPU clocks. What the datasheets give in nanoseconds has nothing to
   act on at that resolution: the 50 ns spike filter and the slew-rate limiter of the TWI, the
   delay on SDA in front of the USI's start detector, the set-up and hold times of the buses.

@@ -88,7 +88,7 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
     /// <summary>Flash self-programming (with SELFPRGEN), fuses and lock bits. The ATtiny13 cannot read its signature row.</summary>
     public SelfProgrammingPeripheral SelfProgramming { get; }
 
-    public ATtiny13Simulation() : base(Flash, Sram)
+    public ATtiny13Simulation() : base(Flash, Sram, 0x60)
     {
         WithFrequency(Frequency);
         Cpu.StackLowLimit = 0x60;

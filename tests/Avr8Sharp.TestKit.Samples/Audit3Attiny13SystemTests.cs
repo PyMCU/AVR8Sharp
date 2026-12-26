@@ -696,6 +696,8 @@ public class Audit3Attiny13SystemTests
             sleep
             in r22, 0x3A
             break
+        done:
+            rjmp done           ; a run past BREAK must not fall into a handler and RETI from RAMEND
         int0:
             inc r20
             reti
