@@ -7,7 +7,8 @@ namespace Avr8Sharp.TestKit.Boards;
 /// Pre-configured simulation for the <b>ATtiny85</b>.
 /// <para>
 /// All standard peripherals are created automatically:
-/// Port B (the only GPIO port), Timer 0, and Timer 1.
+/// Port B (the only GPIO port), Timer 0, Timer 1 with its PLL, the EEPROM, the ADC, the watchdog
+/// and the clock prescaler (CLKPR).
 /// The ATtiny85 has no hardware USART; use the USI peripheral via
 /// <see cref="AvrTestSimulation.AddUsart"/> if needed.
 /// </para>
@@ -51,16 +52,16 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         digitalInputDisable: 0x34, digitalInputDisableMask: 0x3F);
 
     // ── ATtiny85 Timer 0 config ───────────────────────────────────────────────
-    // 8-bit, registers at 0x48–0x53 area; interrupt vectors use 2-byte entries.
-    // TIFR 0x58, TIMSK 0x59; OVF vector 5, COMPA 0xA, COMPB 0xB
+    // 8-bit, registers at 0x48–0x53 area; one word per vector, so the vector number is the word address.
+    // TIFR 0x58, TIMSK 0x59; OVF vector 5, COMPA 10, COMPB 11 (iotnx5.h:383, 412, 419)
     private static readonly TimerConfig Tiny85Timer0Config = new(
         bits: 8,
         dividers: TimerPeripheral.Timer01Dividers,
         captureInterrupt:     0,
-        comparatorAInterrupt: 0x0A,  // vector 5
-        comparatorBInterrupt: 0x0B,  // but COMPB shares the pin set—B is absent; 0xB kept for compat
+        comparatorAInterrupt: 0x0A,
+        comparatorBInterrupt: 0x0B,
         comparatorCInterrupt: 0,
-        overflowInterrupt:    0x05,  // vector 5 (OVF)
+        overflowInterrupt:    0x05,
         tccra: 0x4A, tccrb: 0x53, tccrc: 0x00,
         tcnt:  0x52, ocra:  0x49,  ocrb: 0x48, ocrc: 0, icr: 0,
         timsk: 0x59, tifr:  0x58,
@@ -83,7 +84,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     // ── EEPROM ────────────────────────────────────────────────────────────────
     // ATtiny85: EECR=0x3C, EEDR=0x3D, EEARL=0x3E, EEARH=0x3F (I/O 0x1C..0x1F + 0x20).
     // The address is 9 bits wide, so EEARH only has bit 0; the backend ignores the other bits.
-    // EE_RDY: vector 7, word address 0x06
+    // EE_RDY: vector 6, word address 0x06 (iotnx5.h:390)
     private static readonly EepromConfig Tiny85EepromConfig = new EepromConfig(
         eepromReadyInterrupt: 0x06,
         eecr: 0x3C, eedr: 0x3D, eearl: 0x3E, eearh: 0x3F,
@@ -92,7 +93,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     // ── GPIO ──────────────────────────────────────────────────────────────────
     /// <summary>
     /// Port B — the only I/O port on the ATtiny85.
-    /// Pins: PB0–PB5 (PB3=RESET by default).
+    /// Pins: PB0–PB5 (PB5=RESET by default).
     /// </summary>
     public GpioPort PortB { get; }
 
@@ -109,6 +110,12 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     /// <summary>ATtiny85 internal EEPROM — 512 bytes, volatile (in-memory backend).</summary>
     public EepromPeripheral Eeprom { get; }
 
+    /// <summary>10-bit ADC: ADC0 on PB5, ADC1 on PB2, ADC2 on PB4, ADC3 on PB3. Channels read 0 V until set via <see cref="AdcPeripheral.ChannelValues"/>.</summary>
+    public AdcPeripheral Adc { get; }
+
+    /// <summary>Watchdog timer. It also owns MCUSR, which reads PORF (0x01) after construction.</summary>
+    public WatchdogPeripheral Watchdog { get; }
+
     // The low I/O space holds ADC/USI/timer registers here, so a missing ATmega port is not detectable.
     protected override bool ChecksUnmountedPorts => false;
 
@@ -119,9 +126,13 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         Cpu.SleepConfig = SleepConfig.McucrTiny;
         Cpu.OscillatorStartUpCycles = 6;    // internal RC oscillator, default start-up fuses
 
+        AddClock(ClockPeripheral.AttinyClockConfig, out var clock);
         AddGpio(Tiny85PortBConfig, out var portB); PortB = portB;
         AddTimer(Tiny85Timer0Config, out var t0);  Timer0 = t0;
-        Timer1 = new AttinyTimer1Peripheral(Cpu, Tiny85Timer1Config);
+        Timer1 = new AttinyTimer1Peripheral(Cpu, Tiny85Timer1Config, Frequency);
+        clock.FrequencyChanged += hz => Timer1.ClockFrequency = hz;
         AddEeprom(Tiny85EepromConfig, out var eeprom, 512); Eeprom = eeprom;
+        AddAdc(AdcPeripheral.Attiny85AdcConfig, out var adc); Adc = adc;
+        AddWatchdog(WatchdogPeripheral.Tiny85WatchdogConfig, out var watchdog); Watchdog = watchdog;
     }
 }

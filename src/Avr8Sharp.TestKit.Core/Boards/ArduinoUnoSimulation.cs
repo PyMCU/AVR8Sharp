@@ -95,6 +95,7 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
 
         AddUsart(UsartPeripheral.Usart0Config, out var serial); Serial = serial;
 
+        AddClock(ClockPeripheral.ClockConfig, out _);
         AddEeprom(EepromPeripheral.EepromConfig, out var eeprom); Eeprom = eeprom;
 
         AddSpi(SpiPeripheral.SpiConfig, out var spi); Spi = spi;

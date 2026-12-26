@@ -44,6 +44,9 @@ public class AvrTestSimulation
 
     private ClockPeripheral? _clock;
 
+    // Cycle at which the current time-based run ends; FrequencyChanged rescales it when CLKPR changes mid-run
+    private long _runTarget;
+
     // PORT register addresses of the GPIO ports mounted through AddGpio.
     private readonly HashSet<ushort> _mountedPorts = new();
     private UnmountedAccessMode _unmountedAccess = UnmountedAccessMode.Ignore;
@@ -93,6 +96,9 @@ public class AvrTestSimulation
         return this;
     }
 
+    /// <summary>The system clock (CLKPR), or <c>null</c> until <see cref="AddClock"/> or <see cref="AddWatchdog"/> adds one.</summary>
+    public ClockPeripheral? Clock => _clock;
+
     public byte[] Data => Runner.Cpu.Mmio.Data;
     public MemoryView Memory => new(Runner.Cpu.Mmio.Data);
 
@@ -108,10 +114,14 @@ public class AvrTestSimulation
 
     // ── Program loading ──────────────────────────────────────────────────────
 
-    /// <summary>Sets the CPU clock frequency (default: 16 MHz).</summary>
+    /// <summary>
+    /// Sets the CPU clock frequency (default: 16 MHz). With a <see cref="Clock"/> this is its
+    /// <see cref="ClockPeripheral.BaseFrequency"/>, which the CLKPR prescaler then divides.
+    /// </summary>
     public AvrTestSimulation WithFrequency(uint hz)
     {
-        Runner.SetSpeed(hz);
+        if (_clock != null) _clock.BaseFrequency = hz;
+        else Runner.SetSpeed(hz);
         return this;
     }
 
@@ -195,7 +205,7 @@ public class AvrTestSimulation
     public AvrTestSimulation AddEeprom(EepromConfig config, out EepromPeripheral eeprom, uint eepromSize = 1024)
     {
         var backend = new EepromMemoryBackend(eepromSize);
-        eeprom = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed);
+        eeprom = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed) { Clock = _clock };
         return this;
     }
 
@@ -203,7 +213,7 @@ public class AvrTestSimulation
     public AvrTestSimulation AddEeprom(EepromConfig config, uint eepromSize = 1024)
     {
         var backend = new EepromMemoryBackend(eepromSize);
-        _ = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed);
+        _ = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed) { Clock = _clock };
         return this;
     }
 
@@ -229,13 +239,33 @@ public class AvrTestSimulation
     }
 
     /// <summary>
+    /// Adds the system clock prescaler (CLKPR) at the current frequency. From then on the runner's speed
+    /// and the time-based <c>Run*</c> methods follow the effective CPU frequency, and an EEPROM added
+    /// later times its writes by it.
+    /// </summary>
+    public AvrTestSimulation AddClock(ClockConfig config, out ClockPeripheral clock)
+    {
+        clock = new ClockPeripheral(Runner.Cpu, Runner.Speed, config);
+        clock.FrequencyChanged += hz =>
+        {
+            var old = Runner.Speed;
+            Runner.SetSpeed(hz);
+            var now = (long)Runner.Cpu.Cycles;
+            if (_runTarget > now) _runTarget = now + (long)((_runTarget - now) * (double)hz / old);
+        };
+        _clock = clock;
+        return this;
+    }
+
+    /// <summary>
     /// Adds the watchdog together with its system clock. The peripheral owns MCUSR, so MCUSR reads
     /// PORF after this call and a CPU reset sets EXTRF (a watchdog reset sets WDRF).
     /// </summary>
     public AvrTestSimulation AddWatchdog(WatchdogConfig config, out WatchdogPeripheral watchdog)
     {
-        _clock ??= new ClockPeripheral(Runner.Cpu, Runner.Speed, ClockPeripheral.ClockConfig);
-        watchdog = new WatchdogPeripheral(Runner.Cpu, config, _clock);
+        var clock = _clock;
+        if (clock == null) AddClock(ClockPeripheral.ClockConfig, out clock);
+        watchdog = new WatchdogPeripheral(Runner.Cpu, config, clock);
         return this;
     }
 
@@ -348,7 +378,7 @@ public class AvrTestSimulation
     /// Returns <c>this</c> for chaining.
     /// </summary>
     public AvrTestSimulation RunMilliseconds(double ms)
-        => RunCycles((long)(ms / 1000.0 * Runner.Speed));
+        => RunSeconds(ms / 1000.0);
 
     /// <summary>
     /// Runs the simulation for <paramref name="us"/> simulated microseconds at the configured
@@ -357,7 +387,19 @@ public class AvrTestSimulation
     /// Returns <c>this</c> for chaining.
     /// </summary>
     public AvrTestSimulation RunMicroseconds(double us)
-        => RunCycles((long)(us / 1_000_000.0 * Runner.Speed));
+        => RunSeconds(us / 1_000_000.0);
+
+    private AvrTestSimulation RunSeconds(double seconds)
+    {
+        _runTarget = (long)Runner.Cpu.Cycles + (long)(seconds * Runner.Speed);
+        while ((long)Runner.Cpu.Cycles < _runTarget)
+        {
+            // shortcut: a CLKPR change inside the last slice overshoots by up to one slice (100 us at the old clock); exact would need the decoder to stop on request
+            var slice = _clock == null ? long.MaxValue : Math.Max(1, Runner.Speed / 10_000);
+            RunCycles(Math.Min(_runTarget - (long)Runner.Cpu.Cycles, slice));
+        }
+        return this;
+    }
 
     /// <summary>
     /// Executes exactly <paramref name="count"/> instructions.
@@ -449,8 +491,8 @@ public class AvrTestSimulation
         Func<AvrTestSimulation, bool> predicate,
         double maxMs = 1000)
     {
-        var deadline = (long)Runner.Cpu.Cycles + (long)(maxMs / 1000.0 * Runner.Speed);
-        while ((long)Runner.Cpu.Cycles < deadline)
+        _runTarget = (long)Runner.Cpu.Cycles + (long)(maxMs / 1000.0 * Runner.Speed);
+        while ((long)Runner.Cpu.Cycles < _runTarget)
         {
             if (predicate(this)) return this;
             if (!_counting) Step(); else StepCounted();
@@ -621,7 +663,12 @@ public class AvrTestSimulation
 
     /// <summary>Runs <paramref name="ms"/> simulated milliseconds through the profiling slow path.</summary>
     public AvrTestSimulation RunMillisecondsProfiled(double ms, ProfilingDecoder decoder)
-        => RunCyclesProfiled((long)(ms / 1000.0 * Runner.Speed), decoder);
+    {
+        _runTarget = (long)Runner.Cpu.Cycles + (long)(ms / 1000.0 * Runner.Speed);
+        while ((long)Runner.Cpu.Cycles < _runTarget)
+            StepProfiling(decoder);
+        return this;
+    }
 
     /// <summary>Runs exactly <paramref name="count"/> instructions through the profiling slow path.</summary>
     public AvrTestSimulation RunInstructionsProfiled(int count, ProfilingDecoder decoder)

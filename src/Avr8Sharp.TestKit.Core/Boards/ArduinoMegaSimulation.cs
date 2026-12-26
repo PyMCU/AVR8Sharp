@@ -94,8 +94,8 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
     /// <summary>Scripted I²C slave; NACKs every address until one is added to <see cref="TwiDeviceStub.Addresses"/>.</summary>
     public TwiDeviceStub TwiBus { get; }
     /// <summary>
-    /// 10-bit ADC with 16 single-ended channels (A0-A15; channels 8-15 via MUX5), the 1.1 V bandgap
-    /// and GND. Differential inputs are not modelled. Channels read 0 V until set via <see cref="AdcPeripheral.ChannelValues"/>.
+    /// 10-bit ADC with 16 single-ended channels (A0-A15; channels 8-15 via MUX5), the differential
+    /// channels with gain 1, 10 and 200, the 1.1 V bandgap and GND. Channels read 0 V until set via <see cref="AdcPeripheral.ChannelValues"/>.
     /// </summary>
     public AdcPeripheral Adc { get; }
     /// <summary>Watchdog timer. It also owns MCUSR, which reads PORF (0x01) after construction.</summary>
@@ -135,6 +135,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         AddUsart(UsartPeripheral.Mega2560Usart2Config, out var s2); Serial2 = s2;
         AddUsart(UsartPeripheral.Mega2560Usart3Config, out var s3); Serial3 = s3;
 
+        AddClock(ClockPeripheral.ClockConfig, out _);
         AddEeprom(EepromPeripheral.Mega2560EepromConfig, out var eeprom, EepromSize); Eeprom = eeprom;
 
         AddSpi(SpiPeripheral.Mega2560SpiConfig, out var spi); Spi = spi;
