@@ -63,10 +63,9 @@ public class UsiPeripheral
     private bool _twoWireTaken;
     private bool _updating;
     private bool _outputsDirty;
-    // The last USIDR write: the cycle its instruction started on and the edge it landed on. An edge in between
-    // comes before the write lands, or with it, but is served after it.
-    private ulong _usidrWriteFrom = ulong.MaxValue;
-    private ulong _usidrWriteEdge;
+    // The edge the last USIDR write landed on. A clock edge served after the write and dated up to it came in the
+    // write's instruction, before the write landed or with it: the value written wins either way.
+    private long _usidrWriteEdge = -1;
     // A USITC strobe is moving USCK
     private bool _strobing;
     // DI before its last change, and the cycle PINx shows that change from: it reached the pin the cycle before
@@ -160,7 +159,7 @@ public class UsiPeripheral
     {
         // The port has already released every override and the registers read zero
         _clockSelect = 0;
-        _usidrWriteFrom = ulong.MaxValue;
+        _usidrWriteEdge = -1;
         _dataChangeFrom = 0;
         _latch = false;
         _startHold = false;
@@ -278,7 +277,6 @@ public class UsiPeripheral
     {
         if (_clock.PowerReduced) return true;
         _cpu.Mmio.Data[address] = (byte)((oldValue & ~mask) | (value & mask));
-        _usidrWriteFrom = _cpu.Cycles;
         _usidrWriteEdge = WriteEdge();
         UpdateOutputs();
         return true;
@@ -287,10 +285,9 @@ public class UsiPeripheral
     private bool DelegateWriteHookUsicr(byte value, byte oldValue, ushort address, byte mask)
     {
         if (_clock.PowerReduced) return true;
-        // USICLK: "The value shifted into the USI Data Register is sampled the previous instruction cycle", the
-        // cycle before the one the write lands in (a write by the host comes before the cycle about to run)
-        var landing = WriteEdge();
-        var sampled = landing > _cpu.Cycles ? landing - 2 : _cpu.Cycles - 1;
+        // USICLK: "The value shifted into the USI Data Register is sampled the previous instruction cycle", the cycle
+        // before the write's own (Cpu.Cycles, whatever instruction wrote: OUT's only cycle, SBI's second)
+        var sampled = _cpu.Cycles - 1;
         var input = sampled + 1 >= _dataChangeFrom ? DataInput : _dataBefore;
         var strobes = value & mask & (USICLK | USITC);
         var control = (byte)(((oldValue | _clockSelect) & ~mask) | (value & mask));
@@ -332,20 +329,21 @@ public class UsiPeripheral
     // write of USICR and cannot coincide with one of USIDR.
     private void ShiftUnlessWritten(bool input)
     {
-        var edge = _cpu.EventCycle;
-        if (edge <= _usidrWriteFrom || edge > _usidrWriteEdge) Shift(input);
+        if ((long)_cpu.EventCycle > _usidrWriteEdge) Shift(input);
     }
 
-    // The edge a write lands on, as the port dates it: the end of the instruction at the program counter, which
-    // writes in its only cycle (OUT) or its second (SBI, CBI, ST, STD, STS); a write by the host between two
-    // instructions lands at once. An edge from outside is dated by the cycle it reaches the pin, a clock event by
-    // the cycle it was due on (Cpu.EventCycle).
-    private ulong WriteEdge()
+    // The edge a write lands on, as the port dates it (WrittenFrom): the end of the cycle Cpu.Cycles holds, for every
+    // instruction that writes a register (OUT in its only cycle, SBI, CBI, ST, STD and STS in their second, which they
+    // have counted by then: Figure 8-4). A write by the host between two instructions lands at once, before any edge
+    // that comes after it, so no edge falls within it (-1). The opcode is looked at only to tell an instruction from
+    // the host, as the port does. An edge from outside is dated by the cycle it reaches the pin, a clock event by the
+    // cycle it was due on (Cpu.EventCycle).
+    private long WriteEdge()
     {
         var pc = _cpu.Pc;
         var opcode = pc < _cpu.ProgramMemory.Length ? _cpu.ProgramMemory[pc] : (ushort)0;
-        if ((opcode & 0xf800) == 0xb800 || (opcode & 0xfd00) == 0x9800 || (opcode & 0xfe00) == 0x9200 || (opcode & 0xd200) == 0x8200) return _cpu.Cycles + 1;
-        return _cpu.Cycles;
+        if ((opcode & 0xf800) == 0xb800 || (opcode & 0xfd00) == 0x9800 || (opcode & 0xfe00) == 0x9200 || (opcode & 0xd200) == 0x8200) return (long)_cpu.Cycles + 1;
+        return -1;
     }
 
     private void Shift(bool input)

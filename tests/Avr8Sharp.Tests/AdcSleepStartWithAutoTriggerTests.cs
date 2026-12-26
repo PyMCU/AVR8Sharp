@@ -68,9 +68,9 @@ public class AdcSleepStartWithAutoTrigger : AvrTestBase
 		adc.ReadChannelVolts = channel => { samples.Add (Cpu.EventCycle); return 2.5; };
 		var decoder = new AVR8Sharp.Core.Decoders.NativeLutDecoder ();
 		decoder.RunUntil (Cpu, 100 + 25 * (ulong)Adck + 3 * 13 * (ulong)Adck);
-		// ADEN at cycle 4 (LDI, STS, LDI, then STS ADCSRA), SLEEP at 9: the first rising edge after it is at 4 + 64, the
+		// ADEN at cycle 5, the second cycle of the STS that writes ADCSRA (LDI 0, STS 1 and 2, LDI 3, STS 4 and 5): "The internal data SRAM access is performed in two clkCPU cycles" (Figure 8-4); SLEEP at 8. The first rising edge after it is at 5 + 64, the
 		// sample-and-hold 13.5 ADC clocks later; the free running ones 1.5 clocks into each next conversion
-		const ulong start = 4 + Adck / 2;
+		const ulong start = 5 + Adck / 2;
 		Assert.That (samples, Is.EqualTo (new[] {
 			start + 27 * Adck / 2,
 			start + 25 * Adck + 3 * Adck / 2,
