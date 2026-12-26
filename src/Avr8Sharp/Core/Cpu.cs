@@ -170,8 +170,8 @@ public unsafe partial class Cpu
 	public int RamEnd => Mmio.Data.Length - 1 - Math.Max (0, RegisterSpace - RamStart);
 	/// <summary>
 	/// The core variant this CPU models. Instructions the variant does not have throw
-	/// <see cref="AvrUnsupportedInstructionException"/> instead of executing; instructions
-	/// whose cost differs between variants are charged the modelled variant's cycles.
+	/// <see cref="AvrUnsupportedInstructionException"/> instead of executing. Every instruction
+	/// is charged the cycles of the classic core: the XMEGA timings are not modelled.
 	/// Defaults to <see cref="AvrCore.Classic"/>, the ATmega328P / ATmega2560 / ATtiny core.
 	/// </summary>
 	public AvrCore Core { get; set; } = AvrCore.Classic;
