@@ -21,19 +21,31 @@ public class AdcPeripheral
     };
 
     /// <summary>
-    /// ATmega2560 mux: single-ended ADC0..ADC7 (MUX5=0, MUX 0..7) and ADC8..ADC15 (MUX5=1,
-    /// MUX 0..7, index 0x20..0x27), 1.1 V bandgap (0x1E) and GND (0x1F). Differential inputs are
-    /// not modelled and read as 0 V.
+    /// ATmega2560 mux (datasheet table 26-4): single-ended ADC0..ADC7 (MUX5=0, MUX 0..7) and
+    /// ADC8..ADC15 (MUX5=1, MUX 0..7, index 0x20..0x27), the differential pairs with gain 1, 10
+    /// and 200 of each bank, 1.1 V bandgap (0x1E) and GND (0x1F).
     /// </summary>
     public static ADCMuxConfiguration Atmega2560Channels { get; } = BuildAtmega2560Channels();
 
     private static ADCMuxConfiguration BuildAtmega2560Channels()
     {
         var map = new ADCMuxConfiguration();
-        for (var i = 0; i < 8; i++)
+        for (var bank = 0; bank < 2; bank++)
         {
-            map[i] = new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: i);
-            map[0x20 + i] = new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 8 + i);
+            var mux = bank * 0x20;
+            var adc = bank * 8;
+            for (var i = 0; i < 8; i++)
+            {
+                map[mux + i] = new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: adc + i);
+                map[mux + 0x10 + i] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: adc + i, negativeChannel: adc + 1, gain: 1);
+                // 001000..001111: ADC0/1 - ADC0 and ADC2/3 - ADC2, gain 10 then 200
+                var negative = adc + (i >> 2) * 2;
+                map[mux + 0x08 + i] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: negative + (i & 1), negativeChannel: negative, gain: (i & 2) != 0 ? 200 : 10);
+            }
+            for (var i = 0; i < 6; i++)
+            {
+                map[mux + 0x18 + i] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: adc + i, negativeChannel: adc + 2, gain: 1);
+            }
         }
         map[0x1e] = new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 1.1);
         map[0x1f] = new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 0);
@@ -63,6 +75,165 @@ public class AdcPeripheral
 
     /// <summary>Alias of <see cref="Atmega2560AdcConfig"/> following the Mega2560&lt;Peripheral&gt;Config naming scheme.</summary>
     public static readonly AdcConfig Mega2560AdcConfig = Atmega2560AdcConfig;
+
+    /// <summary>ATtiny25/45/85 trigger sources, ADTS2:0 = 0 to 7 (datasheet table 17-6); 111 is not listed.</summary>
+    public static readonly AdcTriggerSource?[] AttinyTriggerSources =
+    [
+        AdcTriggerSource.FreeRunning,
+        AdcTriggerSource.AnalogComparator,
+        AdcTriggerSource.ExternalInterrupt0,
+        AdcTriggerSource.Timer0CompareMatchA,
+        AdcTriggerSource.Timer0Overflow,
+        AdcTriggerSource.Timer0CompareMatchB,
+        AdcTriggerSource.PinChange,
+        null
+    ];
+
+    /// <summary>ATtiny25/45/85 MUX3:0 (datasheet table 17-4): ADC0..ADC3, differential pairs with gain 1 and 20, VBG, GND, ADC4 (temperature).</summary>
+    public static ADCMuxConfiguration Attiny85Channels { get; } = new ADCMuxConfiguration
+    {
+        { 0, new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 0) },
+        { 1, new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 1) },
+        { 2, new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 2) },
+        { 3, new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 3) },
+        { 4, new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 2, negativeChannel: 2, gain: 1) },
+        { 5, new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 2, negativeChannel: 2, gain: 20) },
+        { 6, new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 2, negativeChannel: 3, gain: 1) },
+        { 7, new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 2, negativeChannel: 3, gain: 20) },
+        { 8, new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 0, negativeChannel: 0, gain: 1) },
+        { 9, new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 0, negativeChannel: 0, gain: 20) },
+        { 10, new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 0, negativeChannel: 1, gain: 1) },
+        { 11, new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 0, negativeChannel: 1, gain: 20) },
+        { 12, new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 1.1) },
+        { 13, new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 0) },
+        { 15, new AdcMuxInput(type: AdcMuxInputType.Temperature) },
+    };
+
+    /// <summary>ATtiny25/45/85 ADC: ADMUX holds REFS1:0, ADLAR, REFS2 and MUX3:0; BIN and IPR in ADCSRB; ADC vector 8.</summary>
+    public static readonly AdcConfig Attiny85AdcConfig = new AdcConfig(
+        admux: 0x27,
+        adcsra: 0x26,
+        adcsrb: 0x23,
+        adcl: 0x24,
+        adch: 0x25,
+        didr0: 0x34,
+        adcInterrupt: 8,
+        numChannels: 4,
+        muxInputMask: 0xf,
+        muxChannels: Attiny85Channels,
+        // REFS2:0 = X00 Vcc, X01 AREF, 010 1.1 V, 011 reserved, 11X 2.56 V (datasheet table 17-3)
+        adcReferences:
+        [
+            AdcReference.AVCC,
+            AdcReference.AREF,
+            AdcReference.Internal1V1,
+            null,
+            AdcReference.AVCC,
+            AdcReference.AREF,
+            AdcReference.Internal2V56,
+            AdcReference.Internal2V56
+        ]
+    )
+    {
+        Refs2Mask = 0x10,
+        BinMask = 0x80,
+        IprMask = 0x20,
+        TriggerSources = AttinyTriggerSources,
+    };
+
+    /// <summary>
+    /// ATtiny24/44/84 MUX5:0 (datasheet tables 16-4 and 16-5): ADC0..ADC7, twelve differential pairs
+    /// with gain 1 and 20 and their reversals, GND, 1.1 V, ADC8 (temperature) and the offset channels.
+    /// </summary>
+    public static ADCMuxConfiguration AttinyX4Channels { get; } = BuildAttinyX4Channels();
+
+    private static ADCMuxConfiguration BuildAttinyX4Channels()
+    {
+        var map = new ADCMuxConfiguration();
+        for (var i = 0; i < 8; i++)
+        {
+            map[i] = new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: i);
+        }
+        (int Positive, int Negative)[] pairs = [(0, 1), (0, 3), (1, 2), (1, 3), (2, 3), (3, 4), (3, 5), (3, 6), (3, 7), (4, 5), (5, 6), (6, 7)];
+        for (var k = 0; k < pairs.Length; k++)
+        {
+            // Pairs sit at 8, 10 .. 30: MUX0 selects gain 20 and MUX5 swaps the inputs
+            var (p, n) = pairs[k];
+            var mux = 8 + 2 * k;
+            map[mux] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: p, negativeChannel: n, gain: 1);
+            map[mux | 1] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: p, negativeChannel: n, gain: 20);
+            map[mux | 0x20] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: n, negativeChannel: p, gain: 1);
+            map[mux | 0x21] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: n, negativeChannel: p, gain: 20);
+        }
+        map[0x20] = new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 0);
+        map[0x21] = new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 1.1);
+        map[0x22] = new AdcMuxInput(type: AdcMuxInputType.Temperature);
+        map[0x23] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 0, negativeChannel: 0, gain: 20);
+        map[0x24] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 3, negativeChannel: 3, gain: 1);
+        map[0x25] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 3, negativeChannel: 3, gain: 20);
+        map[0x26] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 7, negativeChannel: 7, gain: 1);
+        map[0x27] = new AdcMuxInput(type: AdcMuxInputType.Differential, positiveChannel: 7, negativeChannel: 7, gain: 20);
+        return map;
+    }
+
+    /// <summary>ATtiny24/44/84 ADC: ADMUX holds REFS1:0 and MUX5:0; ADLAR and BIN are in ADCSRB; ADC vector 13.</summary>
+    public static readonly AdcConfig AttinyX4AdcConfig = new AdcConfig(
+        admux: 0x27,
+        adcsra: 0x26,
+        adcsrb: 0x23,
+        adcl: 0x24,
+        adch: 0x25,
+        didr0: 0x21,
+        adcInterrupt: 13,
+        numChannels: 8,
+        muxInputMask: 0x3f,
+        muxChannels: AttinyX4Channels,
+        // REFS1:0 = 00 Vcc, 01 AREF (PA0), 10 1.1 V, 11 reserved (datasheet table 16-3)
+        adcReferences:
+        [
+            AdcReference.AVCC,
+            AdcReference.AREF,
+            AdcReference.Internal1V1,
+            null
+        ]
+    )
+    {
+        AdlarRegister = 0x23,
+        AdlarMask = 0x10,
+        BinMask = 0x80,
+    };
+
+    public static ADCMuxConfiguration Attiny13Channels { get; } = new ADCMuxConfiguration
+    {
+        { 0, new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 0) },
+        { 1, new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 1) },
+        { 2, new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 2) },
+        { 3, new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 3) },
+    };
+
+    /// <summary>ATtiny13 ADC: ADMUX holds REFS0, ADLAR and MUX1:0; ADC vector 9.</summary>
+    public static readonly AdcConfig Attiny13AdcConfig = new AdcConfig(
+        admux: 0x27,
+        adcsra: 0x26,
+        adcsrb: 0x23,
+        adcl: 0x24,
+        adch: 0x25,
+        didr0: 0x34,
+        adcInterrupt: 9,
+        numChannels: 4,
+        muxInputMask: 0x3,
+        muxChannels: Attiny13Channels,
+        // REFS0 = 0 Vcc, 1 internal 1.1 V (datasheet table 14-2)
+        adcReferences:
+        [
+            AdcReference.AVCC,
+            AdcReference.Internal1V1
+        ]
+    )
+    {
+        RefsMask = 0x1,
+        TriggerSources = AttinyTriggerSources,
+    };
 
     public static readonly AdcMuxInput FallbackMuxInput = new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 0);
 
@@ -128,11 +299,16 @@ public class AdcPeripheral
         set { aref = value; UpdateCaches(); }
     }
     
-    private int _cachedSampleCycles;
     private double _cachedReferenceVoltage;
     private readonly AdcMuxInput[] _muxArray = new AdcMuxInput[64];
     private int _pendingAdcResult;
     private readonly Action _completeAdcAction;
+    private readonly Action _sampleAction;
+    private AdcMuxInput _convertingInput = FallbackMuxInput;
+    private double _convertingReference;
+    private ClockEventHandle _sampleEvent;
+    private ClockEventHandle _completeEvent;
+    private bool _dataLocked;
 
     public int SampleCycles
     {
@@ -170,14 +346,7 @@ public class AdcPeripheral
     {
         get
         {
-            var admux = _cpu.Mmio.Data[_config.ADMUX];
-            var refs = (admux >> REFS_SHIFT) & REFS_MASK;
-            if (_config.AdcReferences.Length > 4 && (admux & REFS2) != 0)
-            {
-                refs |= 0x4;
-            }
-
-            return _config.AdcReferences[refs] ?? AdcReference.AVCC;
+            return _config.AdcReferences[ReferenceIndex()] ?? AdcReference.AVCC;
         }
     }
 
@@ -202,6 +371,12 @@ public class AdcPeripheral
     }
 
     public double[] ChannelValues { get; }
+
+    /// <summary>
+    /// When set, asked for the voltage of a channel at the moment the sample-and-hold takes it
+    /// (once per side for a differential input); when null, <see cref="ChannelValues"/> is read.
+    /// </summary>
+    public Func<int, double>? ReadChannelVolts;
 
     /// <summary>
     /// Voltage returned by the internal temperature sensor channel (mux input 8 on ATmega328P).
@@ -229,6 +404,7 @@ public class AdcPeripheral
         }
 
         _completeAdcAction = () => CompleteAdcRead(_pendingAdcResult);
+        _sampleAction = () => _pendingAdcResult = Sample(_convertingInput, _convertingReference);
 
         _cpu.Mmio.RegisterWrite(config.ADMUX, (value, _, _, _) => {
             _cpu.Mmio.Data[config.ADMUX] = value;
@@ -241,6 +417,15 @@ public class AdcPeripheral
             if ((value & ADEN) != 0 && (oldValue & ADEN) == 0)
             {
                 _conversionCycles = 25;
+            }
+
+            if (_converting && (value & ADEN) == 0)
+            {
+                // Turning the ADC off terminates the conversion; the ADSC written back by cbi is not a new start
+                _cpu.CancelClockEvent(_sampleEvent);
+                _cpu.CancelClockEvent(_completeEvent);
+                _converting = false;
+                value &= ~ADSC & 0xff;
             }
 
             // ADIF is cleared by writing a one and never stored (datasheet 24.9.2, so sbi on
@@ -262,11 +447,21 @@ public class AdcPeripheral
                     return true;
                 }
 
-                StartConversion();
+                StartConversion(3, 26);
                 return true;
             }
 
             return true;
+        });
+
+        _cpu.Mmio.RegisterRead(config.ADCL, _ => {
+            _dataLocked = true;
+            return _cpu.Mmio.Data[config.ADCL];
+        });
+
+        _cpu.Mmio.RegisterRead(config.ADCH, _ => {
+            _dataLocked = false;
+            return _cpu.Mmio.Data[config.ADCH];
         });
 
         UpdateCaches();
@@ -277,6 +472,7 @@ public class AdcPeripheral
             _converting = false;
             _pendingAdcResult = 0;
             _conversionCycles = 25;
+            _dataLocked = false;
             UpdateCaches();
         };
     }
@@ -284,29 +480,27 @@ public class AdcPeripheral
     /// <summary>
     /// Begins a conversion on the channel currently selected by ADMUX/MUX5, marking ADSC and
     /// the internal converting state. Shared by the firmware-initiated path, free-running
-    /// auto-restart, and external auto-triggers.
+    /// auto-restart, and external auto-triggers. The times are in half ADC clocks.
     /// </summary>
-    private void StartConversion()
+    private void StartConversion(int sampleHalfClocks, int totalHalfClocks)
     {
-        _converting = true;
         _cpu.Mmio.Data[_config.ADCSRA] |= ADSC;
-        var channel = _cpu.Mmio.Data[_config.ADMUX] & MUX_MASK;
-        // MUX5 only selects an input on chips with more than 8 channels (ATmega2560); on the
-        // ATmega328P that ADCSRB bit is reserved.
-        if (_config.NumChannels > 8 && (_cpu.Mmio.Data[_config.ADCSRB] & MUX5) != 0)
+        var channel = _cpu.Mmio.Data[_config.ADMUX] & _config.MuxInputMask;
+        if ((_cpu.Mmio.Data[_config.ADCSRB] & _config.Mux5Mask) != 0)
         {
             channel |= 0x20;
         }
 
-        OnADCRead(_muxArray[channel & 0x3F]);
+        BeginConversion(_muxArray[channel & 0x3F], sampleHalfClocks, totalHalfClocks);
     }
 
     /// <summary>
     /// Notifies the ADC that an auto-trigger event fired. When ADATE=1, the ADC is enabled,
-    /// no conversion is in progress, and <paramref name="source"/> matches the ADTS2:0 bits in
-    /// ADCSRB, a new conversion starts on the rising edge of the trigger (the call itself is the
-    /// edge). Free-running (ADTS=000) self-triggers via <see cref="CompleteAdcRead"/> and is not
-    /// driven here. Boards wire the relevant timer/comparator/external-interrupt event to this.
+    /// no conversion is in progress, and <paramref name="source"/> is the one the ADTS2:0 bits
+    /// in ADCSRB select (see <see cref="AdcConfig.TriggerSources"/>), a new conversion starts on
+    /// the rising edge of the trigger (the call itself is the edge). Free-running (ADTS=000)
+    /// self-triggers via <see cref="CompleteAdcRead"/> and is not driven here. Boards wire the
+    /// relevant timer/comparator/external-interrupt event to this.
     /// </summary>
     public void Trigger(AdcTriggerSource source)
     {
@@ -315,43 +509,77 @@ public class AdcPeripheral
         var adcsra = _cpu.Mmio.Data[_config.ADCSRA];
         if ((adcsra & ADEN) == 0 || (adcsra & ADATE) == 0 || _converting) return;
 
-        if ((_cpu.Mmio.Data[_config.ADCSRB] & ADTS_MASK) != (int)source) return;
+        var adts = _cpu.Mmio.Data[_config.ADCSRB] & ADTS_MASK;
+        var selected = _config.TriggerSources != null ? _config.TriggerSources[adts] : (AdcTriggerSource)adts;
+        if (selected != source) return;
 
-        StartConversion();
+        StartConversion(4, 27);
     }
 
-    public void OnADCRead(AdcMuxInput input)
+    /// <summary>Converts <paramref name="input"/> as a conversion started by ADSC: sampled after 1.5 ADC clocks (13.5 on the first), done after 13 (25).</summary>
+    public void OnADCRead(AdcMuxInput input) => BeginConversion(input, 3, 26);
+
+    private void BeginConversion(AdcMuxInput input, int sampleHalfClocks, int totalHalfClocks)
     {
+        if (_conversionCycles == 25)
+        {
+            sampleHalfClocks = 27;
+            totalHalfClocks = 50;
+        }
+
+        // The channel and reference are latched when the conversion starts (datasheet 24.5)
+        _converting = true;
+        _convertingInput = input;
+        _convertingReference = _cachedReferenceVoltage;
+        var prescaler = Prescaler;
+        _sampleEvent = _cpu.ScheduleClockEvent(_sampleAction, sampleHalfClocks * prescaler / 2);
+        _completeEvent = _cpu.ScheduleClockEvent(_completeAdcAction, totalHalfClocks * prescaler / 2);
+    }
+
+    private double Volts(int channel) => ReadChannelVolts != null ? ReadChannelVolts(channel) : ChannelValues[channel];
+
+    private int Sample(AdcMuxInput input, double reference)
+    {
+        if (input.Type == AdcMuxInputType.Differential)
+        {
+            var positive = Volts(input.PositiveChannel);
+            var negative = Volts(input.NegativeChannel);
+            var adcsrb = _cpu.Mmio.Data[_config.ADCSRB];
+            var difference = (adcsrb & _config.IprMask) != 0 ? negative - positive : positive - negative;
+            if (_config.BinMask == 0 || (adcsrb & _config.BinMask) != 0)
+            {
+                // Bipolar: 9 bits and a sign, two's complement in 10 bits
+                return Math.Clamp((int)Math.Floor(difference * input.Gain / reference * 512), -512, 511) & 0x3ff;
+            }
+
+            return Math.Clamp((int)Math.Floor(difference * input.Gain / reference * 1024), 0, 1023);
+        }
+
         var voltage = input.Type switch
         {
             AdcMuxInputType.Constant => input.Voltage,
-            AdcMuxInputType.SingleEnded => ChannelValues[input.Channel],
-            AdcMuxInputType.Differential => input.Gain * (ChannelValues[input.PositiveChannel] - ChannelValues[input.NegativeChannel]),
+            AdcMuxInputType.SingleEnded => Volts(input.Channel),
             AdcMuxInputType.Temperature => TemperatureVoltage,
             _ => 0.0
         };
 
-        var rawValue = voltage / _cachedReferenceVoltage * 1024;
-        _pendingAdcResult = Math.Clamp((int)Math.Floor(rawValue), 0, 1023);
-
-        _cpu.ScheduleClockEvent(_completeAdcAction, _cachedSampleCycles);
+        return Math.Clamp((int)Math.Floor(voltage / reference * 1024), 0, 1023);
     }
 
     public void CompleteAdcRead(int result)
     {
         _converting = false;
         _conversionCycles = 13;
-        UpdateCaches();
-        var admux = _config.ADMUX;
         var adcl = _config.ADCL;
         var adch = _config.ADCH;
         var adcsra = _config.ADCSRA;
-        if ((_cpu.Mmio.Data[admux] & ADLAR) != 0)
+        // Once ADCL is read a result is lost until ADCH is read, but ADIF is still set (datasheet 24.2)
+        if (!_dataLocked && (_cpu.Mmio.Data[_config.AdlarRegister] & _config.AdlarMask) != 0)
         {
             _cpu.Mmio.Data[adcl] = (byte)((result << 6) & 0xff);
             _cpu.Mmio.Data[adch] = (byte)(result >> 2);
         }
-        else
+        else if (!_dataLocked)
         {
             _cpu.Mmio.Data[adcl] = (byte)(result & 0xff);
             _cpu.Mmio.Data[adch] = (byte)((result >> 8) & 0x3);
@@ -366,33 +594,21 @@ public class AdcPeripheral
             (_cpu.Mmio.Data[adcsra] & ADATE) != 0 &&
             (_cpu.Mmio.Data[_config.ADCSRB] & ADTS_MASK) == 0)
         {
-            StartConversion();
+            StartConversion(5, 26);
         }
     }
 
     private void UpdateCaches()
     {
+        _cachedReferenceVoltage = ReferenceVoltage;
+    }
+
+    private int ReferenceIndex()
+    {
         var admux = _cpu.Mmio.Data[_config.ADMUX];
-        var refs = (admux >> REFS_SHIFT) & REFS_MASK;
-        if (_config.AdcReferences.Length > 4 && (admux & REFS2) != 0) refs |= 0x4;
-
-        var refType = _config.AdcReferences[refs] ?? AdcReference.AVCC;
-        _cachedReferenceVoltage = refType switch
-        {
-            AdcReference.AREF => aref,
-            AdcReference.Internal1V1 => 1.1,
-            AdcReference.Internal2V56 => 2.56,
-            _ => avcc
-        };
-
-        var adcsra = _cpu.Mmio.Data[_config.ADCSRA];
-        var adps = adcsra & ADPS_MASK;
-        var prescaler = adps switch
-        {
-            2 => 4, 3 => 8, 4 => 16, 5 => 32, 6 => 64, 7 => 128,
-            _ => 2
-        };
-        _cachedSampleCycles = _conversionCycles * prescaler;
+        var refs = (admux >> REFS_SHIFT) & _config.RefsMask;
+        if ((admux & _config.Refs2Mask) != 0) refs |= 0x4;
+        return refs;
     }
 }
 
@@ -426,6 +642,9 @@ public enum AdcTriggerSource
     Timer1CompareMatchB = 5,
     Timer1Overflow = 6,
     Timer1CaptureEvent = 7,
+    // Sources of the ATtiny trigger tables, which have no ATmega328P ADTS value
+    Timer0CompareMatchB = 8,
+    PinChange = 9,
 }
 
 public class AdcMuxInput(
@@ -468,4 +687,27 @@ public class AdcConfig(
     public readonly byte MuxInputMask = muxInputMask;
     public readonly ADCMuxConfiguration MuxChannels = muxChannels;
     public readonly AdcReference?[] AdcReferences = adcReferences;
+
+    /// <summary>REFS1:0 after the shift of 6: 0x3, or 0x1 where only REFS0 exists (ATtiny13).</summary>
+    public byte RefsMask { get; init; } = 0x3;
+
+    /// <summary>The REFS2 bit in ADMUX (0x10 on the ATtiny25/45/85), 0 where there is none.</summary>
+    public byte Refs2Mask { get; init; }
+
+    /// <summary>The register that holds ADLAR: ADMUX, or ADCSRB on the ATtiny24/44/84.</summary>
+    public byte AdlarRegister { get; init; } = admux;
+
+    public byte AdlarMask { get; init; } = 0x20;
+
+    /// <summary>MUX5 in ADCSRB: bit 3 on the ATmega2560, bit 5 on the ATmega32U4, 0 where MUX5 is in ADMUX or absent.</summary>
+    public byte Mux5Mask { get; init; } = (byte)(numChannels > 8 ? 0x08 : 0);
+
+    /// <summary>BIN in ADCSRB; 0 on chips whose differential results are always two's complement (ATmega2560).</summary>
+    public byte BinMask { get; init; }
+
+    /// <summary>IPR in ADCSRB (ATtiny25/45/85), which swaps the inputs of a differential pair.</summary>
+    public byte IprMask { get; init; }
+
+    /// <summary>The trigger source each ADTS2:0 value selects; null means the ATmega328P table.</summary>
+    public AdcTriggerSource?[]? TriggerSources { get; init; }
 }
