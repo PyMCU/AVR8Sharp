@@ -13,7 +13,7 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 | USART | ✅ | Asynchronous, synchronous (master and slave) and master SPI mode; a two-level receive FIFO plus the shift register; MPCM; 9-bit frames; TXD, RXD and XCK on the port, bit by bit; XCK free-running in synchronous master mode and delayed two clocks in slave mode | |
 | Timer 0/2 (8-bit) | ✅ | Normal, CTC, fast PWM, phase-correct PWM; compare outputs drive their pins; one free-running prescaler shared by the timers, GTCCR (PSRSYNC, PSRASY, TSM); Timer/Counter2 on a watch crystal (ASSR), with no compare while a write is in transfer and TCNT2 held after a wake-up | On the crystal, what the datasheet leaves open: the start-up time of the crystal ("might take as long as one second"), a write while its busy flag is set, a switch of AS2 ("might be corrupted") |
 | Timer 1/3/4/5 (16-bit) | ✅ | As above, plus input capture from the ICPn pin (Uno and Mega) or from the analog comparator (ACIC), the noise canceller (ICNCn), and ICRn as TOP | |
-| ATtiny85 TC1 (8-bit) | ✅ | Normal, CTC1, PWM1A/PWM1B with OCR1C as TOP, prescalers /1 to /16384 on a free-running prescaler; the PLL (PLLCSR, PCK at 64 or 32 MHz); the inverted outputs with dead time; the synchronisation registers between the I/O registers and the counter (`AttinyTimer1Peripheral`) | |
+| ATtiny85 TC1 (8-bit) | ✅ | Normal, CTC1, PWM1A/PWM1B with OCR1C as TOP, prescalers /1 to /16384 on a free-running prescaler; the PLL (PLLCSR, PCK at 64 or 32 MHz); the inverted outputs with dead time; the synchronisation registers between the I/O registers and the counter; the ATtiny15 compatibility mode (`AttinyTimer1Peripheral`) | |
 | SPI | ✅ | Master and slave; SCK, MOSI, MISO and SS on the port; mode fault; the byte-level calls | The delay of the first SCK edge after the SPDR write and MOSI keeping its last bit when idle are not taken from the datasheet |
 | TWI (I²C) | ✅ | Master and slave, by bytes or on SDA and SCL: clock stretching, arbitration, the clock synchronisation of masters of different speeds, bus errors, the address match in every sleep mode; TWWC | |
 | ADC | ✅ | The ATmega328P, ATmega2560 (with the differential channels) and ATtiny layouts; single, free running and auto-triggered conversions on the grid of the ADC clock, which starts with ADEN; the sample-and-hold moment; CKADC2 for the differential channels of the ATmega2560; the ADCL/ADCH lock; inputs in volts | |
@@ -229,6 +229,13 @@ from the third cycle after the `OUT`, and TCNT1 and the flags read one cycle lat
 followed by `IN` sees the old count, three cycles between them see the written one, and an
 interrupt request comes two cycles after the counter clock. On the PLL clock a write takes
 effect a cycle later and reads have no whole-cycle delay.
+
+With the low fuse of the ATtiny85 at CKSEL = 0011 the chip is in ATtiny15 compatibility mode.
+Timer/Counter1 then has the ATtiny15's clock select table (PCK, PCK/2, PCK/4, PCK/8, then CK
+down to CK/1024) with the fast clock at sixteen times the CPU clock; PLLCSR reads PCKE and
+PLLE set, which writes cannot clear, and there is no low speed mode; OCR1B and OC1B do
+nothing; and neither CLKPR nor CKDIV8 changes the system clock. Give the board
+`WithFrequency(1_600_000)`, the chip's frequency in this mode.
 
 The synchronous timers count from one free-running prescaler that starts at CPU reset, so a
 timer enabled with a prescaler of N takes its first count 1 to N cycles after the write, as

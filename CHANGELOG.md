@@ -684,6 +684,11 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   flags pass through the synchronisation registers of the datasheet's figure (½ + 1 CK in,
   1 + ½ CK out): a write is in the counter three cycles later, and "the read back values are
   delayed for the Timer/Counter1 (TCNT1) register and flags".
+- **The ATtiny15 compatibility mode of the ATtiny85 was missing.** "The ATtiny15 compatibility
+  mode is selected by writing the code "0011" to the CKSEL fuses": Timer/Counter1 then has the
+  ATtiny15's prescaler and clock select table, PCKE and PLLE are always set, OCR1B is replaced
+  with OCR1C, and "neither writing to CLKPR, nor programming the CKDIV8 fuse has any effect on
+  the system clock".
 - **Phase correct PWM lost its symmetry when OCRnx left MAX.** "OCnx has a transition from high
   to low even though there is no Compare Match. The point of this transition is to guarantee
   symmetry around BOTTOM": the 8-bit timers take the up-counting level at TOP in the two cases
