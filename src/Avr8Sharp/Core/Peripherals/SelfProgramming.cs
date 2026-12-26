@@ -414,6 +414,7 @@ public class SelfProgrammingPeripheral
     private readonly Action _completeAction;
     private readonly Action _ivceAction;
     private ClockEventHandle _expireEvent;
+    private ClockEventHandle _completeEvent;
     private ClockEventHandle _ivceEvent;
     private readonly Func<ushort, byte> _readRegister;
     // The JTD value written once, and the end of the four cycles in which a second write of it changes the bit
@@ -893,7 +894,7 @@ public class SelfProgrammingPeripheral
         }
         // SPMEN and the command bit stay set until the operation is done
         if (command != (BLBSET | SPMEN)) BlockRww();
-        _cpu.ScheduleClockEvent(_completeAction, duration);
+        _completeEvent = _cpu.ScheduleClockEvent(_completeAction, duration);
     }
 
     // "When the RWWSB bit is set, the RWW section cannot be accessed": the fetch reads there what an LPM reads, 0xFF
@@ -938,6 +939,8 @@ public class SelfProgrammingPeripheral
     {
         if (!_busy) return;
         _busy = false;
+        // Ended early (a reset, a host that writes the flash): its own event must not end the next operation
+        _cpu.CancelClockEvent(_completeEvent);
         var flash = _rwwBlocked && _busyPage < NrwwStart ? _rwwShadow! : _cpu.ProgramMemory;
         switch (_busyCommand)
         {
