@@ -111,8 +111,11 @@ and the other API changes are in `CHANGELOG.md`.
   still a NOP on a custom board with no self-programming unit.
 - **Flash that no image programmed reads 0xFF**, not 0x00, and `WithHex` erases the chip before
   it loads: a second image replaces the first unless it is loaded with `erase: false`.
-- **Code in the boot section of the Uno and Mega presets takes no interrupt** while the vectors
-  are in the application section: their lock byte, 0xCF, programs BLB12.
+- **LPM and ELPM past the end of flash wrap** to its start, as the chip does; they threw
+  `IndexOutOfRangeException`.
+- **The boot lock bits act** once a host programs them (they start at 0xFF): with BLB12, code in
+  the boot section takes no interrupt while the vectors are in the application section, and
+  the application cannot read the boot section with LPM.
 - **`SPM Z+` (0x95F8) throws** `AvrUnsupportedInstructionException` on the classic core, as
   `XCH`, `LAC`, `LAS` and `LAT` do. So do `ELPM` on parts without RAMPZ and `EIJMP` and
   `EICALL` on parts without EIND.

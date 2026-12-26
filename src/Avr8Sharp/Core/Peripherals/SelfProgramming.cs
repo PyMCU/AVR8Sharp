@@ -54,7 +54,7 @@ public class SelfProgrammingPeripheral
         LowFuse = 0xff,
         HighFuse = 0xdf,
         ExtendedFuse = 0xfd,
-        LockBits = 0xcf,
+        LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x95, 0xff, 0x0f],
         Osccal = 0x66,
     };
@@ -75,7 +75,7 @@ public class SelfProgrammingPeripheral
         LowFuse = 0xff,
         HighFuse = 0xd9,
         ExtendedFuse = 0xfd,
-        LockBits = 0xcf,
+        LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x98, 0xff, 0x01],
         Osccal = 0x66,
     };
@@ -211,8 +211,21 @@ public class SelfProgrammingPeripheral
             ApplyFuses(old);
         }
     }
-    /// <summary>The lock bits, BLB12:BLB11:BLB02:BLB01:LB2:LB1 in bits 5:0 (0 = programmed).</summary>
-    public byte LockBits { get; set; }
+    /// <summary>
+    /// The lock bits, BLB12:BLB11:BLB02:BLB01:LB2:LB1 in bits 5:0 (0 = programmed). They start unprogrammed,
+    /// as on a chip programmed without its boot loader; an Arduino Uno or Mega with Optiboot has 0xCF, which
+    /// keeps the application from writing and reading the boot section and disables interrupts in it.
+    /// </summary>
+    public byte LockBits
+    {
+        get { return _lockBits; }
+        set
+        {
+            _lockBits = value;
+            UpdateRedirect();
+        }
+    }
+    private byte _lockBits = 0xff;
     /// <summary>The signature row as LPM reads it after SIGRD, indexed by Z; addresses past its end read 0xFF.</summary>
     public byte[] SignatureRow { get; set; }
     /// <summary>CPU frequency in Hz, used to convert <see cref="ProgrammingTimeSeconds"/> into cycles.</summary>
@@ -451,6 +464,17 @@ public class SelfProgrammingPeripheral
         // "the RWW section cannot be accessed" while RWWSB is set: the datasheet leaves the result undefined
         if ((_cpu.Mmio.Data[_config.Spmcsr] & RWWSB) != 0 && address < _cpu._flashWords * 2 && address >> 1 < NrwwStart)
             return 0xff;
+        if (LpmLocked)
+        {
+            // BLB12: "LPM executing from the Application section is not allowed to read from the Boot Loader
+            // section"; BLB02: "LPM executing from the Boot Loader section is not allowed to read from the
+            // Application section". No datasheet says what such a read returns; 0xFF is what the one report
+            // found gives, and what a section that cannot be read gives above.
+            var bootByte = (address >> 1) % _cpu._flashWords >= BootStart;
+            var bootCode = _cpu.Pc >= BootStart;
+            if (bootByte && !bootCode && (_lockBits & 0x20) == 0 || !bootByte && bootCode && (_lockBits & 0x08) == 0)
+                return 0xff;
+        }
         return _cpu.ReadProgramByte(address);
     }
 
@@ -537,10 +561,13 @@ public class SelfProgrammingPeripheral
         if (_spmReady != null) _cpu.SetInterruptFlag(_spmReady);
     }
 
+    // BLB12 or BLB02 programmed on a part with a boot section: every LPM is looked at
+    private bool LpmLocked => _boot && (_lockBits & 0x28) != 0x28;
+
     private void UpdateRedirect()
     {
         _cpu._lpmRedirect = _command is (SIGRD | SPMEN) or (BLBSET | SPMEN) ||
-                            (_cpu.Mmio.Data[_config.Spmcsr] & RWWSB) != 0;
+                            (_cpu.Mmio.Data[_config.Spmcsr] & RWWSB) != 0 || LpmLocked;
     }
 
     private void ClearBuffer()
@@ -568,7 +595,7 @@ public class SelfProgrammingPeripheral
         _command = 0;
         // The temporary buffer "is also erased after a system reset"
         ClearBuffer();
-        _cpu._lpmRedirect = false;
+        UpdateRedirect();
         // MCUCR (IVSEL) and SPMCSR were zeroed by Cpu.Reset
         _cpu._vectorBase = 0;
         if (BootReset) _cpu.Pc = BootStart;

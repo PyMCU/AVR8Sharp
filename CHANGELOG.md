@@ -389,9 +389,12 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   `RunUntil(predicate)` spent its 100,000 instructions on 6 ms. Every loop passes a sleep now.
 - **A page erase or write in the NRWW section added 4.1 ms to the cycle counter at once**, and
   every timer event of that time ran in a burst at its end. The CPU halt passes in time.
-- **The boot lock bits did not disable interrupts.** With BLB12 programmed, as on the Uno, code
-  in the boot section takes no interrupt while the vectors are in the application section, and
-  the mirror image with BLB02.
+- **The boot lock bits did not disable interrupts or refuse LPM.** With BLB12 programmed, as on
+  an Uno with its bootloader, code in the boot section takes no interrupt while the vectors are
+  in the application section, and the application reads 0xFF from the boot section; BLB02 is
+  the mirror image. The lock bits of the presets start unprogrammed, as BOOTRST does.
+- **LPM and ELPM past the end of flash threw.** The address wraps, as the datasheets say of the
+  Z pointer ("Z15: always ignored" on the ATmega328P).
 - **Unprogrammed flash read 0x00.** It reads 0xFF, which bootloaders look for to tell whether an
   application is there, and which a page written through SPM without an erase is ANDed with.
 

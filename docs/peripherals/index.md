@@ -24,7 +24,7 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 | Clock prescaler (CLKPR) | ✅ | CLKPR, the CKDIV8 fuse, `FrequencyChanged` | |
 | Sleep modes | ✅ | All six modes, with the clocks each one stops | |
 | Power reduction (PRR) | ✅ | Each bit stops one peripheral's clock | Access to the registers of a stopped peripheral is not blocked |
-| Self-programming (SPM) | ✅ | SPM, SPMCSR, the boot section, BOOTRST, IVSEL, fuses, lock bits, signature, on all five chip families; the CKDIV8 and WDTON fuses act; the boot lock bits disable interrupts as the datasheet says | The read protection of the boot lock bits; a fetch from an RWW section that is busy (a read returns 0xFF); the loss of the page buffer when the EEPROM is written during a page load |
+| Self-programming (SPM) | ✅ | SPM, SPMCSR, the boot section, BOOTRST, IVSEL, fuses, lock bits, signature, on all five chip families; the CKDIV8 and WDTON fuses act; the boot lock bits disable interrupts and refuse LPM across sections as the datasheet says | a fetch from an RWW section that is busy (a read returns 0xFF); the loss of the page buffer when the EEPROM is written during a page load |
 | USB | ❌ | | Not modelled |
 
 What each preset mounts:

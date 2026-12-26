@@ -26,18 +26,18 @@ board creates it with `new SelfProgrammingPeripheral(cpu, config, frequencyHz)`,
   ATtiny24/44/84, and with `HighFuse = 0xEF` on the ATtiny13.
 - The ATmega2560 addresses the page with RAMPZ:Z.
 - The boot lock bits protect the sections they name, and a write to SPMCSR is ignored while an
-  EEPROM write is in progress. They also disable interrupts as the datasheet says: with BLB12
-  programmed, which the lock byte of the Uno and Mega presets does, code in the boot section
-  takes no interrupt while the vectors are in the application section, and BLB02 is the mirror
-  image.
+  EEPROM write is in progress. With BLB12 programmed, code in the application section cannot
+  read the boot section with LPM (it reads 0xFF), and code in the boot section takes no
+  interrupt while the vectors are in the application section; BLB02 is the mirror image of
+  both.
 - `SPM Z+` (0x95F8) belongs to the AVRxm and AVRxt cores and throws
   `AvrUnsupportedInstructionException` on the classic core.
 
 `Busy` is true while an erase or write is in progress.
 
-Not modelled: the read protection of the boot lock bits, a fetch from an RWW section that is
-busy (on the chip a read returns 0xFF), and the loss of the page buffer when the EEPROM is
-written in the middle of a page load.
+Not modelled: a fetch from an RWW section that is busy (on the chip a read returns 0xFF), and
+the loss of the page buffer when the EEPROM is written in the middle of a page load. No
+datasheet says what an LPM refused by a boot lock bit returns: 0xFF is the one report found.
 
 ## Fuses, lock bits and signature
 
@@ -46,16 +46,18 @@ host can set them before a run. The defaults are those of the board:
 
 | Preset | Signature | Low | High | Extended | Lock bits |
 |---|---|---|---|---|---|
-| `ArduinoUnoSimulation` | 1E 95 0F | 0xFF | 0xDF | 0xFD | 0xCF |
-| `ArduinoMegaSimulation` | 1E 98 01 | 0xFF | 0xD9 | 0xFD | 0xCF |
+| `ArduinoUnoSimulation` | 1E 95 0F | 0xFF | 0xDF | 0xFD | 0xFF |
+| `ArduinoMegaSimulation` | 1E 98 01 | 0xFF | 0xD9 | 0xFD | 0xFF |
 | `ATtiny85Simulation` | 1E 93 0B | 0xE2 | 0xDF | 0xFF | 0xFF |
 | `ATtinyX4Simulation` | 1E 91 0B, 1E 92 07 or 1E 93 0C | 0xE2 | 0xDF | 0xFF | 0xFF |
 | `ATtiny13Simulation` | not readable by firmware | 0x7A | 0xFF | | 0xFF |
 
-There is one deliberate difference from a real Uno or Mega: BOOTRST starts unprogrammed (high
-fuse 0xDF and 0xD9 instead of 0xDE and 0xD8), because a preset normally runs a sketch with no
-bootloader and starts at address 0. The calibration byte is a placeholder, 0x80; real chips
-differ from one another.
+There are two deliberate differences from a real Uno or Mega, because a preset normally runs a
+sketch with no bootloader: BOOTRST starts unprogrammed (high fuse 0xDF and 0xD9 instead of 0xDE
+and 0xD8), so that the chip starts at address 0, and the lock bits start unprogrammed (0xFF
+instead of 0xCF), so that the last 512 bytes of the Uno's flash, which are its boot section,
+are ordinary flash for a program that fills the chip. The calibration byte is a placeholder,
+0x80; real chips differ from one another.
 
 The ATtiny presets have CKDIV8 unprogrammed, as a board set up for its nominal frequency; the
 chips leave the factory with it programmed (low fuse 0x62, or 0x6A on the ATtiny13).
@@ -86,7 +88,8 @@ behind the timed sequence with IVCE.
 To run a bootloader in front of a sketch, as on a real board:
 
 1. Load the sketch, then the bootloader with `erase: false`, so that the sketch stays.
-2. Program BOOTRST: high fuse 0xDE on the Uno, 0xD8 on the Mega (the boards' own values).
+2. Program BOOTRST: high fuse 0xDE on the Uno, 0xD8 on the Mega (the boards' own values). For
+   the protections of a board with its bootloader, also set `LockBits = 0xCF`.
 3. Reset. The CPU starts in the boot section.
 
 ```csharp

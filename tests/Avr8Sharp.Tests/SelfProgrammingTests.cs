@@ -243,6 +243,40 @@ public class SelfProgramming
 		});
 	}
 
+	// LPM at word `from` reads the byte at `target`, which holds 0x5A
+	[TestCase (0xff, 0x0100, 0x7e10, 0x5a, TestName = "Lock bits unprogrammed: the application reads the boot section")]
+	[TestCase (0xcf, 0x0100, 0x7e10, 0xff, TestName = "BLB12 programmed: LPM in the application section does not read the boot section")]
+	[TestCase (0xcf, 0x0100, 0x0400, 0x5a, TestName = "BLB12 programmed: the application still reads itself")]
+	[TestCase (0xcf, 0x3f00, 0x7e10, 0x5a, TestName = "BLB12 programmed: the boot section still reads itself")]
+	[TestCase (0xcf, 0x3f00, 0x0400, 0x5a, TestName = "BLB12 programmed: the boot section still reads the application")]
+	[TestCase (0xf7, 0x3f00, 0x0400, 0xff, TestName = "BLB02 programmed: LPM in the boot section does not read the application section")]
+	[TestCase (0xf7, 0x0100, 0x7e10, 0x5a, TestName = "BLB02 programmed: the application still reads the boot section")]
+	public void Boot_Lock_Bits_Restrict_Lpm (int lockBits, int from, int target, int expected)
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_spm.LockBits = (byte)lockBits;
+		_cpu.SetProgramByte (target, 0x5a);
+		_cpu.SetProgramWord (from, 0x9104);       // lpm r16, Z
+		_cpu.Mmio.Data[30] = (byte)target;
+		_cpu.Mmio.Data[31] = (byte)(target >> 8);
+		_cpu.Pc = (uint)from;
+
+		new NativeLutDecoder ().Decode (_cpu);
+
+		Assert.That (_cpu.Mmio.Data[16], Is.EqualTo (expected));
+	}
+
+	[Test (Description = "The megas' lock bits start unprogrammed, as on a chip programmed without its boot loader: nothing is restricted until the host programs them")]
+	public void Lock_Bits_Start_Unprogrammed ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		Assert.Multiple (() => {
+			Assert.That (_spm.LockBits, Is.EqualTo (0xff));
+			Assert.That (_spm.InterruptsDisabledAt (0x3f00), Is.False);
+			Assert.That (_cpu._lpmRedirect, Is.False, "LPM stays on its short path");
+		});
+	}
+
 	[Test (Description = "BLBSET with SPM programs the lock bits cleared in R0; BLB11 programmed blocks writes to the boot section")]
 	public void Boot_Lock_Bits_Are_Set_By_Spm_And_Protect_The_Boot_Section ()
 	{
@@ -323,9 +357,9 @@ public class SelfProgramming
 	private static IEnumerable<TestCaseData> Chips ()
 	{
 		yield return new TestCaseData (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000,
-			new byte[] { 0x1e, 0x80, 0x95, 0x0f, 0xff, 0xcf, 0xfd, 0xdf }).SetArgDisplayNames ("ATmega328P");
+			new byte[] { 0x1e, 0x80, 0x95, 0x0f, 0xff, 0xff, 0xfd, 0xdf }).SetArgDisplayNames ("ATmega328P");
 		yield return new TestCaseData (SelfProgrammingPeripheral.Atmega2560Config, 0x20000,
-			new byte[] { 0x1e, 0x80, 0x98, 0x01, 0xff, 0xcf, 0xfd, 0xd9 }).SetArgDisplayNames ("ATmega2560");
+			new byte[] { 0x1e, 0x80, 0x98, 0x01, 0xff, 0xff, 0xfd, 0xd9 }).SetArgDisplayNames ("ATmega2560");
 		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny85Config, 0x1000,
 			new byte[] { 0x1e, 0x80, 0x93, 0x0b, 0xe2, 0xff, 0xff, 0xdf }).SetArgDisplayNames ("ATtiny85");
 		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny24Config, 0x400,
