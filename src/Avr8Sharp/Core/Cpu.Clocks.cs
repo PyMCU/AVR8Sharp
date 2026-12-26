@@ -78,12 +78,15 @@ public sealed class ClockGate
 	private void Changed (bool wasRunning)
 	{
 		if (wasRunning == Running) return;
+		// At the landing of the write that stops or starts the clock (a PRR bit), by the rule: the clock runs through the
+		// cycle that writes, and an event of its own due at the start of the next comes after the stop
+		var at = _cpu.EventCycle;
 		if (wasRunning) {
-			_stopStart = _cpu.Cycles;
-			_cpu.SuspendClockEvents (this);
+			_stopStart = at;
+			_cpu.SuspendClockEvents (this, at);
 		} else {
-			_stoppedCycles += _cpu.Cycles - _stopStart;
-			_cpu.ResumeClockEvents (this);
+			_stoppedCycles += at - _stopStart;
+			_cpu.ResumeClockEvents (this, at);
 		}
 	}
 
@@ -124,7 +127,7 @@ public unsafe partial class Cpu
 		return new ClockEventHandle (id);
 	}
 
-	internal void SuspendClockEvents (ClockGate clock)
+	internal void SuspendClockEvents (ClockGate clock, ulong at)
 	{
 		for (var li = 0; li < _clockEventCount;) {
 			var entry = _clockEvents[(_clockHead + li) & (_clockEvents.Length - 1)];
@@ -132,13 +135,13 @@ public unsafe partial class Cpu
 				li++;
 				continue;
 			}
-			entry.Cycles = entry.Cycles > Cycles ? entry.Cycles - Cycles : 0;
+			entry.Cycles = entry.Cycles > at ? entry.Cycles - at : 0;
 			_suspendedEvents.Add (entry);
 			RemoveClockEventAt (li);
 		}
 	}
 
-	internal void ResumeClockEvents (ClockGate clock)
+	internal void ResumeClockEvents (ClockGate clock, ulong at)
 	{
 		for (var i = 0; i < _suspendedEvents.Count;) {
 			var entry = _suspendedEvents[i];
@@ -147,7 +150,7 @@ public unsafe partial class Cpu
 				continue;
 			}
 			_suspendedEvents.RemoveAt (i);
-			InsertClockEvent (entry.Callback, Cycles + Math.Max (1UL, entry.Cycles), entry.Id, clock);
+			InsertClockEvent (entry.Callback, Math.Max (Cycles + 1, at + entry.Cycles), entry.Id, clock);
 		}
 	}
 
