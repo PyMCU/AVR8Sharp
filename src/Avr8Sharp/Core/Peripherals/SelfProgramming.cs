@@ -259,6 +259,8 @@ public class SelfProgrammingPeripheral
         Assr = 0xb6,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
+        // "The SIGRD and SPMEN bits will auto-clear ... if no LPM instruction is executed within three CPU cycles"
+        SignatureReadCycles = 3,
     };
 
     /// <summary>
@@ -290,6 +292,8 @@ public class SelfProgrammingPeripheral
         Osccal = 0x66,
         // "If the EEPROM is written in the middle of an SPM Page Load operation, all data loaded is still buffered"
         EepromWriteClearsBuffer = false,
+        // "The SIGRD and SPMEN bits will auto-clear ... if no LPM instruction is executed within three CPU cycles"
+        SignatureReadCycles = 3,
     };
 
     /// <summary>
@@ -404,6 +408,8 @@ public class SelfProgrammingPeripheral
         BodControl = 0x55, Bods = 0x80, Bodse = 0x04,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x51,
+        // "The RSIG and SPMEN bits will auto-clear after three CPU cycles"
+        SignatureReadCycles = 3,
     };
 
     private readonly Cpu _cpu;
@@ -606,7 +612,8 @@ public class SelfProgrammingPeripheral
                 if (command != 0)
                 {
                     _armedAt = cpu.Cycles;
-                    _expireEvent = cpu.ScheduleClockEvent(_expireAction, 5);
+                    // The bits clear on the cycle after the last one at which SPM (or LPM, for SIGRD) still takes them
+                    _expireEvent = cpu.ScheduleClockEvent(_expireAction, (command == (SIGRD | SPMEN) ? config.SignatureReadCycles : 4) + 1);
                 }
                 UpdateRedirect();
             }
@@ -1113,6 +1120,12 @@ public class SelfProgrammingConfig
     /// where "all data loaded is still buffered". True by default.
     /// </summary>
     public bool EepromWriteClearsBuffer { get; set; } = true;
+    /// <summary>
+    /// The cycles SIGRD (RSIG on the ATtinies) and SPMEN stay set when no LPM reads the signature row: three where
+    /// the datasheet says so (ATmega328P, ATmega2560, ATtiny24/44/84), else four, the SPMEN rule ("The SPMEN bit
+    /// will auto-clear ... if no SPM instruction is executed within four clock cycles"), which the ATtiny25/45/85 states alone.
+    /// </summary>
+    public int SignatureReadCycles { get; set; } = 4;
     // Fuse bit positions in the fuse word: low fuse bits 0-7, high fuse 8-15, extended fuse 16-23
     /// <summary>Position of CKDIV8 in the fuse word (low fuse bit 7 on all but the ATtiny13).</summary>
     public int Ckdiv8Bit { get; set; } = 7;
