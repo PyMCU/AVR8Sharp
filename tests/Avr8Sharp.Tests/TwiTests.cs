@@ -880,10 +880,12 @@ public class Twi : AvrTestBase
         public void SlaveTransmit_AddressMatch()
         {
             Cpu.Mmio.Data[TWAR] = (byte)(0x48 << 1);
-            Cpu.Mmio.Data[TWDR] = 0xDE; // firmware loads TX byte
             Cpu.WriteData((ushort)TWCR, (byte)(TWEN | TWEA | TWINT));
 
             var matched = _twi.SimulateIncomingAddress(0x48, isWrite: false);
+            // "TWDR always contains the last byte present on the bus" (TWDR): the SLA+R, until the firmware loads its byte
+            Assert.That(Cpu.Mmio.Data[TWDR], Is.EqualTo((0x48 << 1) | 1));
+            Cpu.WriteData((ushort)TWDR, 0xDE); // firmware loads TX byte on 0xA8
 
             Assert.Multiple(() =>
             {

@@ -143,6 +143,7 @@ public class TwiPeripheral
     // was deferred before, so one ack/data argument is enough.
     private Action? _applyStart, _applyStop, _applyConnect, _applyWrite, _applyRead, _applyArbitrationLost;
     private bool _completionAck;
+    private bool _completionInAddress;
     private byte _completionData;
     private int _completionStatus;
     private SlaveRole _completionRole;
@@ -659,9 +660,10 @@ public class TwiPeripheral
     {
         if (!TakeCompletion()) return false;
         // Only an address byte in flight (sent from 0x08 or 0x10) can lose to an address for this device
-        var role = addressedByWinner && Status is STATUS_START or STATUS_REPEATED_START
-            ? MatchAddress(address, isWrite) : SlaveRole.None;
+        var inAddress = addressedByWinner && Status is STATUS_START or STATUS_REPEATED_START;
+        var role = inAddress ? MatchAddress(address, isWrite) : SlaveRole.None;
         _completionRole = role;
+        _completionInAddress = inAddress;
         _completionData = (byte)((address << 1) | (isWrite ? 0 : 1));
         _completionStatus = role switch
         {
@@ -673,8 +675,8 @@ public class TwiPeripheral
         Finish(_applyArbitrationLost ??= () =>
         {
             _slaveRole = _completionRole;
-            // "TWDR always contains the last byte present on the bus" (TWDR)
-            if (_completionRole != SlaveRole.None) _cpu.Mmio.Data[_config.TWDR] = _completionData;
+            // "TWDR always contains the last byte present on the bus" (TWDR): the winner's address, whoever it calls
+            if (_completionInAddress) _cpu.Mmio.Data[_config.TWDR] = _completionData;
             UpdateStatus(_completionStatus);
         });
         return role != SlaveRole.None;
@@ -720,14 +722,18 @@ public class TwiPeripheral
         if (role == SlaveRole.None)
             return false;
 
-        Addressed (role);
+        Addressed (role, (byte)((address << 1) | (isWrite ? 0 : 1)));
         return true;
     }
 
     // The address was acknowledged: the TWI enters the role it gives
-    private void Addressed (SlaveRole role)
+    private void Addressed (SlaveRole role, byte addressByte)
     {
         _slaveRole = role;
+        // "TWDR always contains the last byte present on the bus" (TWDR): the SLA+R/W or general call just received.
+        // The exception, "after a wake up from a sleep mode by the TWI interrupt ... the contents of TWDR is undefined",
+        // gives nothing to model: the address is left there too.
+        _cpu.Mmio.Data[_config.TWDR] = addressByte;
         UpdateStatus (role == SlaveRole.GeneralCallReceiver ? STATUS_SLAVE_GCALL_ACK
                     : role == SlaveRole.Receiver            ? STATUS_SLAVE_SLAW_ACK
                                                             : STATUS_SLAVE_SLAR_ACK);
@@ -1281,7 +1287,7 @@ public class TwiPeripheral
                 if (_slaveMatch == SlaveRole.None)
                 {
                     _slavePins = SlavePins.Ignore;
-                    if (_wonByOther) CompleteArbitrationLost();
+                    if (_wonByOther) CompleteArbitrationLost((byte)(_slaveShift >> 1), (_slaveShift & 1) == 0);
                 }
                 else
                 {
@@ -1292,7 +1298,7 @@ public class TwiPeripheral
             case SlavePins.AddressAck:
                 _slaveSdaLow = false;
                 if (_wonByOther) CompleteArbitrationLost((byte)(_slaveShift >> 1), (_slaveShift & 1) == 0);
-                else Addressed(_slaveMatch);
+                else Addressed(_slaveMatch, (byte)_slaveShift);
                 _slavePins = _slaveMatch == SlaveRole.Transmitter ? SlavePins.Transmit : SlavePins.Receive;
                 _slaveBits = 0;
                 _slaveShift = 0;

@@ -78,6 +78,7 @@ public class TwiMultiMaster
         slow.Cpu.WriteData (TWCR, TWINT | TWEN);
         Until (() => slow.Twint);
         Assert.That (slow.Status, Is.EqualTo (0x38), "arbitration lost in SLA, not addressed");
+        Assert.That (slow.Cpu.Mmio.Data[TWDR], Is.EqualTo (0xA4), "TWDR holds the winner's address, the last byte on the bus");
         Until (() => fast.Twint);
         Assert.That (fast.Status, Is.EqualTo (0x20), "the winner sends its address to the end: nobody answers");
 
