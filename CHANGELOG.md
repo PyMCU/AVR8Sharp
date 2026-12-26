@@ -438,6 +438,12 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   from the ADTS table of the chip.
 - **The ADCL/ADCH lock was missing**: a conversion that completes between the two reads is lost.
 - **Clearing ADEN did not stop a conversion.**
+- **Auto trigger sources other than free running did nothing.** A conversion now starts on the
+  rising edge of the interrupt flag ADTS selects (a timer compare match or overflow, INT0, a
+  pin change, the analog comparator), with the interrupt of that flag enabled or not. The flag
+  has to be cleared before it can trigger again, as on the chip.
+- **Entering ADC noise reduction or idle did not start a conversion.** With single conversion
+  mode and the ADC interrupt enabled it does, and the interrupt wakes the CPU.
 
 **Watchdog**
 
@@ -480,6 +486,12 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   the mode bits: `SleepConfig.Smcr`, `McucrTiny`, `McucrTinyX4`), and
   `Cpu.OscillatorStartUpCycles` for the wake-up time from power-down. A run through
   `NativeLutDecoder.RunUntil` passes a sleep in one step and stops on its target.
+- Clock gates: `Cpu.CreateClockGate(kind)` gives a peripheral a clock that the sleep modes stop
+  according to its kind (I/O, ADC, asynchronous). While it is stopped `ClockGate.Cycles` stand
+  still and events scheduled with `ScheduleClockEvent(callback, cycles, clock)` wait.
+- `PowerReductionPeripheral` models PRR: each bit stops the clock gate of one peripheral.
+- `Cpu.InterruptFlagRaised` reports every interrupt flag that goes from clear to set.
+- `AvrBuilder.AddClock` adds the clock prescaler and makes `AvrRunner.Speed` follow it.
 - `GpioPort.AddPinInputListener(pin, listener)` reports every change of the level a pin reads
   as an input, from any cause, to any number of listeners. `GpioPortConfig` takes the PUD bit
   and the DIDR register of the port.
