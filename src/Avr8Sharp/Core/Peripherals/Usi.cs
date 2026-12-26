@@ -59,6 +59,12 @@ public class UsiPeripheral
     private PinOverrideMode _sclMode;
     private bool _updating;
     private bool _outputsDirty;
+    // The last USIDR write: the cycle its instruction started on and the edge it landed on. An edge in between
+    // comes before the write lands, or with it, but is served after it.
+    private ulong _usidrWriteFrom = ulong.MaxValue;
+    private ulong _usidrWriteEdge;
+    // A USITC strobe is moving USCK
+    private bool _strobing;
 
     /// <summary>Called when a TWI start condition is detected (SCL high, SDA falling).</summary>
     public Action? OnStartCondition { get; set; }
@@ -145,6 +151,7 @@ public class UsiPeripheral
     {
         // The port has already released every override and the registers read zero
         _clockSelect = 0;
+        _usidrWriteFrom = ulong.MaxValue;
         _latch = false;
         _startHold = false;
         _doMode = _sdaMode = _sclMode = PinOverrideMode.None;
@@ -188,7 +195,11 @@ public class UsiPeripheral
         {
             if (high == ((control & USICS0) == 0))
             {
-                Shift(DataInput);
+                // An edge the chip makes itself, through PORTx or USITC, comes from another instruction than a
+                // USIDR write; one from outside reaches a pin the chip does not drive
+                var state = _port.GetPinState(_config.ClockPin);
+                if (_strobing || state is PinState.High or PinState.Low) Shift(DataInput);
+                else ShiftUnlessWritten(DataInput);
             }
 
             if ((_clockSelect & USICLK) == 0)
@@ -203,7 +214,7 @@ public class UsiPeripheral
     private void Timer0Event(TimerEvent timerEvent)
     {
         if (timerEvent != TimerEvent.CompareA || _clock.PowerReduced || (_cpu.Mmio.Data[_config.USICR] & (USICS1 | USICS0)) != USICS0) return;
-        Shift(DataInput);
+        ShiftUnlessWritten(DataInput);
         Count();
         UpdateOutputs();
     }
@@ -221,6 +232,9 @@ public class UsiPeripheral
 
     private bool DelegateWriteHookUsisr(byte value, byte oldValue, ushort address, byte mask)
     {
+        // "The current state of the peripheral is frozen and the I/O registers can not be read or written" (Power
+        // Reduction Register): with PRUSI set a write changes nothing, not even the flags a one would clear
+        if (_clock.PowerReduced) return true;
         var written = value & mask;
         var status = _cpu.Mmio.Data[address];
         _cpu.Mmio.Data[address] = (byte)((status & WriteOneToClear & ~written) | (((status & ~mask) | written) & USICNT_MASK));
@@ -237,13 +251,17 @@ public class UsiPeripheral
 
     private bool DelegateWriteHookUsidr(byte value, byte oldValue, ushort address, byte mask)
     {
+        if (_clock.PowerReduced) return true;
         _cpu.Mmio.Data[address] = (byte)((oldValue & ~mask) | (value & mask));
+        _usidrWriteFrom = _cpu.Cycles;
+        _usidrWriteEdge = WriteEdge();
         UpdateOutputs();
         return true;
     }
 
     private bool DelegateWriteHookUsicr(byte value, byte oldValue, ushort address, byte mask)
     {
+        if (_clock.PowerReduced) return true;
         // DI is sampled before the strobe moves USCK
         var input = DataInput;
         var strobes = value & mask & (USICLK | USITC);
@@ -258,7 +276,9 @@ public class UsiPeripheral
         if ((strobes & USITC) != 0)
         {
             var port = _config.PORT;
+            _strobing = true;
             _cpu.Mmio.WriteData(port, (byte)(_cpu.Mmio.Data[port] ^ _clockMask));
+            _strobing = false;
         }
 
         var clockSource = control & (USICS1 | USICS0);
@@ -275,6 +295,28 @@ public class UsiPeripheral
         }
 
         return true;
+    }
+
+    // "If a serial clock occurs at the same cycle the register is written, the register will contain the value
+    // written and no shift is performed" (USIDR): an external edge or a compare match. A software strobe is a
+    // write of USICR and cannot coincide with one of USIDR.
+    private void ShiftUnlessWritten(bool input)
+    {
+        var edge = _cpu.EventCycle;
+        if (edge <= _usidrWriteFrom || edge > _usidrWriteEdge) Shift(input);
+    }
+
+    // The edge a write lands on, as the port dates it: the end of the instruction at the program counter, which
+    // writes in its only cycle (OUT) or its second (SBI, CBI, ST, STD, STS); a write by the host between two
+    // instructions lands at once. An edge from outside is dated by the cycle it reaches the pin, a clock event by
+    // the cycle it was due on (Cpu.EventCycle).
+    private ulong WriteEdge()
+    {
+        var pc = _cpu.Pc;
+        var opcode = pc < _cpu.ProgramMemory.Length ? _cpu.ProgramMemory[pc] : (ushort)0;
+        if ((opcode & 0xf800) == 0xb800) return _cpu.Cycles + 1;
+        if ((opcode & 0xfd00) == 0x9800 || (opcode & 0xfe00) == 0x9200 || (opcode & 0xd200) == 0x8200) return _cpu.Cycles + 2;
+        return _cpu.Cycles;
     }
 
     private void Shift(bool input)
