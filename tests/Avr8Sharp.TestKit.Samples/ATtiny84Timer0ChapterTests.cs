@@ -658,4 +658,19 @@ public class ATtiny84Timer0ChapterTests
         var wrap = s.FindIndex(1, x => x.n == 0);
         Assert.That(s[wrap].f & TOV0, Is.EqualTo(TOV0));
     }
+
+    [Test(Description = "11.7.2: \"the OC0A output can be set to toggle its logical level on each Compare Match ... The " +
+                        "waveform generated will have a maximum frequency of fOC0 = fclk_I/O/2 when OCR0A is set to zero\", " +
+                        "f = fclk_I/O / (2 N (1 + OCR0A))")]
+    public void CtcToggleFrequency()
+    {
+        var t = Pwm(0x42, 1, 0);
+        Trace(t, 5);
+        var e = Edges(Trace(t, 20).Select(x => x.a).ToList());
+        Assert.That(e.Zip(e.Skip(1), (a, b) => b - a), Is.All.EqualTo(1), "fclk/2");
+        var u = Pwm(0x42, 2, 3);
+        Trace(u, 100);
+        e = Edges(Trace(u, 400).Select(x => x.a).ToList());
+        Assert.That(e.Zip(e.Skip(1), (a, b) => b - a), Is.All.EqualTo(32), "N = 8, OCR0A = 3: half period 8 * 4");
+    }
 }
