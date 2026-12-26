@@ -122,6 +122,29 @@ public class WatchdogFidelity : AvrTestBase
 		});
 	}
 
+	[Test (Description = "\"BORF: This bit is set if a Brown-out Reset occurs. The bit is reset by a Power-on Reset, or by writing a logic zero to the flag.\"")]
+	public void BrownOutResetSetsBorf ()
+	{
+		Create ();
+		Cpu.WriteData (MCUSR, 0);
+		Cpu.Pc = 0x10;
+
+		_watchdog.BrownOutReset ();
+
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (MCUSR), Is.EqualTo (0x04), "BORF alone: not an external reset");
+			Assert.That (Cpu.Pc, Is.Zero, "the CPU was reset");
+		});
+
+		Cpu.Reset ();
+		Assert.That (Cpu.ReadData (MCUSR), Is.EqualTo (0x06), "BORF stays until it is written to zero; this one was external");
+		Cpu.WriteData (MCUSR, 0);
+		Assert.That (Cpu.ReadData (MCUSR), Is.Zero);
+		_watchdog.BrownOutReset ();
+		_watchdog.PowerOnReset ();
+		Assert.That (Cpu.ReadData (MCUSR), Is.EqualTo (0x01), "a power-on reset clears BORF");
+	}
+
 	[Test (Description = "An external reset with WDRF still set leaves the watchdog running")]
 	public void ExternalResetWithWdrfSetKeepsWatchdog ()
 	{

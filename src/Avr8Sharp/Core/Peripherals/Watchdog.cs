@@ -7,6 +7,7 @@ public class WatchdogPeripheral
     // Register Bits
     const int MCUSR_PORF = 0x1; // Power-on Reset Flag
     const int MCUSR_EXTRF = 0x2; // External Reset Flag
+    const int MCUSR_BORF = 0x4; // Brown-out Reset Flag
     const int MCUSR_WDRF = 0x8; // Watchdog System Reset Flag
     const int MCUSR_FLAGS_MASK = 0x0f; // PORF | EXTRF | BORF | WDRF; bits 7:4 are reserved
 
@@ -76,6 +77,7 @@ public class WatchdogPeripheral
     private ulong _watchdogTimeout = 0;
     private bool _enabledValue = false;
     private bool _watchdogReset = false;
+    private bool _brownOutReset;
     private bool _alwaysOn;
     // CPU frequency _watchdogTimeout was computed at
     private uint _timeoutFrequency;
@@ -169,7 +171,7 @@ public class WatchdogPeripheral
         {
             // WDTCSR was zeroed by Cpu.Reset; a clock reset handler may have rescheduled the check already
             _cpu.CancelClockEvent(_checkWatchdogEvent);
-            _cpu.Mmio.Data[config.MCUSR] |= (byte)(_watchdogReset ? MCUSR_WDRF : MCUSR_EXTRF);
+            _cpu.Mmio.Data[config.MCUSR] |= (byte)(_watchdogReset ? MCUSR_WDRF : _brownOutReset ? MCUSR_BORF : MCUSR_EXTRF);
             // The bootloader ran before the sketch: it cleared MCUSR, which lets it turn the watchdog off
             if (BootloaderClearsReset) _cpu.Mmio.Data[config.MCUSR] = 0;
             // WDE is always set while WDRF is set (datasheet, WDTCSR), with the prescaler at its reset value
@@ -219,6 +221,18 @@ public class WatchdogPeripheral
     public void PowerOnReset()
     {
         _cpu.Mmio.Data[_config.MCUSR] = MCUSR_PORF;
+    }
+
+    /// <summary>
+    /// A brown-out reset: "The MCU is reset when the supply voltage VCC is below the Brown-out Reset threshold (VBOT)
+    /// and the Brown-out Detector is enabled." The emulator has no supply voltage, so the host says when the supply
+    /// fell: this resets the CPU with BORF set in MCUSR where any other reset by the host sets EXTRF.
+    /// </summary>
+    public void BrownOutReset()
+    {
+        _brownOutReset = true;
+        try { _cpu.Reset(); }
+        finally { _brownOutReset = false; }
     }
 
     private void ResetWatchdog()
