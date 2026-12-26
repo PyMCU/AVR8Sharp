@@ -164,6 +164,8 @@ public class SelfProgrammingPeripheral
         StartUpCycles = MegaStartUpCycles,
         ResetTimeOut = Atmega328PResetTimeOut,
         RstdisblBit = 8 + 7,
+        // MCUCR bit 6 BODS, bit 5 BODSE ("only available for picoPower devices ATmega48PA/88PA/168PA/328P")
+        BodControl = 0x55, Bods = 0x40, Bodse = 0x20,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
@@ -213,6 +215,9 @@ public class SelfProgrammingPeripheral
         StartUpCycles = AttinyStartUpCycles,
         ResetTimeOut = AttinyResetTimeOut,
         RstdisblBit = 8 + 7,
+        // MCUCR bit 7 BODS, bit 2 BODSE (implemented from ATtiny25 revision E, ATtiny45 D, ATtiny85 C, ATtiny24 E,
+        // ATtiny44 D and ATtiny84 B on; earlier revisions read zero there)
+        BodControl = 0x55, Bods = 0x80, Bodse = 0x04,
         // The PLL clock (0001) multiplies the RC oscillator; 0011 is the same oscillator in ATtiny15 mode
         CalibratedOscillator = low => (low & 0x0f) is 1 or 2 or 3,
         Osccal = 0x51,
@@ -245,6 +250,8 @@ public class SelfProgrammingPeripheral
         StartUpCycles = (_, _) => 6,
         ResetTimeOut = Attiny13ResetTimeOut,
         RstdisblBit = 8 + 0,
+        // BODCR (I/O 0x30): bit 1 BODS, bit 0 BODSE
+        BodControl = 0x50, Bods = 0x02, Bodse = 0x01,
         // CKSEL1:0 = 01 and 10: the 4.8 MHz and 9.6 MHz calibrated oscillators
         CalibratedOscillator = low => (low & 0x03) is 1 or 2,
         Osccal = 0x51,
@@ -289,6 +296,9 @@ public class SelfProgrammingPeripheral
         StartUpCycles = AttinyStartUpCycles,
         ResetTimeOut = AttinyResetTimeOut,
         RstdisblBit = 8 + 7,
+        // MCUCR bit 7 BODS, bit 2 BODSE (implemented from ATtiny25 revision E, ATtiny45 D, ATtiny85 C, ATtiny24 E,
+        // ATtiny44 D and ATtiny84 B on; earlier revisions read zero there)
+        BodControl = 0x55, Bods = 0x80, Bodse = 0x04,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x51,
     };
@@ -304,6 +314,10 @@ public class SelfProgrammingPeripheral
     private readonly Action _ivceAction;
     private ClockEventHandle _expireEvent;
     private ClockEventHandle _ivceEvent;
+    // The end of the four cycles in which BODS can be set, and the clock event that clears it three cycles later
+    private ulong _bodsWindowEnd;
+    private Action? _clearBodsAction;
+    private ClockEventHandle _clearBodsEvent;
     // The SPMCSR command waiting for its SPM or LPM, and the cycle it was written in
     private byte _command;
     private ulong _armedAt;
@@ -517,6 +531,10 @@ public class SelfProgrammingPeripheral
                 return true;
             });
         }
+
+        // Registered after the other hooks of MCUCR (PUD, IVSEL and IVCE, the ATtinies' sleep and sense bits), which
+        // store their bits: this one runs last and sets BODS and BODSE alone
+        if (config.BodControl != 0) cpu.Mmio.RegisterWrite(config.BodControl, WriteBodControl);
     }
 
     /// <summary>
@@ -786,6 +804,37 @@ public class SelfProgrammingPeripheral
         Array.Clear(_loaded);
     }
 
+    // "To disable BOD in relevant sleep modes, both BODS and BODSE must first be set to one. Then, to set the BODS bit,
+    // BODS must be set to one and BODSE must be set to zero within four clock cycles. ... The BODS bit is automatically
+    // cleared after three clock cycles." BODSE takes what is written; BODS is only set by the sequence, and a zero clears it.
+    private bool WriteBodControl(byte value, byte oldValue, ushort address, byte mask)
+    {
+        value = (byte)((oldValue & ~mask) | (value & mask));
+        var bods = _config.Bods;
+        var bodse = _config.Bodse;
+        int bits;
+        if ((value & bods) != 0 && (value & bodse) != 0)
+        {
+            _bodsWindowEnd = _cpu.Cycles + 4;
+            bits = (oldValue & bods) | bodse;
+        }
+        else if ((value & bods) != 0 && _cpu.Cycles < _bodsWindowEnd)
+        {
+            _bodsWindowEnd = 0;
+            bits = bods;
+            _cpu.CancelClockEvent(_clearBodsEvent);
+            _clearBodsAction ??= () => _cpu.Mmio.Data[_config.BodControl] &= (byte)~_config.Bods;
+            _clearBodsEvent = _cpu.ScheduleClockEvent(_clearBodsAction, 3);
+        }
+        else
+        {
+            bits = (oldValue & value & bods) | (value & bodse);
+        }
+        var data = _cpu.Mmio.Data;
+        data[address] = (byte)((data[address] & ~(bods | bodse)) | bits);
+        return true;
+    }
+
     // Holds interrupts each cycle until IVCE clears: "If IVSEL is not written, interrupts remain disabled for four cycles"
     private void IvceTick()
     {
@@ -811,6 +860,7 @@ public class SelfProgrammingPeripheral
         _cpu._vectorBase = 0;
         if (BootReset) _cpu.Pc = BootStart;
         LoadCalibration();
+        _bodsWindowEnd = 0;
         // Read by Cpu.Reset once the handlers have run: the fuses and the clock as they are at this reset
         UpdateResetDelay();
     }
@@ -854,6 +904,12 @@ public class SelfProgrammingConfig
     public Func<byte, bool, (int Ck, int Wdt)>? ResetTimeOut { get; set; }
     /// <summary>Position of RSTDISBL in the fuse word, -1 on a part without it.</summary>
     public int RstdisblBit { get; set; } = -1;
+    /// <summary>Data address of the register with BODS and BODSE (MCUCR, or BODCR on the ATtiny13A); 0 on a part without BOD disable.</summary>
+    public ushort BodControl { get; set; }
+    /// <summary>The BODS bit of <see cref="BodControl"/>.</summary>
+    public byte Bods { get; set; }
+    /// <summary>The BODSE bit of <see cref="BodControl"/>.</summary>
+    public byte Bodse { get; set; }
     /// <summary>
     /// Whether the low fuse selects the calibrated RC oscillator (or a clock derived from it) as the clock
     /// source, which is where OSCCAL moves the CPU clock. It sets <see cref="ClockPeripheral.InternalOscillator"/>
