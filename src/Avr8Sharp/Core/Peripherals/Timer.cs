@@ -755,6 +755,7 @@ public class TimerPeripheral
         Reset();
         _prescalerEpoch = _cpu.Cycles;
         _prescalerHeld = false;
+        _comparatorCapture = false;
         _highByteTemp = 0;
         _compA = 0;
         _compB = 0;
@@ -771,6 +772,10 @@ public class TimerPeripheral
     private bool _icpFiltered;
     private Action? _icncAction;
     private ClockEventHandle _icncEvent;
+    // ACIC: the analog comparator output takes the place of the ICPn pin
+    private bool _comparatorCapture;
+    private bool _icpPinLevel;
+    private bool _comparatorLevel;
 
     /// <summary>
     /// Hooks the ICPn pin (when the config models it) so an edge selected by ICESn (TCCRnB bit 6)
@@ -781,19 +786,46 @@ public class TimerPeripheral
         if (_icpAttached || !_hasCaptureInterrupt || _config.IcpPort == 0) return;
         var port = _cpu.GpioByPort.GetValueOrDefault(_config.IcpPort);
         if (port == null) return;
-        _icncAction = IcncElapsed;
-        port.ExternalClockListeners[_config.IcpPin] = IcpChanged;
+        _icncAction ??= IcncElapsed;
+        port.ExternalClockListeners[_config.IcpPin] = IcpPinChanged;
         _icpAttached = true;
     }
 
-    private void IcpChanged(bool level)
+    private void IcpPinChanged(bool level)
+    {
+        _icpPinLevel = level;
+        if (!_comparatorCapture) CaptureInputChanged(level);
+    }
+
+    /// <summary>The analog comparator output (ACO) changed; it reaches the capture logic while ACIC selects it.</summary>
+    internal void ComparatorOutputChanged(bool level)
+    {
+        _comparatorLevel = level;
+        if (_comparatorCapture) CaptureInputChanged(level);
+    }
+
+    /// <summary>
+    /// ACIC in ACSR: the comparator output replaces the ICPn pin as the input capture source, through
+    /// the edge select and the noise canceller. "Changing trigger source can trigger a capture."
+    /// </summary>
+    internal void SelectComparatorCapture(bool comparator)
+    {
+        if (comparator == _comparatorCapture) return;
+        _comparatorCapture = comparator;
+        CaptureInputChanged(comparator ? _comparatorLevel : _icpPinLevel);
+    }
+
+    private void CaptureInputChanged(bool level)
     {
         if ((_cpu.Mmio.Data[_config.TCCRB] & 0x80) == 0)
         {
+            if (level == _icpFiltered) return;
             _icpFiltered = level;
             CaptureOnEdge();
             return;
         }
+
+        _icncAction ??= IcncElapsed;
 
         // ICNCn: the edge detector sees the pin once four successive samples agree
         _cpu.CancelClockEvent(_icncEvent);
