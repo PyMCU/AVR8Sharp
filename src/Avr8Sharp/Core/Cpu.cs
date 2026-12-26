@@ -479,11 +479,15 @@ public unsafe partial class Cpu
 		return _flash[pc];
 	}
 
-	// Bounds-checked by hand like FetchOpcode: past the end of flash LPM/ELPM throw IndexOutOfRangeException.
+	// The address has as many bits as the flash needs, and the rest of Z is not looked at: "Z15: always
+	// ignored" on the ATmega328P, "Z15:Z13" on the ATmega88 (Addressing the Flash During Self-Programming,
+	// which LPM follows: it "does also use the Z-pointer"). So LPM and ELPM past the end of flash read from
+	// its start again, as the program counter does.
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	internal byte ReadProgramByte (uint address)
 	{
-		if (address >= _flashWords * 2) throw new IndexOutOfRangeException();
+		var size = _flashWords * 2;
+		if (address >= size) address %= size;
 		return ((byte*)_flash)[address];
 	}
 
