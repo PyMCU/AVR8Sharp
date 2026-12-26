@@ -142,88 +142,92 @@ public class TimerAttinyFidelity : AvrTestBase
         return hash.ToString("x16");
     }
 
+    // Regenerated with the synchronisation of Figure 12-2. With step 1 each new record is the old one moved: at CK/1
+    // the pins two cycles later (the input synchronisation), the flags in TIFR three and TCNT1 the count of three
+    // cycles before (input and output); at CK/4 the free-running prescaler keeps the counts on its ticks, so the pins
+    // are where they were, and the flags and TCNT1 one cycle later (output)
     private static readonly Dictionary<string, string> ExpectedRecords = new()
     {
-        ["Normal CS=1 C=255 A=0 B=128 step=1"] = "cae021295eccc62a",
-        ["Normal CS=1 C=255 A=0 B=128 step=3"] = "61af842ba4f360b0",
-        ["Normal CS=1 C=99 A=25 B=99 step=1"] = "cf0255cf637e1c3c",
-        ["Normal CS=1 C=99 A=25 B=99 step=3"] = "1fb38c6a1535c4a4",
-        ["Normal CS=1 C=9 A=9 B=0 step=1"] = "134e383b83c328b7",
-        ["Normal CS=1 C=9 A=9 B=0 step=3"] = "5a9788c93c7d1e3a",
-        ["Normal CS=1 C=99 A=150 B=1 step=1"] = "a0a7f264c6f93322",
-        ["Normal CS=1 C=99 A=150 B=1 step=3"] = "1152f588f11c1567",
-        ["Normal CS=3 C=255 A=0 B=128 step=1"] = "667810c7b94aa9af",
-        ["Normal CS=3 C=255 A=0 B=128 step=3"] = "e1889a1fb04c73c6",
-        ["Normal CS=3 C=99 A=25 B=99 step=1"] = "7c2079bd6bfb71fd",
-        ["Normal CS=3 C=99 A=25 B=99 step=3"] = "67cbf81faf620501",
-        ["Normal CS=3 C=9 A=9 B=0 step=1"] = "c07e9a44a2fe68c1",
-        ["Normal CS=3 C=9 A=9 B=0 step=3"] = "17de8a83be21f917",
-        ["Normal CS=3 C=99 A=150 B=1 step=1"] = "9e59acb3c1b673c0",
-        ["Normal CS=3 C=99 A=150 B=1 step=3"] = "f8b41b24234f78df",
-        ["CTC1 CS=1 C=255 A=0 B=128 step=1"] = "cae021295eccc62a",
-        ["CTC1 CS=1 C=255 A=0 B=128 step=3"] = "61af842ba4f360b0",
-        ["CTC1 CS=1 C=99 A=25 B=99 step=1"] = "4cecb1f962a7ce3b",
-        ["CTC1 CS=1 C=99 A=25 B=99 step=3"] = "4e4918dc67be0258",
-        ["CTC1 CS=1 C=9 A=9 B=0 step=1"] = "0da36fe3720b085c",
-        ["CTC1 CS=1 C=9 A=9 B=0 step=3"] = "14584123d82cee3f",
-        ["CTC1 CS=1 C=99 A=150 B=1 step=1"] = "219c97ce343e4806",
-        ["CTC1 CS=1 C=99 A=150 B=1 step=3"] = "79d33e7b2105ae3d",
-        ["CTC1 CS=3 C=255 A=0 B=128 step=1"] = "667810c7b94aa9af",
-        ["CTC1 CS=3 C=255 A=0 B=128 step=3"] = "e1889a1fb04c73c6",
-        ["CTC1 CS=3 C=99 A=25 B=99 step=1"] = "5e4fd7f7376e57ef",
-        ["CTC1 CS=3 C=99 A=25 B=99 step=3"] = "170f2726e86d6000",
-        ["CTC1 CS=3 C=9 A=9 B=0 step=1"] = "2c41269a92d66384",
-        ["CTC1 CS=3 C=9 A=9 B=0 step=3"] = "c73807f3c7a8e2a8",
-        ["CTC1 CS=3 C=99 A=150 B=1 step=1"] = "9d6f7460f7fbf59b",
-        ["CTC1 CS=3 C=99 A=150 B=1 step=3"] = "05076c206edf2383",
-        ["PWM1A CS=1 C=255 A=0 B=128 step=1"] = "fe1b3235a62f8081",
-        ["PWM1A CS=1 C=255 A=0 B=128 step=3"] = "4ae284cf8e0b26d7",
-        ["PWM1A CS=1 C=99 A=25 B=99 step=1"] = "bdc4775885c47e86",
-        ["PWM1A CS=1 C=99 A=25 B=99 step=3"] = "2af06eed5eee2ea2",
-        ["PWM1A CS=1 C=9 A=9 B=0 step=1"] = "370a6e0377cf6401",
-        ["PWM1A CS=1 C=9 A=9 B=0 step=3"] = "5350b0acae25c614",
-        ["PWM1A CS=1 C=99 A=150 B=1 step=1"] = "590f3523e70c482f",
-        ["PWM1A CS=1 C=99 A=150 B=1 step=3"] = "71ecd51fdb14f804",
-        ["PWM1A CS=3 C=255 A=0 B=128 step=1"] = "5fe2e6982817ecdc",
-        ["PWM1A CS=3 C=255 A=0 B=128 step=3"] = "96746f6c8fa5bed5",
-        ["PWM1A CS=3 C=99 A=25 B=99 step=1"] = "0415079098cbf87f",
-        ["PWM1A CS=3 C=99 A=25 B=99 step=3"] = "33ff9c9f4dd415f1",
-        ["PWM1A CS=3 C=9 A=9 B=0 step=1"] = "7cc7d5ce953bb892",
-        ["PWM1A CS=3 C=9 A=9 B=0 step=3"] = "491dc89ed97fc1bc",
-        ["PWM1A CS=3 C=99 A=150 B=1 step=1"] = "323e4ce222b0fa48",
-        ["PWM1A CS=3 C=99 A=150 B=1 step=3"] = "f4f098b2225a2d26",
-        ["PWM1B CS=1 C=255 A=0 B=128 step=1"] = "9c3fa5f50ba13f34",
-        ["PWM1B CS=1 C=255 A=0 B=128 step=3"] = "c55e32392eb8e3de",
-        ["PWM1B CS=1 C=99 A=25 B=99 step=1"] = "1a26b107d2d30615",
-        ["PWM1B CS=1 C=99 A=25 B=99 step=3"] = "ed78649ca71b4777",
-        ["PWM1B CS=1 C=9 A=9 B=0 step=1"] = "b87dd50ffe2dde84",
-        ["PWM1B CS=1 C=9 A=9 B=0 step=3"] = "5a3bbcdf66a97802",
-        ["PWM1B CS=1 C=99 A=150 B=1 step=1"] = "d0d1e958ac7c01c9",
-        ["PWM1B CS=1 C=99 A=150 B=1 step=3"] = "d964e31500e51821",
-        ["PWM1B CS=3 C=255 A=0 B=128 step=1"] = "8f74f8128b594865",
-        ["PWM1B CS=3 C=255 A=0 B=128 step=3"] = "e36a933befb1b74e",
-        ["PWM1B CS=3 C=99 A=25 B=99 step=1"] = "4576f69cba7e5a94",
-        ["PWM1B CS=3 C=99 A=25 B=99 step=3"] = "d3af7a13dae1445f",
-        ["PWM1B CS=3 C=9 A=9 B=0 step=1"] = "4f7a3cf2b95c30ef",
-        ["PWM1B CS=3 C=9 A=9 B=0 step=3"] = "5b71932d675faf8d",
-        ["PWM1B CS=3 C=99 A=150 B=1 step=1"] = "fe5d2e8de403ad7b",
-        ["PWM1B CS=3 C=99 A=150 B=1 step=3"] = "3aa0c6a5e9eb0951",
-        ["PWM1A+PWM1B CS=1 C=255 A=0 B=128 step=1"] = "9c3fa5f50ba13f34",
-        ["PWM1A+PWM1B CS=1 C=255 A=0 B=128 step=3"] = "c55e32392eb8e3de",
-        ["PWM1A+PWM1B CS=1 C=99 A=25 B=99 step=1"] = "16a83e9e7f0cc173",
-        ["PWM1A+PWM1B CS=1 C=99 A=25 B=99 step=3"] = "53fd4320aa183819",
-        ["PWM1A+PWM1B CS=1 C=9 A=9 B=0 step=1"] = "b5c4fd78b257d756",
-        ["PWM1A+PWM1B CS=1 C=9 A=9 B=0 step=3"] = "35b7fc08b3857164",
-        ["PWM1A+PWM1B CS=1 C=99 A=150 B=1 step=1"] = "42b35c8dbf56d455",
-        ["PWM1A+PWM1B CS=1 C=99 A=150 B=1 step=3"] = "c9a217a40d61b791",
-        ["PWM1A+PWM1B CS=3 C=255 A=0 B=128 step=1"] = "8f74f8128b594865",
-        ["PWM1A+PWM1B CS=3 C=255 A=0 B=128 step=3"] = "e36a933befb1b74e",
-        ["PWM1A+PWM1B CS=3 C=99 A=25 B=99 step=1"] = "99cf6025a3801ce7",
-        ["PWM1A+PWM1B CS=3 C=99 A=25 B=99 step=3"] = "e792732dbafbc3a9",
-        ["PWM1A+PWM1B CS=3 C=9 A=9 B=0 step=1"] = "921324fa47edc935",
-        ["PWM1A+PWM1B CS=3 C=9 A=9 B=0 step=3"] = "a19c882b0a8016fb",
-        ["PWM1A+PWM1B CS=3 C=99 A=150 B=1 step=1"] = "b2471aa3daa6b00b",
-        ["PWM1A+PWM1B CS=3 C=99 A=150 B=1 step=3"] = "3dfac425ee9ee271",
+        ["Normal CS=1 C=255 A=0 B=128 step=1"] = "74dfb2af5abaaced",
+        ["Normal CS=1 C=255 A=0 B=128 step=3"] = "6a887a167f2d926f",
+        ["Normal CS=1 C=99 A=25 B=99 step=1"] = "0fe907c27b0f0f47",
+        ["Normal CS=1 C=99 A=25 B=99 step=3"] = "15ae28bbaf3d83ac",
+        ["Normal CS=1 C=9 A=9 B=0 step=1"] = "3515a639473f7a4a",
+        ["Normal CS=1 C=9 A=9 B=0 step=3"] = "d882cc98c047a6ae",
+        ["Normal CS=1 C=99 A=150 B=1 step=1"] = "6b97313ecb6761ff",
+        ["Normal CS=1 C=99 A=150 B=1 step=3"] = "8f7f8aff6778fb68",
+        ["Normal CS=3 C=255 A=0 B=128 step=1"] = "059e21cba9185529",
+        ["Normal CS=3 C=255 A=0 B=128 step=3"] = "ec8e793be55f710f",
+        ["Normal CS=3 C=99 A=25 B=99 step=1"] = "c8dfcc9fff0c453e",
+        ["Normal CS=3 C=99 A=25 B=99 step=3"] = "eaa44772d2ff1cda",
+        ["Normal CS=3 C=9 A=9 B=0 step=1"] = "b6f9841e7ef439eb",
+        ["Normal CS=3 C=9 A=9 B=0 step=3"] = "06ccafa3b65986cf",
+        ["Normal CS=3 C=99 A=150 B=1 step=1"] = "82a7ceed1c5dd5bd",
+        ["Normal CS=3 C=99 A=150 B=1 step=3"] = "29d015918505d2e5",
+        ["CTC1 CS=1 C=255 A=0 B=128 step=1"] = "74dfb2af5abaaced",
+        ["CTC1 CS=1 C=255 A=0 B=128 step=3"] = "6a887a167f2d926f",
+        ["CTC1 CS=1 C=99 A=25 B=99 step=1"] = "7d9ea028f3080bea",
+        ["CTC1 CS=1 C=99 A=25 B=99 step=3"] = "2687aa6b9ca45030",
+        ["CTC1 CS=1 C=9 A=9 B=0 step=1"] = "6eb1c4aaf7f80e68",
+        ["CTC1 CS=1 C=9 A=9 B=0 step=3"] = "2d7e817ec4f6dd78",
+        ["CTC1 CS=1 C=99 A=150 B=1 step=1"] = "0cccd16ef608b34e",
+        ["CTC1 CS=1 C=99 A=150 B=1 step=3"] = "ab082ecb87d02b36",
+        ["CTC1 CS=3 C=255 A=0 B=128 step=1"] = "059e21cba9185529",
+        ["CTC1 CS=3 C=255 A=0 B=128 step=3"] = "ec8e793be55f710f",
+        ["CTC1 CS=3 C=99 A=25 B=99 step=1"] = "68a77a1572b489dc",
+        ["CTC1 CS=3 C=99 A=25 B=99 step=3"] = "9f740726353730d5",
+        ["CTC1 CS=3 C=9 A=9 B=0 step=1"] = "e578b92395498cc6",
+        ["CTC1 CS=3 C=9 A=9 B=0 step=3"] = "750fa1fc2e310686",
+        ["CTC1 CS=3 C=99 A=150 B=1 step=1"] = "51441dab87df1c0b",
+        ["CTC1 CS=3 C=99 A=150 B=1 step=3"] = "f8113aa7506baf0b",
+        ["PWM1A CS=1 C=255 A=0 B=128 step=1"] = "ce2aa1f1387ff0cf",
+        ["PWM1A CS=1 C=255 A=0 B=128 step=3"] = "00e77be42d658686",
+        ["PWM1A CS=1 C=99 A=25 B=99 step=1"] = "41e31ea714f4e50f",
+        ["PWM1A CS=1 C=99 A=25 B=99 step=3"] = "8f3a2a4edd42cbf5",
+        ["PWM1A CS=1 C=9 A=9 B=0 step=1"] = "73ee02c6ef8323fa",
+        ["PWM1A CS=1 C=9 A=9 B=0 step=3"] = "c242f2b680f23597",
+        ["PWM1A CS=1 C=99 A=150 B=1 step=1"] = "430b3c7333aa5465",
+        ["PWM1A CS=1 C=99 A=150 B=1 step=3"] = "065a1f2e78f60de2",
+        ["PWM1A CS=3 C=255 A=0 B=128 step=1"] = "2979db635d106c4a",
+        ["PWM1A CS=3 C=255 A=0 B=128 step=3"] = "8bffb8c00e723063",
+        ["PWM1A CS=3 C=99 A=25 B=99 step=1"] = "7edf99e0cf387406",
+        ["PWM1A CS=3 C=99 A=25 B=99 step=3"] = "a75bc7e129b3c689",
+        ["PWM1A CS=3 C=9 A=9 B=0 step=1"] = "5efa6e0384990073",
+        ["PWM1A CS=3 C=9 A=9 B=0 step=3"] = "dab5516216424cd9",
+        ["PWM1A CS=3 C=99 A=150 B=1 step=1"] = "3a3df19f4eddc1a6",
+        ["PWM1A CS=3 C=99 A=150 B=1 step=3"] = "aed90a4cffedfae5",
+        ["PWM1B CS=1 C=255 A=0 B=128 step=1"] = "668de0b5a52d8e36",
+        ["PWM1B CS=1 C=255 A=0 B=128 step=3"] = "13aeeadca41738aa",
+        ["PWM1B CS=1 C=99 A=25 B=99 step=1"] = "b4dcd5162510e22d",
+        ["PWM1B CS=1 C=99 A=25 B=99 step=3"] = "7d67b9646cfcd8b0",
+        ["PWM1B CS=1 C=9 A=9 B=0 step=1"] = "5f58295be088ac57",
+        ["PWM1B CS=1 C=9 A=9 B=0 step=3"] = "a03fc6f89352566f",
+        ["PWM1B CS=1 C=99 A=150 B=1 step=1"] = "c585a00b1f537844",
+        ["PWM1B CS=1 C=99 A=150 B=1 step=3"] = "78a1193a6649efb0",
+        ["PWM1B CS=3 C=255 A=0 B=128 step=1"] = "6b10bcf2ed65bf29",
+        ["PWM1B CS=3 C=255 A=0 B=128 step=3"] = "32ea9350b3e98a49",
+        ["PWM1B CS=3 C=99 A=25 B=99 step=1"] = "b00e4fdf199defaa",
+        ["PWM1B CS=3 C=99 A=25 B=99 step=3"] = "8516793428e1a3dc",
+        ["PWM1B CS=3 C=9 A=9 B=0 step=1"] = "3706ab286245d9e6",
+        ["PWM1B CS=3 C=9 A=9 B=0 step=3"] = "ea538ad260cb8e1f",
+        ["PWM1B CS=3 C=99 A=150 B=1 step=1"] = "ceef33292ff3c5e0",
+        ["PWM1B CS=3 C=99 A=150 B=1 step=3"] = "e6ae5ee30d641ab6",
+        ["PWM1A+PWM1B CS=1 C=255 A=0 B=128 step=1"] = "668de0b5a52d8e36",
+        ["PWM1A+PWM1B CS=1 C=255 A=0 B=128 step=3"] = "13aeeadca41738aa",
+        ["PWM1A+PWM1B CS=1 C=99 A=25 B=99 step=1"] = "d283fde6c630f7e6",
+        ["PWM1A+PWM1B CS=1 C=99 A=25 B=99 step=3"] = "9256e4306bcf6c35",
+        ["PWM1A+PWM1B CS=1 C=9 A=9 B=0 step=1"] = "e42e469e151753f1",
+        ["PWM1A+PWM1B CS=1 C=9 A=9 B=0 step=3"] = "937367044e132755",
+        ["PWM1A+PWM1B CS=1 C=99 A=150 B=1 step=1"] = "3fe753060b414629",
+        ["PWM1A+PWM1B CS=1 C=99 A=150 B=1 step=3"] = "cdfe3cc0401582b1",
+        ["PWM1A+PWM1B CS=3 C=255 A=0 B=128 step=1"] = "6b10bcf2ed65bf29",
+        ["PWM1A+PWM1B CS=3 C=255 A=0 B=128 step=3"] = "32ea9350b3e98a49",
+        ["PWM1A+PWM1B CS=3 C=99 A=25 B=99 step=1"] = "56a0351b106c7c46",
+        ["PWM1A+PWM1B CS=3 C=99 A=25 B=99 step=3"] = "cd0a346f8154bc80",
+        ["PWM1A+PWM1B CS=3 C=9 A=9 B=0 step=1"] = "c2932b9ec2fc30d8",
+        ["PWM1A+PWM1B CS=3 C=9 A=9 B=0 step=3"] = "b93f341d9ef7ed05",
+        ["PWM1A+PWM1B CS=3 C=99 A=150 B=1 step=1"] = "ec7337beed49adc9",
+        ["PWM1A+PWM1B CS=3 C=99 A=150 B=1 step=3"] = "6e1a41b071c64b99",
     };
 
     [TestCaseSource(nameof(RecordCases))]
@@ -312,7 +316,21 @@ public class TimerAttinyFidelity : AvrTestBase
     const int PLLE = 1 << 1;
     const int PLOCK = 1 << 0;
 
-    private void RunTo(ulong cycle)
+    // Figure 12-2, "Timer/Counter 1 Synchronization Register Block Diagram": a write reaches the counter through the
+    // input synchronisation registers, two cycles later than its I/O register on CK and one on PCK, and TCNT1 and the
+    // flags come back through the output ones, a cycle late on CK. These tests count in the counter's time: Start
+    // waits for the set-up to reach the counter, RunTo looks at TCNT1, TIFR and the pins that much later.
+    private bool PckClock => (Cpu.Mmio.Data[0x47] & (1 << 2)) != 0;
+    private ulong InputSynchronisation => PckClock ? 1UL : 2UL;
+    private ulong OutputSynchronisation => PckClock ? 0UL : 1UL;
+
+    // A write made after Start has to reach the counter as well
+    private void PassInputSynchronisation() => Step(Cpu.Cycles + InputSynchronisation);
+
+    // An interrupt request is taken on the clock edge after the flag is readable
+    private void PassInterruptRequest() => Step(Cpu.Cycles + 1);
+
+    private void Step(ulong cycle)
     {
         while (Cpu.Cycles < cycle)
         {
@@ -320,6 +338,11 @@ public class TimerAttinyFidelity : AvrTestBase
             Cpu.Tick();
         }
     }
+
+    private void RunTo(ulong cycle) => Step(cycle + InputSynchronisation + OutputSynchronisation);
+
+    // The pins leave the counter without the output synchronisation (Figure 12-2 has only TCNT1 and the flags there)
+    private void RunPinsTo(ulong cycle) => Step(cycle + InputSynchronisation);
 
     private void EnablePck(int lsm = 0)
     {
@@ -330,10 +353,11 @@ public class TimerAttinyFidelity : AvrTestBase
     [Test(Description = "PLOCK reads 1 once 100 us have gone by after PLLE is set, and reads 0 again when PLLE is cleared")]
     public void PllLocksAfter100Microseconds()
     {
+        // PLLCSR is not one of Timer/Counter1's synchronised registers: counted in CPU cycles
         Cpu.WriteData(PLLCSR, PLLE);
-        RunTo(799);
+        Step(799);
         Assert.That(Cpu.ReadData(PLLCSR), Is.EqualTo(PLLE), "before the lock");
-        RunTo(800);
+        Step(800);
         Assert.That(Cpu.ReadData(PLLCSR), Is.EqualTo(PLLE | PLOCK), "locked");
         Cpu.WriteData(PLLCSR, 0);
         Assert.That(Cpu.ReadData(PLLCSR), Is.Zero, "stopped");
@@ -391,36 +415,38 @@ public class TimerAttinyFidelity : AvrTestBase
         RunTo(21);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(10), "counts on the even cycles, from the reset of the prescaler");
         Cpu.WriteData(GTCCR, PSR1);
-        RunTo(22);
-        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(10), "the half count before PSR1 is lost");
+        // PSR1 reaches the prescaler one cycle after the write on PCK
         RunTo(23);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(10), "the half count before PSR1 is lost");
+        RunTo(24);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(11));
     }
 
     [Test(Description = "The prescaler runs free: writing TCCR1 again with the same clock select does not restart it")]
     public void RewritingTccr1KeepsThePrescalerPhase()
     {
+        // The prescaler runs from the reset, whatever the synchronisation: counted here in CPU cycles, and a count
+        // reads a cycle after it
         Cpu.WriteData(TCCR1, 7); // CK/64
-        Start(1);
-        RunTo(64 * 5 + 40);
+        Step(64 * 5 + 40);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(5));
 
         Cpu.WriteData(TCCR1, 7); // as analogWrite does when it sets the mode bits again
-        RunTo(64 * 6 - 1);
+        Step(64 * 6);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(5));
-        RunTo(64 * 6);
+        Step(64 * 6 + 1);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(6), "the count still comes on the prescaler tick, 24 cycles after the write");
     }
 
     [Test(Description = "A timer enabled between two prescaler ticks takes its first count on the next tick, not a full period later")]
     public void FirstCountComesOnThePrescalerTick()
     {
-        Start(1);
-        RunTo(100);
+        // The prescaler runs from the reset, whatever the synchronisation: counted here in CPU cycles
+        Step(100);
         Cpu.WriteData(TCCR1, 7); // CK/64, written 36 cycles into a prescaler period
-        RunTo(127);
-        Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
-        RunTo(128);
+        Step(128);
+        Assert.That(Cpu.ReadData(TCNT1), Is.Zero, "the count of cycle 128 reads a cycle later");
+        Step(129);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(1));
     }
 
@@ -453,11 +479,12 @@ public class TimerAttinyFidelity : AvrTestBase
     [Test(Description = "PWM at PCK/1 with OCR1C = 7 runs a full period every CPU cycle: every flag sets on every cycle")]
     public void PckPwmSeveralPeriodsPerCycle()
     {
+        // The PLL first: the writes after it take the PCK synchronisation (Figure 12-2), the ones before it the CK one
+        EnablePck();
         Cpu.WriteData(DDRB, 1 << 1);
         Cpu.WriteData(OCR1C, 7);
         Cpu.WriteData(OCR1A, 3);
         Cpu.WriteData(OCR1B, 5);
-        EnablePck();
         Cpu.WriteData(TCCR1, PWM1A | COM1A1 | 1);
         Start(1);
         for (var cycle = 2UL; cycle < 10; cycle++)
@@ -487,11 +514,7 @@ public class TimerAttinyFidelity : AvrTestBase
         Assert.That(high, Is.EqualTo(80));
     }
 
-    private void Start(ulong atCycle = 1)
-    {
-        Cpu.Cycles = atCycle;
-        Cpu.Tick();
-    }
+    private void Start(ulong atCycle = 1) => Step(atCycle + InputSynchronisation);
 
     const int PSR1 = 1 << 1;
 
@@ -562,6 +585,7 @@ public class TimerAttinyFidelity : AvrTestBase
         RunTo(40);
         Assert.That(PinsAB(), Is.EqualTo("01"), "COM1A = 01: PB0 is the inverse of OC1A");
         Cpu.WriteData(TCCR1, PWM1A | COM1A1 | 1);
+        PassInputSynchronisation();
         Assert.That(PinsAB(), Is.EqualTo("00"), "back to COM1A = 10: PB0 follows PORTB again");
     }
 
@@ -569,17 +593,17 @@ public class TimerAttinyFidelity : AvrTestBase
     public void DeadTimeDelaysRisingEdges()
     {
         StartPwmA(COM1A0, dt1a: 0x32);
-        RunTo(26);
+        RunPinsTo(26);
         Assert.That(PinsAB(), Is.EqualTo("00"), "OC1A falls at the match, the inverse waits");
-        RunTo(27);
+        RunPinsTo(27);
         Assert.That(PinsAB(), Is.EqualTo("00"), "one TC1 clock later");
-        RunTo(28);
+        RunPinsTo(28);
         Assert.That(PinsAB(), Is.EqualTo("01"), "DT1AL = 2 clocks later");
-        RunTo(101);
+        RunPinsTo(101);
         Assert.That(PinsAB(), Is.EqualTo("00"), "the inverse falls at BOTTOM, OC1A waits");
-        RunTo(103);
+        RunPinsTo(103);
         Assert.That(PinsAB(), Is.EqualTo("00"));
-        RunTo(104);
+        RunPinsTo(104);
         Assert.That(PinsAB(), Is.EqualTo("10"), "DT1AH = 3 clocks later");
     }
 
@@ -587,9 +611,9 @@ public class TimerAttinyFidelity : AvrTestBase
     public void DeadTimePrescaler()
     {
         StartPwmA(COM1A0, dt1a: 0x10, dtps1: 2);
-        RunTo(104);
+        RunPinsTo(104);
         Assert.That(PinsAB(), Is.EqualTo("00"));
-        RunTo(105);
+        RunPinsTo(105);
         Assert.That(PinsAB(), Is.EqualTo("10"));
     }
 
@@ -615,16 +639,17 @@ public class TimerAttinyFidelity : AvrTestBase
     [Test(Description = "With the PLL as clock the dead time counts PCK clocks: DT1AH = 8 at 64 MHz is one 8 MHz CPU cycle")]
     public void DeadTimeInPckClocks()
     {
+        // The PLL first: the writes after it take the PCK synchronisation (Figure 12-2), the ones before it the CK one
+        EnablePck();
         Cpu.WriteData(DDRB, 0x1f);
         Cpu.WriteData(DT1A, 0x80);
         Cpu.WriteData(OCR1C, 255);
         Cpu.WriteData(OCR1A, 128);
-        EnablePck();
         Cpu.WriteData(TCCR1, PWM1A | COM1A0 | 4); // PCK/8: one count per CPU cycle
         Start(1);
-        RunTo(1 + 256);
+        RunPinsTo(1 + 256);
         Assert.That(PinsAB(), Is.EqualTo("00"), "BOTTOM: the inverse fell, OC1A waits");
-        RunTo(1 + 257);
+        RunPinsTo(1 + 257);
         Assert.That(PinsAB(), Is.EqualTo("10"));
     }
 
@@ -651,16 +676,16 @@ public class TimerAttinyFidelity : AvrTestBase
         Cpu.WriteData(OCR1A, 50);
         Cpu.WriteData(TCCR1, PWM1A | COM1A1 | 1);
         Start(1);
-        RunTo(1 + 30);
+        RunPinsTo(1 + 30);
         Cpu.WriteData(OCR1A, 20);
         Assert.That(Cpu.ReadData(OCR1A), Is.EqualTo(20), "reads the value written last");
-        RunTo(1 + 49);
+        RunPinsTo(1 + 49);
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High), "the old value still holds");
-        RunTo(1 + 50);
+        RunPinsTo(1 + 50);
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low), "matched at the old value");
-        RunTo(1 + 100 + 19);
+        RunPinsTo(1 + 100 + 19);
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High));
-        RunTo(1 + 100 + 20);
+        RunPinsTo(1 + 100 + 20);
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low), "the new value took over at OCR1C");
     }
 
@@ -729,6 +754,7 @@ public class TimerAttinyFidelity : AvrTestBase
     {
         Cpu.WriteData(DDRB, 1 << 4);
         Cpu.WriteData(GTCCR, COM1B1 | COM1B0 | FOC1B);
+        PassInputSynchronisation();
         Assert.Multiple(() =>
         {
             Assert.That(_portB.GetPinState(4), Is.EqualTo(PinState.High));
@@ -743,8 +769,10 @@ public class TimerAttinyFidelity : AvrTestBase
         Cpu.WriteData(DDRB, 1 << 1);
         Cpu.WriteData(OCR1A, 50);
         Cpu.WriteData(TCCR1, PWM1A | COM1A1);
+        PassInputSynchronisation();
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High));
         Cpu.WriteData(GTCCR, FOC1A);
+        PassInputSynchronisation();
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High));
     }
 

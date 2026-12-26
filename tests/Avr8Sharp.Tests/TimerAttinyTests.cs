@@ -56,14 +56,21 @@ public class TimerAttiny : AvrTestBase
         _timer = new AttinyTimer1Peripheral(Cpu);
     }
 
-    private void Start(ulong atCycle = 1)
-    {
-        Cpu.Cycles = atCycle;
-        Cpu.Tick();
-    }
+    // Figure 12-2, "Timer/Counter 1 Synchronization Register Block Diagram": a write reaches the counter through the
+    // input synchronisation registers, two cycles later than its I/O register on CK and one on PCK, and TCNT1 and the
+    // flags come back through the output ones, a cycle late on CK. These tests count in the counter's time: Start
+    // waits for the set-up to reach the counter, RunTo looks at TCNT1, TIFR and the pins that much later.
+    private bool PckClock => (Cpu.Mmio.Data[0x47] & (1 << 2)) != 0;
+    private ulong InputSynchronisation => PckClock ? 1UL : 2UL;
+    private ulong OutputSynchronisation => PckClock ? 0UL : 1UL;
 
-    // Advances one cycle at a time, like the CPU loop does, so that no compare match is skipped.
-    private void RunTo(ulong cycle)
+    // A write made after Start has to reach the counter as well
+    private void PassInputSynchronisation() => Step(Cpu.Cycles + InputSynchronisation);
+
+    // An interrupt request is taken on the clock edge after the flag is readable
+    private void PassInterruptRequest() => Step(Cpu.Cycles + 1);
+
+    private void Step(ulong cycle)
     {
         while (Cpu.Cycles < cycle)
         {
@@ -71,6 +78,11 @@ public class TimerAttiny : AvrTestBase
             Cpu.Tick();
         }
     }
+
+    private void Start(ulong atCycle = 1) => Step(atCycle + InputSynchronisation);
+
+    // Advances one cycle at a time, like the CPU loop does, so that no compare match is skipped.
+    private void RunTo(ulong cycle) => Step(cycle + InputSynchronisation + OutputSynchronisation);
 
     // ── Ported from avr8js ────────────────────────────────────────────────────
 
@@ -188,6 +200,7 @@ public class TimerAttiny : AvrTestBase
         Cpu.Mmio.Data[SREG] = 0x80;
         Start(1);
         RunTo(3);
+        PassInterruptRequest();
         Assert.That(Cpu.Pc, Is.EqualTo(0x03));
     }
 
@@ -251,7 +264,7 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCCR1, CS10);
         Start(1);
         RunTo(2);
-        Cpu.Tick();
+        PassInterruptRequest();
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.Pc, Is.EqualTo(0x04));
@@ -292,10 +305,11 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCCR1, CS13); // /128
         Start(1);
         RunTo(100);
+        // Written three counter cycles after 100: the read a cycle late, the input synchronisation two more
         Cpu.WriteData(GTCCR, PSR1);
-        RunTo(100 + 127);
+        RunTo(103 + 127);
         Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
-        RunTo(100 + 128);
+        RunTo(103 + 128);
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(1));
@@ -415,6 +429,7 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(DDRB, 1 << PB1);
         Cpu.WriteData(TCCR1, COM1A1 | COM1A0 | CS10); // set on match
         Cpu.WriteData(GTCCR, FOC1A);
+        PassInputSynchronisation();
         Assert.Multiple(() =>
         {
             Assert.That(_portB.GetPinState(PB1), Is.EqualTo(PinState.High));
@@ -512,11 +527,14 @@ public class TimerAttiny : AvrTestBase
         Assert.That(_portB.GetPinState(PB4), Is.EqualTo(PinState.Low));
     }
 
-    [Test(Description = "A TCNT1 write on a stopped timer is visible when it is read back")]
+    [Test(Description = "A TCNT1 write on a stopped timer is read back three clocks later, the round trip of Figure 12-2")]
     public void TcntWrite()
     {
+        // Written in cycle 0: in the counter from 3, and an IN in 4 sees it (OUT, three one-cycle instructions, IN)
         Cpu.WriteData(TCNT1, 77);
-        Cpu.Tick();
-        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(77));
+        Step(3);
+        Assert.That(Cpu.ReadData(TCNT1), Is.Zero, "cycle 3");
+        Step(4);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(77), "cycle 4");
     }
 }

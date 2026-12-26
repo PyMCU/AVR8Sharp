@@ -103,8 +103,9 @@ public class AttinyTimer1Config(
 /// 64 (or 32) MHz PCK, several counts per CPU cycle if need be.</item>
 /// <item>COM1x = 01 in PWM mode drives the inverted outputs, through the dead time generator.</item>
 /// <item>The count event is scheduled only for clocks that set a flag or move a pin.</item>
+/// <item>Writes reach the counter, and TCNT1 and the flags come back, through the synchronisation registers of
+/// Figure 12-2.</item>
 /// </list>
-/// The synchronisation delays of the flags and of TCNT1 are not modelled.
 /// </para>
 /// </summary>
 public class AttinyTimer1Peripheral
@@ -192,6 +193,7 @@ public class AttinyTimer1Peripheral
         _config = config ?? new AttinyTimer1Config();
         _clockFrequency = clockFrequency;
         _countAction = () => Count(true);
+        _inputAction = ServeInputs;
 
         _ovf = new InterruptConfig(
             address: _config.OverflowInterrupt,
@@ -212,56 +214,25 @@ public class AttinyTimer1Peripheral
             flagRegister: _config.TIFR,
             flagMask: _config.OCF1B);
 
+        _flagActions = [() => FlagEvent(0), () => FlagEvent(1), () => FlagEvent(2), () => FlagEvent(3), () => FlagEvent(4), () => FlagEvent(5)];
         cpu.Mmio.Data[_config.OCR1C] = 0xff;
         cpu.OnPeripheralReset += Reset;
 
         cpu.Mmio.RegisterRead(_config.TCNT1, _ =>
         {
             Count(false);
-            if (Frozen) return (byte)_tcnt;
-            return _cpu.Mmio.Data[_config.TCNT1] = (byte)_tcnt;
+            var tcnt = SynchronisedTcnt();
+            if (Frozen) return tcnt;
+            return _cpu.Mmio.Data[_config.TCNT1] = tcnt;
         });
 
-        cpu.Mmio.RegisterWrite(_config.TCNT1, (value, _, _, _) =>
-        {
-            if (Frozen) return true;
-            _tcntNext = value;
-            _tcntUpdated = true;
-            _cpu.CancelClockEvent(_countEvent);
-            _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
-            return false;
-        });
-
-        cpu.Mmio.RegisterWrite(_config.OCR1A, (value, _, _, _) =>
-        {
-            if (Frozen) return true;
-            Count(false);
-            _ocrANext = value;
-            if (!PwmA) _ocrA = value;
-            Reschedule();
-            return false;
-        });
-        cpu.Mmio.RegisterWrite(_config.OCR1B, (value, _, _, _) =>
-        {
-            if (Frozen) return true;
-            Count(false);
-            _ocrBNext = value;
-            if (!PwmB) _ocrB = value;
-            Reschedule();
-            return false;
-        });
-        cpu.Mmio.RegisterWrite(_config.OCR1C, (value, _, _, _) => { if (Frozen) return true; Count(false); _ocrC = value; Reschedule(); return false; });
-
-        cpu.Mmio.RegisterWrite(_config.TCCR1, (value, _, _, _) =>
-        {
-            if (Frozen) return true;
-            // Bring the counter up to date with the old mode before the new one applies.
-            Count(false);
-            _cpu.Mmio.Data[_config.TCCR1] = value;
-            UpdateDivider();
-            UpdateCompConfig();
-            return true;
-        });
+        // "The registers TCCR1, GTCCR, OCR1A, OCR1B, and OCR1C can be read back right after writing the register":
+        // the register takes the value at once, the counter through the input synchronisation, see Synchronise
+        cpu.Mmio.RegisterWrite(_config.TCNT1, (value, _, _, _) => Frozen || Synchronise(TCNT1Input, value, false));
+        cpu.Mmio.RegisterWrite(_config.OCR1A, (value, _, _, _) => Frozen || Synchronise(OCR1AInput, value, false));
+        cpu.Mmio.RegisterWrite(_config.OCR1B, (value, _, _, _) => Frozen || Synchronise(OCR1BInput, value, false));
+        cpu.Mmio.RegisterWrite(_config.OCR1C, (value, _, _, _) => Frozen || Synchronise(OCR1CInput, value, false));
+        cpu.Mmio.RegisterWrite(_config.TCCR1, (value, _, _, _) => Frozen || Synchronise(TCCR1Input, value, false));
 
         cpu.Mmio.RegisterWrite(_config.GTCCR, (value, oldValue, _, _) =>
         {
@@ -272,22 +243,10 @@ public class AttinyTimer1Peripheral
                 _cpu.Mmio.Data[_config.GTCCR] = (byte)((value & (TSM | psr0)) | (oldValue & GtccrMine));
                 return true;
             }
-            Count(false);
-            if ((value & PSR1) != 0)
-            {
-                _prescalerEpoch = _clock.Cycles;
-                _lastUnit = _clock.Cycles * _cycleUnits;
-            }
-
             // FOC1x and PSRx are strobes and always read as zero, but TSM keeps PSR0 set for Timer0.
             var strobes = FOC1A | FOC1B | PSR1 | ((value & TSM) != 0 ? 0 : PSR0);
             _cpu.Mmio.Data[_config.GTCCR] = (byte)(value & ~strobes);
-            UpdateCompConfig();
-
-            if ((value & FOC1A) != 0) ForceCompare(true);
-            if ((value & FOC1B) != 0) ForceCompare(false);
-            Reschedule();
-            return true;
+            return Synchronise(GTCCRInput, value, true);
         });
 
         if (_config.PLLCSR != 0)
@@ -365,8 +324,201 @@ public class AttinyTimer1Peripheral
         });
     }
 
-    private byte Tccr1 => _cpu.Mmio.Data[_config.TCCR1];
-    private byte Gtccr => _cpu.Mmio.Data[_config.GTCCR];
+    // TCCR1 and GTCCR as the counter sees them, through the input synchronisation registers
+    private byte _tccr1;
+    private byte _gtccr;
+    private byte Tccr1 => _tccr1;
+    private byte Gtccr => _gtccr;
+
+    // Figure 12-2, "Timer/Counter 1 Synchronization Register Block Diagram": the I/O registers reach the counter
+    // through the input synchronisation registers, and TCNT1, OCF1A, OCF1B and TOV1 come back through the output
+    // ones. Synchronous mode: "1/2 CK Delay, 1 CK Delay" in, "1 CK Delay, 1/2 CK Delay" out; asynchronous (PCK)
+    // mode: "1..2 PCK Delay, 1 PCK Delay" in, "~1 CK Delay, No Delay" out. Counted with the rule of the port: a write
+    // lands on the clock edge that ends its cycle W, and a read sees what its cycle's last edge left (half way
+    // through the cycle included), as OUT, NOP, IN shows on PINx.
+    // CK, in: on the input register at W + 1/2 past that edge, in the counter on the first edge 1 CK later, the
+    // edge that starts W + 3: the counter clocks from W + 3 use it. Out: the count of the edge that starts T is
+    // in the output register on the next edge and readable 1/2 CK later, mid T + 1: an IN in T + 1 sees it, the
+    // count one cycle old. The round trip is three clocks: OUT TCNT1 in W, then IN in W + 4. A flag is in TIFR
+    // for a read in T + 1 too; an interrupt request is taken on a clock edge, the one that starts T + 2.
+    // PCK, in: two to three PCK periods after W + 1, inside that cycle ("the system clock frequency must be lower
+    // than one third of the PCK frequency"): from W + 2, rounded up to a whole cycle. Out: about one CK, which a
+    // read at the end of the cycle the counter moved in covers: no whole cycle for TCNT1 and TIFR, one for the
+    // interrupt request.
+    private bool Pck => (Pllcsr & PCKE) != 0;
+    private int InputDelay => Pck ? 1 : 2;
+    private int ReadDelay => Pck ? 0 : 1;
+    private int RequestDelay => Pck ? 1 : 2;
+
+    private const byte TCNT1Input = 0, OCR1AInput = 1, OCR1BInput = 2, OCR1CInput = 3, TCCR1Input = 4, GTCCRInput = 5;
+    private const int InputCapacity = 8;
+    private readonly byte[] _inputRegister = new byte[InputCapacity];
+    private readonly byte[] _inputValue = new byte[InputCapacity];
+    private readonly ulong[] _inputDue = new ulong[InputCapacity];
+    private int _inputHead;
+    private int _inputCount;
+    private ClockEventHandle _inputEvent;
+    private readonly Action _inputAction;
+
+    // Queues a write for the counter; returns what the write hook returns (true: the hook stored the register)
+    private bool Synchronise(byte register, byte value, bool stored)
+    {
+        // shortcut: more writes on their way than any program makes; the oldest reaches the counter early
+        if (_inputCount == InputCapacity) ApplyInput();
+        var tail = (_inputHead + _inputCount) & (InputCapacity - 1);
+        _inputRegister[tail] = register;
+        _inputValue[tail] = value;
+        // A write never overtakes the one before it, even across a change of clock that shortens the delay
+        var due = _clock.Cycles + (ulong)InputDelay;
+        if (_inputCount > 0) due = Math.Max(due, _inputDue[(tail - 1) & (InputCapacity - 1)]);
+        _inputDue[tail] = due;
+        if (++_inputCount == 1) _inputEvent = _cpu.ScheduleClockEvent(_inputAction, (int)(due - _clock.Cycles), _clock);
+        if (register == TCCR1Input) _cpu.Mmio.Data[_config.TCCR1] = value;
+        return stored || register == TCCR1Input;
+    }
+
+    private void ServeInputs()
+    {
+        var now = _clock.Cycles;
+        while (_inputCount > 0 && _inputDue[_inputHead] <= now) ApplyInput();
+        if (_inputCount > 0) _inputEvent = _cpu.ScheduleClockEvent(_inputAction, (int)(_inputDue[_inputHead] - now), _clock);
+    }
+
+    // The write as the counter takes it, what the register hooks did at once before the synchronisation was modelled
+    private void ApplyInput()
+    {
+        var register = _inputRegister[_inputHead];
+        var value = _inputValue[_inputHead];
+        _inputHead = (_inputHead + 1) & (InputCapacity - 1);
+        _inputCount--;
+        switch (register)
+        {
+            case TCNT1Input:
+                // The counter runs on with its old count up to now: a write that reaches it late must not lose
+                // the matches of the clocks before it
+                Count(false);
+                _tcntNext = value;
+                _tcntUpdated = true;
+                // In the counter on the clock edge after the input synchronisation: the next cycle
+                _tcntLandsAt = (_clock.Cycles + 1) * _cycleUnits;
+                _cpu.CancelClockEvent(_countEvent);
+                _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
+                break;
+            case OCR1AInput:
+                Count(false);
+                _ocrANext = value;
+                if (!PwmA) _ocrA = value;
+                Reschedule();
+                break;
+            case OCR1BInput:
+                Count(false);
+                _ocrBNext = value;
+                if (!PwmB) _ocrB = value;
+                Reschedule();
+                break;
+            case OCR1CInput:
+                Count(false);
+                _ocrC = value;
+                Reschedule();
+                break;
+            case TCCR1Input:
+                // Bring the counter up to date with the old mode before the new one applies.
+                Count(false);
+                _tccr1 = value;
+                UpdateDivider();
+                UpdateCompConfig();
+                break;
+            default:
+                Count(false);
+                if ((value & PSR1) != 0)
+                {
+                    _prescalerEpoch = _clock.Cycles;
+                    _lastUnit = _clock.Cycles * _cycleUnits;
+                }
+                _gtccr = (byte)(value & ~(FOC1A | FOC1B | PSR1));
+                UpdateCompConfig();
+                if ((value & FOC1A) != 0) ForceCompare(true);
+                if ((value & FOC1B) != 0) ForceCompare(false);
+                Reschedule();
+                break;
+        }
+    }
+
+    // TCNT1 as the output synchronisation register holds it: on CK the count of the cycle before, which differs from
+    // the counter's only in a cycle with a clock (or a TCNT1 write reaching the counter) of its own; on PCK the count
+    private int _beforeNow;
+    // The unit from which a TCNT1 write that reached the input synchronisation is the count
+    private ulong _tcntLandsAt;
+    private ulong _beforeNowUnit = ulong.MaxValue;
+
+    private byte SynchronisedTcnt()
+    {
+        if (ReadDelay == 0 || _beforeNowUnit != _clock.Cycles * _cycleUnits) return (byte)_tcnt;
+        return (byte)_beforeNow;
+    }
+
+    // The counter some clocks later, with its wraps at TOP (or at 0xFF from above TOP)
+    private int Forward(int t, long clocks)
+    {
+        var top = Top;
+        if (t > top)
+        {
+            var toWrap = 0xff - t;
+            if (clocks <= toWrap) return t + (int)clocks;
+            clocks -= toWrap + 1;
+            t = 0;
+        }
+        return (int)((t + clocks) % (top + 1));
+    }
+
+    // The flags come out through the output synchronisation too: in TIFR ReadDelay cycles after the counter clock
+    // that sets them, as an interrupt request RequestDelay cycles after it. One clock event per flag and phase serves
+    // every raise: it fires on the first, and again on the latest if a later one came meanwhile
+    private readonly ClockEventHandle[] _flagEvents = new ClockEventHandle[6];
+    private readonly ulong[] _flagDue = new ulong[6];
+    private readonly Action[] _flagActions;
+
+    private void RaiseFlag(int flag, ulong unit)
+    {
+        var cycle = (unit + _cycleUnits - 1) / _cycleUnits;
+        Arrange(flag, cycle + (ulong)ReadDelay);
+        Arrange(3 + flag, cycle + (ulong)RequestDelay);
+    }
+
+    private void Arrange(int slot, ulong due)
+    {
+        var now = _clock.Cycles;
+        if (_cpu.IsClockEventPending(_flagEvents[slot]))
+        {
+            if (due > _flagDue[slot]) _flagDue[slot] = due;
+            return;
+        }
+        if (due <= now)
+        {
+            Perform(slot);
+            return;
+        }
+        _flagDue[slot] = due;
+        _flagEvents[slot] = _cpu.ScheduleClockEvent(_flagActions[slot], (int)(due - now), _clock);
+    }
+
+    private void FlagEvent(int slot)
+    {
+        Perform(slot);
+        var now = _clock.Cycles;
+        if (_flagDue[slot] > now) _flagEvents[slot] = _cpu.ScheduleClockEvent(_flagActions[slot], (int)(_flagDue[slot] - now), _clock);
+    }
+
+    private InterruptConfig Flag(int flag) => flag == 0 ? _ovf : flag == 1 ? _ocfa : _ocfb;
+
+    private void Perform(int slot)
+    {
+        var flag = Flag(slot % 3);
+        if (slot < 3) _cpu.Mmio.Data[flag.FlagRegister] |= (byte)flag.FlagMask;
+        // A one written to TIFR in between cleared it: no request
+        else if ((_cpu.Mmio.Data[flag.FlagRegister] & flag.FlagMask) != 0) _cpu.SetInterruptFlag(flag);
+    }
+
     private int Pllcsr => _config.PLLCSR != 0 ? _cpu.Mmio.Data[_config.PLLCSR] : 0;
     private int CS => Tccr1 & CS_MASK;
     private bool CtcMode => (Tccr1 & CTC1) != 0;
@@ -422,6 +574,11 @@ public class AttinyTimer1Peripheral
         _riseUnit[0] = _riseUnit[1] = ulong.MaxValue;
         _cpu.Mmio.Data[_config.TCCR1] = 0;
         _cpu.Mmio.Data[_config.GTCCR] = 0;
+        _tccr1 = 0;
+        _gtccr = 0;
+        // The reset dropped the events that served them
+        _inputCount = 0;
+        _beforeNowUnit = ulong.MaxValue;
         _cpu.Mmio.Data[_config.TCNT1] = 0;
         _cpu.Mmio.Data[_config.OCR1A] = 0;
         _cpu.Mmio.Data[_config.OCR1B] = 0;
@@ -432,25 +589,45 @@ public class AttinyTimer1Peripheral
     public void Count(bool reschedule)
     {
         var now = _clock.Cycles * _cycleUnits;
+        var clockNow = false;
+        ulong pending = 0;
+        var landing = _tcntUpdated && now >= _tcntLandsAt;
 
         if (_clockUnits != 0 && now >= _lastUnit + _clockUnits)
         {
             var clocks = (now - _lastUnit) / _clockUnits;
             var from = _lastUnit;
             _lastUnit += clocks * _clockUnits;
+            clockNow = _lastUnit == now;
+            pending = clocks;
 
             // A CPU write to TCNT1 has priority over the counts that go by until it lands
-            if (!_tcntUpdated)
+            if (!landing)
             {
-                Advance(clocks, from);
+                // The count before the clock of this cycle is what TCNT1 reads in it, see SynchronisedTcnt
+                if (clockNow)
+                {
+                    Advance(clocks - 1, from);
+                    _beforeNow = _tcnt;
+                    Advance(1, _lastUnit - _clockUnits);
+                }
+                else
+                {
+                    Advance(clocks, from);
+                }
             }
         }
 
-        if (_tcntUpdated)
+        if (landing)
         {
+            // The old count, had it run on to the clock before this cycle's, is what TCNT1 reads in this cycle
+            _beforeNow = Forward(_tcnt, (long)(clockNow ? pending - 1 : pending));
+            clockNow = true;
             _tcnt = _tcntNext;
             _tcntUpdated = false;
         }
+
+        if (clockNow) _beforeNowUnit = now;
 
         if (_updateDivider)
         {
@@ -549,7 +726,7 @@ public class AttinyTimer1Peripheral
     {
         // TOV1 is set "when Timer/Counter1 counts from $FF to $00" in normal mode, and at the compare
         // match with OCR1C in PWM mode: the clear of CTC1 below 0xFF is not an overflow
-        if (overflow || PwmA || PwmB) _cpu.SetInterruptFlag(_ovf);
+        if (overflow || PwmA || PwmB) RaiseFlag(0, unit);
 
         Bottom(true, unit);
         Bottom(false, unit);
@@ -573,7 +750,7 @@ public class AttinyTimer1Peripheral
 
     private void Match(bool channelA, ulong unit)
     {
-        _cpu.SetInterruptFlag(channelA ? _ocfa : _ocfb);
+        RaiseFlag(channelA ? 1 : 2, unit);
         var com = channelA ? ComA : ComB;
         if (com == 0) return;
 
