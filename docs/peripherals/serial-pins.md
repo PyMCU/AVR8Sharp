@@ -215,6 +215,14 @@ side while something watches the port.
 general call), the ACK from TWEA, data in both directions, a repeated START and a STOP. While
 TWINT is set it holds SCL low. An address on the pins wakes the chip from every sleep mode.
 
+Address 0 with the write bit and TWGCE set is the general call (0x70). With the read bit and
+TWGCE set it is answered too, and the TWI becomes a slave transmitter with 0xA8 (0xB0 after a
+lost arbitration): the Slave Transmitter section has the TWI addressed "by its own slave address
+(or the general call address if enabled) followed by the data direction bit", and the Address
+Match Unit compares every address with the general call address when TWGCE is set, while Table
+22-5 has no row of its own for it. Under TWAMR address 0 also matches the own address like any
+other address.
+
 An enabled TWI with TWEA set takes every address byte on the bus into TWDR, its own or
 another device's, while TWINT is clear; the data bytes of a transfer between other devices
 do not reach TWDR, since the TWI neither sends nor receives them.

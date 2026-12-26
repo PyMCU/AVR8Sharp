@@ -125,12 +125,95 @@ public class TwiMaskedAddressZero : AvrTestBase
         Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0x70));
     }
 
-    [Test(Description = "Address 0 + R with TWGCE set and no own-address match: a general call read has no status of its own (Table 22-5), not answered")]
-    public void GeneralCallRead_NotAnswered()
+    // "addressed by its own slave address (or the general call address if enabled) followed by the data direction bit. If
+    // the direction bit is "1" (read), the TWI will operate in ST mode" (Slave Transmitter Mode), with the status Table
+    // 22-5 has for an SLA+R received
+    [Test(Description = "Address 0 + R with TWGCE set and no own-address match: acknowledged, ST mode, 0xA8")]
+    public void GeneralCallRead_SlaveTransmitter()
     {
         Cpu.WriteData(TWAR, 0x05);
         Cpu.WriteData(TWCR, TWEN | TWEA);
+        Assert.That(_twi.SimulateIncomingAddress(0x00, isWrite: false), Is.True);
+        Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0xA8));
+        Assert.That(_twi.ReadSlaveTransmitByte(), Is.EqualTo(0x01), "TWDR holds the address byte until the firmware loads its own");
+    }
+
+    [Test(Description = "Address 0 + R with TWGCE clear and no own-address match: not answered")]
+    public void GeneralCallRead_TwgceClear_NotAnswered()
+    {
+        Cpu.WriteData(TWAR, 0x04);
+        Cpu.WriteData(TWCR, TWEN | TWEA);
         Assert.That(_twi.SimulateIncomingAddress(0x00, isWrite: false), Is.False);
         Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0xf8));
+    }
+
+    [TestCase(false, Description = "ATmega328P, on the pins: SDA pulled low in the ACK of 0000 000 + R, 0xA8")]
+    [TestCase(true, Description = "ATmega2560, on the pins: the same")]
+    public void GeneralCallRead_Pins(bool mega)
+    {
+        var cpu = new AVR8Sharp.Core.Cpu(new ushort[0x100], 8192);
+        var port = new GpioPort(cpu, mega ? GpioPort.Mega2560PortDConfig : GpioPort.PortCConfig);
+        _ = new TwiPeripheral(cpu, mega ? TwiPeripheral.Mega2560TwiConfig : TwiPeripheral.TwiConfig, DefaultFreq);
+        var (sda, scl, pin) = mega ? ((byte)1, (byte)0, 0x29) : ((byte)4, (byte)5, 0x26);
+        void Set(byte p, bool level) { port.SetPinValue(p, level); for (var i = 0; i < 4; i++) { cpu.Cycles++; cpu.Tick(); } }
+        bool Bit(bool level) { Set(sda, level); Set(scl, true); var read = (cpu.Mmio.Data[pin] & (1 << sda)) != 0; Set(scl, false); return read; }
+        Set(sda, true);
+        Set(scl, true);
+        cpu.WriteData(TWAR, 0x05);
+        cpu.WriteData(TWCR, TWEN | TWEA);
+        Set(sda, false); // START
+        Set(scl, false);
+        for (var i = 7; i >= 0; i--) Bit(((0x01 >> i) & 1) != 0);
+        var acked = !Bit(true);
+        Assert.Multiple(() =>
+        {
+            Assert.That(acked, Is.True);
+            Assert.That(cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0xA8));
+        });
+    }
+
+    [Test(Description = "Asleep (clkI/O stopped), the address match on the bus clock acknowledges 0000 000 + R with TWGCE set and wakes the chip with 0xA8")]
+    public void GeneralCallRead_Asleep()
+    {
+        var port = new GpioPort(Cpu, GpioPort.PortCConfig);
+        var twi = new TwiPeripheral(Cpu, TwiPeripheral.TwiConfig, DefaultFreq);
+        void Set(byte p, bool level) { port.SetPinValue(p, level); for (var i = 0; i < 4; i++) { Cpu.Cycles++; Cpu.Tick(); } }
+        bool Bit(bool level) { Set(4, level); Set(5, true); var read = (Cpu.Mmio.Data[0x26] & (1 << 4)) != 0; Set(5, false); return read; }
+        Set(4, true);
+        Set(5, true);
+        Cpu.WriteData(TWAR, 0x05);
+        Cpu.WriteData(TWCR, TWEN | TWEA);
+        twi.ClockGate.SetStoppedBySleep(true);
+        Set(4, false);
+        Set(5, false);
+        for (var i = 7; i >= 0; i--) Bit(((0x01 >> i) & 1) != 0);
+        Assert.That(!Bit(true), Is.True, "acknowledged");
+        Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0xA8));
+    }
+
+    [Test(Description = "A master that loses arbitration to 0000 000 + R with TWGCE set: 0xB0, arbitration lost, own SLA+R received")]
+    public void GeneralCallRead_AfterLostArbitration()
+    {
+        Cpu.WriteData(TWAR, 0x05);
+        Cpu.WriteData(TWCR, TWEN | TWEA);
+        var handler = new LosingMaster(_twi);
+        _twi.EventHandler = handler;
+        Cpu.WriteData(TWCR, TWINT | TWSTA | TWEN | TWEA);
+        for (var i = 0; i < 200 && (Cpu.Mmio.Data[TWCR] & TWINT) == 0; i++) { Cpu.Cycles++; Cpu.Tick(); }
+        Cpu.WriteData(0xbb, 0xA4);
+        Cpu.WriteData(TWCR, TWINT | TWEN | TWEA);
+        for (var i = 0; i < 2000 && (Cpu.Mmio.Data[TWCR] & TWINT) == 0; i++) { Cpu.Cycles++; Cpu.Tick(); }
+        Assert.That(handler.Addressed, Is.True);
+        Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0xB0));
+    }
+
+    private sealed class LosingMaster(TwiPeripheral twi) : ITwiEventHandler
+    {
+        public bool Addressed;
+        public void Start(bool repeated) => twi.CompleteStart();
+        public void Stop() => twi.CompleteStop();
+        public void ConnectToSlave(byte address, bool write) => Addressed = twi.CompleteArbitrationLost(0x00, isWrite: false);
+        public void WriteByte(byte data) => twi.CompleteWrite(true);
+        public void ReadByte(bool ack) => twi.CompleteRead(0xff);
     }
 }

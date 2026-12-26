@@ -798,10 +798,14 @@ public class TwiPeripheral
         // will also be compared against the General Call address" (Address Match Unit): 0000 000 with the write bit and
         // TWGCE set is a general call, 0x70, also where the masked own address matches it as well (a choice: both
         // comparators match, and the status the general call has of its own, "General call address has been received",
-        // says what came). The general call with the read bit has no status of its own (Table 22-5 has only "Own SLA+R"),
-        // so it is not answered unless the own address matches it.
-        if (address == 0 && isWrite && (_cpu.Mmio.Data[_config.TWAR] & TWAR_TWGCE) != 0)
-            return SlaveRole.GeneralCallReceiver;
+        // says what came). With the read bit it is answered too: "addressed by its own slave address (or the general
+        // call address if enabled) followed by the data direction bit. If the direction bit is "1" (read), the TWI will
+        // operate in ST mode" (Slave Transmitter Mode), and "transmitting the general call address followed by a Read bit
+        // is meaningless, as this would cause contention if several slaves started transmitting different data" (Address
+        // Packet Format) is slaves answering it. Two statements outweigh Table 22-5 having no row of its own for it: the
+        // status is the one it has for an SLA+R received, 0xA8 (0xB0 after a lost arbitration).
+        if (address == 0 && (_cpu.Mmio.Data[_config.TWAR] & TWAR_TWGCE) != 0)
+            return isWrite ? SlaveRole.GeneralCallReceiver : SlaveRole.Transmitter;
         // The own address, bit by bit: "If the mask bit is set to one then the address match logic ignores the compare
         // between the incoming address bit and the corresponding bit in TWAR" (TWAMR), address 0 included
         if (((address ^ ownAddress) & ~mask) != 0)

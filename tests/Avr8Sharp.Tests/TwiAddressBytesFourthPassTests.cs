@@ -79,18 +79,21 @@ public class TwiAddressBytesFourthPass : AvrTestBase
         });
     }
 
-    [Test(Description = "22.3.3: \"transmitting the general call address followed by a Read bit is meaningless\"; Table 22-5 has no status " +
-                        "for it (0xA8 and 0xB0 are the own SLA+R). With TWGCE set, 0000 000 + R is not acknowledged and raises nothing")]
-    public void GeneralCallWithRead_NotAnswered()
+    [Test(Description = "22.7.4: the TWI \"waits until it is addressed by its own slave address (or the general call address if enabled) " +
+                        "followed by the data direction bit. If the direction bit is \"1\" (read), the TWI will operate in ST mode\"; 22.3.3: " +
+                        "\"transmitting the general call address followed by a Read bit is meaningless, as this would cause contention if several " +
+                        "slaves started transmitting different data\". Two statements over Table 22-5 having no row of its own: with TWGCE set, " +
+                        "0000 000 + R is acknowledged with the status of an SLA+R received, 0xA8")]
+    public void GeneralCallWithRead_SlaveTransmitter()
     {
         Cpu.WriteData(TWAR, (0x42 << 1) | 1);
         Cpu.WriteData(TWCR, TWEN | TWEA);
 
         Assert.Multiple(() =>
         {
-            Assert.That(_twi.SimulateIncomingAddress(0x00, false), Is.False);
-            Assert.That(Cpu.ReadData(TWCR) & TWINT, Is.Zero);
-            Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0xf8));
+            Assert.That(_twi.SimulateIncomingAddress(0x00, false), Is.True);
+            Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.EqualTo(TWINT));
+            Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0xA8));
         });
     }
 

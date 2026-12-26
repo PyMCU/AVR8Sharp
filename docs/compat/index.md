@@ -103,7 +103,10 @@ gets the same answer.
   defines the SLEEP signal lists three modes, but the sleep chapter calls extended standby
   identical to power-save and disables the input buffers wherever the I/O and ADC clocks both
   stop. An enabled INT0 keeps its pin's input on in sleep on the ATtiny85 and ATtiny13A,
-  whose rows leave the term out while the text and the wake-up table have it.
+  whose rows leave the term out while the text and the wake-up table have it. A TWI with TWGCE
+  set answers the general call address with the read bit and becomes a slave transmitter (0xA8),
+  as the Slave Transmitter section and the Address Match Unit say, though Table 22-5 has no row
+  of its own for it.
 - **Each chip follows its own tables**, also where another chip with the same peripheral
   reads differently: OC1A of the ATtiny24/44/84 toggles in modes 8 to 11 and that of the megas
   in 9 and 11; the ATtiny25/45/85 and ATtiny24/44/84 change the watchdog time-out without a
