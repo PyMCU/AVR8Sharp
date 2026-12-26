@@ -176,7 +176,11 @@ public class SelfProgrammingPeripheral
                 flagMask: SPMEN,
                 constant: true,
                 inverseFlag: true
-            );
+            )
+            {
+                // "SPM/EEPROM Ready" is a wake-up source of idle and ADC noise reduction only (Sleep Modes)
+                WakesFromIdleAndAdcOnly = true
+            };
         }
         _expireAction = () =>
         {

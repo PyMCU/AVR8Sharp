@@ -501,11 +501,12 @@ public class AdcPeripheral
         });
 
         // "Enter ADC Noise Reduction mode (or Idle mode). The ADC will start a conversion once the CPU has
-        // been halted", with single conversion mode selected and the ADC interrupt enabled (ADC Noise Canceler)
+        // been halted", in single conversion mode (ADC Noise Canceler); "if the ADC is enabled, a conversion
+        // starts automatically when this mode is entered" (Sleep Modes). It wakes the CPU only with ADIE set.
         _cpu.OnSleep += _ =>
         {
             if (_cpu.SleepMode is not (SleepMode.Idle or SleepMode.AdcNoiseReduction) || _converting) return;
-            if ((_cpu.Mmio.Data[_config.ADCSRA] & (ADEN | ADIE | ADATE)) == (ADEN | ADIE)) StartConversion(3, 26);
+            if ((_cpu.Mmio.Data[_config.ADCSRA] & (ADEN | ADATE)) == ADEN) StartConversion(3, 26);
         };
 
         if (config.TriggerFlags != null)

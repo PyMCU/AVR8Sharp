@@ -28,8 +28,7 @@ public unsafe partial class Cpu
 	// ldp that covers the Cycles just stored by the run loop is not store-forwarded: about 7 host cycles
 	// instead of 2 on an Apple M5, once per emulated instruction.
 	internal ulong _nextEventCycle = ulong.MaxValue;
-	// The cycle the current run may sleep up to, for the run loops that know where they stop. A stale
-	// value is never above Cycles, which only makes a sleeping CPU step one cycle at a time.
+	// See SleepLimit
 	internal ulong _sleepLimit;
 	// Raw views of Mmio.Data and ProgramMemory. Both arrays are on the Pinned Object Heap (they never
 	// move) and this object holds them, so the pointers stay valid for as long as the Cpu is reachable.
@@ -50,7 +49,8 @@ public unsafe partial class Cpu
 	// so the next Tick takes the existing slow path and consumes it; the hot path pays nothing.
 	private bool _interruptHold;
 	private bool _sleeping;
-	private uint _sleepReturnPc;
+	// The cycle at which the wake-up in progress ends (the oscillator has started), 0 while fast asleep
+	private ulong _wakeAt;
     #endregion
 
 	#region Public Properties
@@ -74,8 +74,19 @@ public unsafe partial class Cpu
 	public event Action<byte>? OnSleep;
 	/// <summary>Where this chip keeps SE and the sleep mode bits. Boards for the ATtinies set it.</summary>
 	public SleepConfig SleepConfig { get; set; } = SleepConfig.Smcr;
-	/// <summary>True from a SLEEP instruction until an enabled interrupt or a reset wakes the CPU.</summary>
+	/// <summary>
+	/// True from a SLEEP instruction until the CPU runs again: an enabled interrupt starts the wake-up,
+	/// which lasts the start-up time of the mode, and a reset ends the sleep at once.
+	/// </summary>
 	public bool IsSleeping => _sleeping;
+	/// <summary>
+	/// How far a sleeping CPU may pass time in one step. A run loop that knows where it stops sets this
+	/// to that cycle before it runs, so that a sleep is passed without running past the target;
+	/// <see cref="ulong.MaxValue"/> lets a sleep pass to the next clock event whatever the distance,
+	/// for loops that count instructions and have no target. At 0, the default, a sleeping CPU advances
+	/// one cycle per executed instruction, which is safe for any loop.
+	/// </summary>
+	public ulong SleepLimit { get => _sleepLimit; set => _sleepLimit = value; }
 	/// <summary>The mode of the current sleep, or of the last one.</summary>
 	public SleepMode SleepMode { get; private set; }
 	/// <summary>
@@ -221,11 +232,20 @@ public unsafe partial class Cpu
 	/// <summary>
 	/// The SLEEP instruction. With SE set the CPU stops here: the program counter stays on the SLEEP,
 	/// so every decoder and run loop runs it again as the next instruction, and each run passes the
-	/// time to the next clock event instead of executing code. <see cref="Tick"/> ends the sleep when
-	/// it has an interrupt to serve.
+	/// time to the next clock event instead of executing code. A request that may wake the CPU starts
+	/// the wake-up in <see cref="Tick"/>; the SLEEP that runs once the oscillator has started ends it.
 	/// </summary>
 	internal void Sleep ()
 	{
+		if (_sleeping && _wakeAt != 0 && Cycles >= _wakeAt) {
+			// "The MCU is then halted for four cycles in addition to the start-up time": this cycle and three
+			// more, with the clocks back. Tick then serves the interrupt, if its request is still there.
+			_sleeping = false;
+			_wakeAt = 0;
+			StartClocksAfterSleep ();
+			Cycles += 3;
+			return;
+		}
 		if (!_sleeping) {
 			var config = SleepConfig;
 			var register = _data[config.Register];
@@ -234,9 +254,8 @@ public unsafe partial class Cpu
 			// A reserved value: the datasheets do not say what it selects, idle stops the least
 			SleepMode = config.Modes[modeBits] ?? SleepMode.Idle;
 			_sleeping = true;
+			_wakeAt = 0;
 			StopClocksForSleep ();
-			var next = Pc + 1u;
-			_sleepReturnPc = next >= _flashWords ? next % _flashWords : next;
 			OnSleep?.Invoke (modeBits);
 			#pragma warning disable CS0618 // the obsolete process-global hook still fires, as before
 			Interrupt.OnSleep?.Invoke (modeBits);
@@ -244,27 +263,35 @@ public unsafe partial class Cpu
 		}
 		// The decoder adds one to Pc after this handler, which puts it back on the SLEEP
 		Pc--;
-		// An interrupt that can be served wakes the CPU in the Tick that follows
-		if (_nextInterrupt >= 0 && (_data[95] & 0x80) != 0) return;
-		var wake = Math.Min (_nextEventCycle, _sleepLimit);
-		if (wake > Cycles + 1) Cycles = wake - 1;
+		// A request that may wake the CPU starts the wake-up in the Tick that follows
+		if (_wakeAt == 0 && WakeRequested ()) return;
+		// Pass the time to the next clock event, the end of the run or the end of the start-up time
+		var until = Math.Min (_nextEventCycle, _sleepLimit);
+		if (_wakeAt != 0) until = Math.Min (until, _wakeAt);
+		if (until != ulong.MaxValue && until > Cycles + 1) Cycles = until - 1;
 	}
 
-	// "The MCU is then halted for four cycles in addition to the start-up time, executes the interrupt
-	// routine, and resumes execution from the instruction following SLEEP" (Sleep Modes)
-	private void WakeUp ()
+	// "If an enabled interrupt occurs while the MCU is in a sleep mode, the MCU wakes up" (Sleep Modes).
+	// With I clear nothing is served, so nothing wakes it. SPM and EEPROM ready wake it from idle and
+	// ADC noise reduction only (the table of wake-up sources); the other sources that a mode does not
+	// allow stand on a stopped clock and raise no request at all.
+	private bool WakeRequested ()
 	{
-		_sleeping = false;
-		Pc = _sleepReturnPc;
-		Cycles += SleepMode switch {
-			SleepMode.PowerDown or SleepMode.PowerSave => (ulong)OscillatorStartUpCycles,
-			SleepMode.Standby or SleepMode.ExtendedStandby => 6UL,
-			_ => 0UL,
-		};
-		// The clocks come back once the oscillator has started; the CPU stays halted four cycles more
-		StartClocksAfterSleep ();
-		Cycles += 4;
+		if (_nextInterrupt < 0 || (_data[95] & 0x80) == 0) return false;
+		var deep = SleepMode is not (SleepMode.Idle or SleepMode.AdcNoiseReduction);
+		for (var i = (int)_nextInterrupt; i <= _maxInterrupt; i++) {
+			var pending = _pendingInterrupts[i];
+			if (pending != null && !(deep && pending.WakesFromIdleAndAdcOnly)) return true;
+		}
+		return false;
 	}
+
+	// The time the oscillator takes before the clocks are back: none where it never stopped
+	private ulong StartUpCycles () => SleepMode switch {
+		SleepMode.PowerDown or SleepMode.PowerSave => (ulong)OscillatorStartUpCycles,
+		SleepMode.Standby or SleepMode.ExtendedStandby => 6UL,
+		_ => 0UL,
+	};
 
 	/// <summary>
 	/// Makes the next <see cref="Tick"/> skip interrupt dispatch, so the instruction after
@@ -332,6 +359,7 @@ public unsafe partial class Cpu
 		_nextInterrupt = -1;
 		_interruptHold = false;
 		_sleeping = false;
+		_wakeAt = 0;
 		ResetClocks ();
 		_clockHead = 0;
 		_clockEventCount = 0;
@@ -596,9 +624,17 @@ public unsafe partial class Cpu
 
 		if (_nextInterrupt < 0 || !InterruptsEnabled) return;
     
+		if (_sleeping) {
+			// Asleep nothing is served. The request starts the oscillator; the SLEEP instruction ends the
+			// sleep once it has started, and the request is served then if it is still there ("if the level
+			// disappears before the end of the start-up time, the MCU will still wake up, but no interrupt
+			// will be generated", External Interrupts).
+			if (_wakeAt == 0 && WakeRequested ()) _wakeAt = Cycles + StartUpCycles ();
+			return;
+		}
+
 		var interrupt = _pendingInterrupts[_nextInterrupt];
 		if (interrupt == null) return;
-		if (_sleeping) WakeUp ();
     
 		Interrupt.DoInterrupt(this, interrupt.Address);
 		if (!interrupt.Constant) {
@@ -630,6 +666,12 @@ public class InterruptConfig (byte address, ushort enableRegister, int enableMas
 	public readonly int FlagMask = flagMask;
 	public readonly bool InverseFlag = inverseFlag;
 	public bool Constant = constant;
+	/// <summary>
+	/// The request wakes a sleeping CPU from idle and ADC noise reduction only, as the SPM and EEPROM
+	/// ready interrupts do. In the deeper modes it stays pending and is served once something else
+	/// has woken the CPU.
+	/// </summary>
+	public bool WakesFromIdleAndAdcOnly;
 }
 
 public struct ClockEventEntry

@@ -41,7 +41,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     // Registers: PIN 0x36, DDR 0x37, PORT 0x38
     // INT0 on PB2, PCINT0 on all pins
     private static readonly ExternalInterrupt Tiny85Int0 = new(
-        eicr: 0x55, iscOffset: 0, eimsk: 0x5B, eifr: 0x5A, index: 6, interrupt: 1);
+        eicr: 0x55, iscOffset: 0, eimsk: 0x5B, eifr: 0x5A, index: 6, interrupt: 1, edgeNeedsIoClock: true);
 
     private static readonly GpioPortConfig Tiny85PortBConfig = new(
         pin: 0x36, ddr: 0x37, port: 0x38,

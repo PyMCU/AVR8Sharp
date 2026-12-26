@@ -1,6 +1,7 @@
 using AVR8Sharp.Core;
 using AVR8Sharp.Core.Decoders;
 using AVR8Sharp.Core.Peripherals;
+using AVR8Sharp.Core.Utils;
 using Avr8Sharp.Tests.Utils;
 using AvrCpu = AVR8Sharp.Core.Cpu;
 
@@ -49,6 +50,17 @@ loop:   SLEEP
 			decoder.Decode (cpu);
 			cpu.Tick ();
 		}
+	}
+
+	// Runs the sleeping CPU until it is awake again; the start-up time passes in one step
+	static void StepUntilAwake (AvrCpu cpu, int limit = 100)
+	{
+		cpu.SleepLimit = ulong.MaxValue;
+		for (var i = 0; cpu.IsSleeping; i++) {
+			Assert.That (i, Is.LessThan (limit), "still asleep");
+			Step (cpu, 1);
+		}
+		cpu.SleepLimit = 0;
 	}
 
 	[Test (Description = "\"the SE bit in SMCR must be written to logic one and a SLEEP instruction must be executed\"")]
@@ -100,7 +112,9 @@ loop:   SLEEP
 
 		var raisedAt = cpu.Cycles;
 		cpu.SetInterruptFlag (HostInterrupt);
-		Step (cpu, 1);
+		Step (cpu, 1);   // the SLEEP that sees the request
+		Assert.That (cpu.IsSleeping, Is.True, "the wake-up has only begun");
+		Step (cpu, 1);   // the SLEEP that ends the sleep, and the interrupt
 
 		Assert.Multiple (() => {
 			Assert.That (cpu.IsSleeping, Is.False);
@@ -141,7 +155,7 @@ loop:   SLEEP
 		Step (cpu, 3);   // RJMP, LDI, STS: the interrupt is enabled, I is still clear
 		cpu.SetInterruptFlag (HostInterrupt);
 
-		Step (cpu, 5);   // SEI, SLEEP, INC r21, RETI, INC r20
+		Step (cpu, 6);   // SEI, SLEEP, the SLEEP that wakes, INC r21, RETI, INC r20
 
 		Assert.Multiple (() => {
 			Assert.That (slept, Is.EqualTo (1), "the instruction after SEI ran before the interrupt");
@@ -177,11 +191,13 @@ loop:   SLEEP
 
 		var raisedAt = cpu.Cycles;
 		cpu.SetInterruptFlag (HostInterrupt);
-		Step (cpu, 1);
+		StepUntilAwake (cpu);
 
 		Assert.Multiple (() => {
 			Assert.That (cpu.SleepMode, Is.EqualTo (mode));
-			Assert.That (cpu.Cycles, Is.EqualTo (raisedAt + 1 + 4 + (ulong)startUp + 4));
+			Assert.That (cpu.Pc, Is.EqualTo (0x10), "in the vector");
+			// one cycle in which the request is seen, the start-up time, four of halt, four of interrupt response
+			Assert.That (cpu.Cycles, Is.EqualTo (raisedAt + 1 + (ulong)startUp + 4 + 4));
 		});
 	}
 
@@ -222,6 +238,208 @@ loop:   SLEEP
 		});
 	}
 
+	// ── What may wake the CPU, and when ───────────────────────────────────────
+
+	const int EICRA = 0x69;
+	const int EIMSK = 0x3d;
+	const int EIFR = 0x3c;
+	const int SM_ADC = 0x02;
+
+	// Every vector of the ATmega328P runs INC r21, RETI. The main line sleeps and counts its returns in r20.
+	static string VectorFirmware ()
+	{
+		var source = new System.Text.StringBuilder ("        RJMP main\n        NOP\n");
+		for (var vector = 1; vector < 26; vector++) source.Append ("        INC r21\n        RETI\n");
+		return source.Append ("main:   SEI\nloop:   SLEEP\n        INC r20\n        RJMP loop\n").ToString ();
+	}
+
+	static GpioPort PortDWithInt0 (AvrCpu cpu, bool edgeNeedsIoClock) => new (cpu, new GpioPortConfig (
+		pin: 0x29, ddr: 0x2a, port: 0x2b,
+		externalInterrupts: [null, null, new ExternalInterrupt (eicr: EICRA, eimsk: EIMSK, eifr: EIFR, iscOffset: 0, index: 0, interrupt: 2, edgeNeedsIoClock: edgeNeedsIoClock)]));
+
+	// Lets a sleeping CPU pass to whatever it waits for, and gives a woken one time for its ISR
+	static void Wait (AvrCpu cpu, int instructions = 100)
+	{
+		cpu.SleepLimit = ulong.MaxValue;
+		Step (cpu, instructions);
+		cpu.SleepLimit = 0;
+	}
+
+	[TestCase (SE | SM_POWER_DOWN, true, false, TestName = "An edge that needs the I/O clock does not wake from power-down")]
+	[TestCase (SE | SM_ADC, true, false, TestName = "An edge that needs the I/O clock does not wake from ADC noise reduction")]
+	[TestCase (SE, true, true, TestName = "An edge that needs the I/O clock wakes from idle")]
+	[TestCase (SE | SM_POWER_DOWN, false, true, TestName = "An edge detected asynchronously wakes from power-down")]
+	public void ExternalInterruptEdge (int smcr, bool edgeNeedsIoClock, bool wakes)
+	{
+		var cpu = Build (VectorFirmware (), smcr);
+		var port = PortDWithInt0 (cpu, edgeNeedsIoClock);
+		port.SetPinValue (2, true);
+		cpu.WriteData (EICRA, 0x02);   // falling edge
+		cpu.WriteData (EIMSK, 0x01);
+		Step (cpu, 100);
+		Assert.That (cpu.IsSleeping, Is.True);
+
+		port.SetPinValue (2, false);
+		Wait (cpu);
+
+		Assert.Multiple (() => {
+			Assert.That (cpu.Mmio.Data[R21], Is.EqualTo (wakes ? 1 : 0));
+			Assert.That (cpu.Mmio.Data[EIFR] & 1, Is.Zero, wakes ? "served" : "the edge was not seen at all");
+		});
+	}
+
+	[TestCase (true, TestName = "A low level held through the start-up time is served")]
+	[TestCase (false, TestName = "A low level that ends during the start-up time wakes the CPU without an interrupt")]
+	public void LowLevelDuringTheStartUp (bool held)
+	{
+		var cpu = Build (VectorFirmware (), SE | SM_POWER_DOWN);
+		cpu.OscillatorStartUpCycles = 16384;
+		var port = PortDWithInt0 (cpu, edgeNeedsIoClock: true);
+		port.SetPinValue (2, true);
+		cpu.WriteData (EICRA, 0x00);   // low level
+		cpu.WriteData (EIMSK, 0x01);
+		Step (cpu, 100);
+
+		port.SetPinValue (2, false);
+		Step (cpu, 10);                // the request starts the oscillator
+		Assert.That (cpu.IsSleeping, Is.True);
+		if (!held) port.SetPinValue (2, true);
+		StepUntilAwake (cpu);
+		Step (cpu, 1);
+
+		if (held) {
+			Assert.That (cpu.Mmio.Data[R21], Is.EqualTo (1), "in the handler");
+		} else {
+			Assert.Multiple (() => {
+				Assert.That (cpu.Mmio.Data[R21], Is.Zero, "no interrupt");
+				Assert.That (cpu.Mmio.Data[R20], Is.EqualTo (1), "the main line went on after the SLEEP");
+			});
+		}
+	}
+
+	[TestCase (SE, true, TestName = "The comparator interrupt wakes from idle")]
+	[TestCase (SE | SM_ADC, false, TestName = "The comparator interrupt does not wake from ADC noise reduction")]
+	[TestCase (SE | SM_POWER_DOWN, false, TestName = "The comparator interrupt does not wake from power-down")]
+	public void ComparatorInterrupt (int smcr, bool wakes)
+	{
+		const int ACSR = 0x50, ACI = 0x10, ACIE = 0x08, ACO = 0x20;
+		var cpu = Build (VectorFirmware (), smcr);
+		var comparator = new AnalogComparatorPeripheral (cpu, AnalogComparatorPeripheral.Atmega328Config) { Ain1Volts = 2, Ain0Volts = 1 };
+		cpu.WriteData (ACSR, ACIE | ACI);   // interrupt on toggle, the flag cleared
+		Step (cpu, 100);
+		Assert.That (cpu.Mmio.Data[R21], Is.Zero);
+
+		comparator.Ain0Volts = 3;
+		Wait (cpu);
+
+		Assert.Multiple (() => {
+			Assert.That (cpu.Mmio.Data[R21], Is.EqualTo (wakes ? 1 : 0));
+			Assert.That (cpu.Mmio.Data[ACSR] & ACO, Is.EqualTo (wakes ? ACO : 0), "ACO is clocked by the I/O clock");
+		});
+	}
+
+	[TestCase (SE, true, TestName = "EEPROM ready wakes from idle")]
+	[TestCase (SE | SM_ADC, true, TestName = "EEPROM ready wakes from ADC noise reduction")]
+	[TestCase (SE | SM_POWER_DOWN, false, TestName = "EEPROM ready does not wake from power-down")]
+	public void EepromReadyInterrupt (int smcr, bool wakes)
+	{
+		const int EECR = 0x3f, EERIE = 0x08;
+		var cpu = Build (VectorFirmware (), smcr);
+		_ = new EepromPeripheral (cpu, new EepromMemoryBackend (1024));
+		Step (cpu, 100);
+		Assert.That (cpu.IsSleeping, Is.True);
+
+		cpu.WriteData (EECR, EERIE);   // as a handler of the firmware would have left it
+		Wait (cpu);
+		if (wakes) {
+			Assert.That (cpu.Mmio.Data[R21], Is.GreaterThan (0));
+			return;
+		}
+		Assert.Multiple (() => {
+			Assert.That (cpu.Mmio.Data[R21], Is.Zero);
+			Assert.That (cpu.IsSleeping, Is.True);
+		});
+
+		// Once something else has woken the CPU, the request that was waiting is served as well
+		cpu.Mmio.Data[0x6e] = 1;
+		cpu.SetInterruptFlag (HostInterrupt);
+		Wait (cpu);
+		Assert.That (cpu.Mmio.Data[R21], Is.GreaterThan (1));
+	}
+
+	// ── How the run loops pass a sleep ────────────────────────────────────────
+
+	[Test (Description = "A sleeping CPU passes time up to SleepLimit or its next clock event, whichever comes first")]
+	public void SleepLimit_BoundsTheTimeOneStepPasses ()
+	{
+		var cpu = Build (Firmware ());
+		Step (cpu, 100);
+		var start = cpu.Cycles;
+		Step (cpu, 10);
+		Assert.That (cpu.Cycles, Is.EqualTo (start + 10), "one cycle per SLEEP without a limit");
+
+		cpu.SleepLimit = cpu.Cycles + 1000;
+		Step (cpu, 1);
+		Assert.That (cpu.Cycles, Is.EqualTo (start + 10 + 1000), "to the limit");
+
+		var ranAt = 0UL;
+		cpu.ScheduleClockEvent (() => ranAt = cpu.Cycles, 300);
+		cpu.SleepLimit = ulong.MaxValue;
+		var before = cpu.Cycles;
+		Step (cpu, 1);
+		Assert.Multiple (() => {
+			Assert.That (cpu.Cycles, Is.EqualTo (before + 300), "to the next clock event");
+			Assert.That (ranAt, Is.EqualTo (before + 300));
+		});
+
+		Step (cpu, 5);
+		Assert.That (cpu.Cycles, Is.EqualTo (before + 305), "nothing to wait for: one cycle per SLEEP");
+	}
+
+	[TestCase (DecoderType.Switch)]
+	[TestCase (DecoderType.Lut)]
+	[TestCase (DecoderType.NativeLut)]
+	public void Runner_PassesASleepWithEveryDecoder (DecoderType decoder)
+	{
+		var runner = new AvrRunner (new byte[0x8000], 8192);
+		runner.LoadProgram (new AsmProgram (Firmware ()).Compile ().Program);
+		runner.SetDecoder (decoder);
+		runner.Cpu.Mmio.Data[SMCR] = SE;
+
+		// One instruction per cycle would be a thousand million of them
+		runner.Run (1_000_000_000);
+
+		Assert.Multiple (() => {
+			Assert.That (runner.Cpu.Cycles, Is.EqualTo (1_000_000_000UL));
+			Assert.That (runner.Cpu.SleepLimit, Is.EqualTo (1_000_000_000UL));
+			Assert.That (runner.Cpu.IsSleeping, Is.True);
+		});
+	}
+
+	[Test (Description = "The start-up time passes like the sleep: a run stops on its target in the middle of it, and clock events in it run on time")]
+	public void RunUntil_StopsOnItsTargetDuringTheStartUp ()
+	{
+		var cpu = Build (Firmware (), SE | SM_POWER_DOWN);
+		cpu.OscillatorStartUpCycles = 16384;
+		var decoder = new NativeLutDecoder ();
+		decoder.RunUntil (cpu, 1000);
+		cpu.SetInterruptFlag (HostInterrupt);
+		var ranAt = 0UL;
+		cpu.ScheduleClockEvent (() => ranAt = cpu.Cycles, 5000);
+
+		decoder.RunUntil (cpu, 2000);
+		Assert.Multiple (() => {
+			Assert.That (cpu.Cycles, Is.EqualTo (2000UL));
+			Assert.That (cpu.IsSleeping, Is.True, "the oscillator is still starting");
+		});
+
+		decoder.RunUntil (cpu, 30_000);
+		Assert.Multiple (() => {
+			Assert.That (ranAt, Is.EqualTo (6000UL));
+			Assert.That (cpu.Mmio.Data[R21], Is.EqualTo (1));
+		});
+	}
+
 	[Test (Description = "Power-down stops clkI/O: the ATtiny85 Timer1 stands still while the CPU sleeps and carries on after")]
 	public void PowerDown_StopsTheAttinyTimer ()
 	{
@@ -239,8 +457,7 @@ loop:   SLEEP
 		Assert.That (timer.DebugTCNT, Is.EqualTo (before), "no clock, no count");
 
 		cpu.SetInterruptFlag (HostInterrupt);
-		Step (cpu, 1);
-		Assert.That (cpu.IsSleeping, Is.False);
+		StepUntilAwake (cpu);
 		cpu.Mmio.Data[MCUCR] = 0;             // SE clear: the loop of the firmware no longer sleeps
 		var woke = cpu.Cycles;
 		while (cpu.Cycles < woke + 128 * 10) Step (cpu, 1);

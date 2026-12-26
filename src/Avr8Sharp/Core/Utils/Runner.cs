@@ -127,6 +127,7 @@ public class AvrRunner(byte[] program, int sramBytes)
 	private void RunLoop<TDecoder> (ref TDecoder decoder, ulong target) where TDecoder : struct, IInstructionDecoder
 	{
 		var cpu = Cpu;
+		cpu.SleepLimit = target;
 		while (cpu.Cycles < target) {
 			decoder.Decode (cpu);
 			cpu.Tick ();
@@ -153,6 +154,7 @@ public class AvrRunner(byte[] program, int sramBytes)
 		var cpu = Cpu;
 		if (cpu.Cycles != _runEnd) _runTarget = cpu.Cycles;
 		_runTarget += (ulong)_workUnitCycles;
+		cpu.SleepLimit = _runTarget;
 		while (cpu.Cycles < _runTarget)
 		{
 			decoder.Decode(cpu);

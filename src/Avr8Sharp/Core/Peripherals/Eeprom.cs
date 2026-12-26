@@ -85,7 +85,11 @@ public class EepromPeripheral
             enableMask: EERIE,
             constant: true,
             inverseFlag: true
-        );
+        )
+        {
+            // "SPM/EEPROM Ready" is a wake-up source of idle and ADC noise reduction only (Sleep Modes)
+            WakesFromIdleAndAdcOnly = true
+        };
         cpu.OnPeripheralReset += Reset;
         _completeWriteAction = () =>
         {

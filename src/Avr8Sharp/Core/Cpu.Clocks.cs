@@ -90,6 +90,7 @@ public unsafe partial class Cpu
 	{
 		var gate = new ClockGate (this, kind);
 		_clockGates.Add (gate);
+		if (_sleeping && StopsInSleep (kind, SleepMode)) gate.SetStoppedBySleep (true);
 		return gate;
 	}
 

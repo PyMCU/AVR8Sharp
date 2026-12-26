@@ -23,7 +23,7 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
     // One word per vector, so the vector number is the word address (iotn13.h:285-325).
     // INT0: ISC01:0 in MCUCR (0x55), INT0 bit 6 of GIMSK (0x5B), INTF0 bit 6 of GIFR (0x5A); vector 1 (iotn13.h:228-266, 285)
     private static readonly ExternalInterrupt Int0 = new(
-        eicr: 0x55, iscOffset: 0, eimsk: 0x5B, eifr: 0x5A, index: 6, interrupt: 1);
+        eicr: 0x55, iscOffset: 0, eimsk: 0x5B, eifr: 0x5A, index: 6, interrupt: 1, edgeNeedsIoClock: true);
 
     // Port B: PIN 0x36, DDR 0x37, PORT 0x38; PCMSK 0x35, PCIE bit 5, vector 2; PUD bit 6; DIDR0 0x34, bit n is PBn
     // (iotn13.h:98-142, 228, 266, 290)

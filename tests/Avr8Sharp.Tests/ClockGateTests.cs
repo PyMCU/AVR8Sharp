@@ -120,12 +120,33 @@ public class ClockGateTests
 		Advance (cpu, 50_000);
 		cpu.SetInterruptFlag (interrupt);
 		cpu.Tick ();
+		var requestedAt = cpu.Cycles;
+		Assert.That (gates.Io.Running, Is.False, "the oscillator is starting");
+
+		cpu.SleepLimit = ulong.MaxValue;
+		var decoder = new NativeLutDecoder ();
+		while (cpu.IsSleeping) {
+			decoder.Decode (cpu);
+			cpu.Tick ();
+		}
 
 		Assert.Multiple (() => {
-			Assert.That (cpu.IsSleeping, Is.False);
+			Assert.That (cpu.Cycles, Is.EqualTo (requestedAt + 1000 + 4 + 4));
 			Assert.That (gates.Io.Running, Is.True);
 			// four cycles of halt and the interrupt response, with the clock running again
 			Assert.That (gates.Io.Cycles, Is.EqualTo (ioBefore + 4 + 4));
+		});
+	}
+
+	[Test (Description = "A clock created while the CPU sleeps starts as the sleep mode leaves it")]
+	public void GateCreatedAsleepFollowsTheSleepMode ()
+	{
+		var powerDown = Sleeping (0x05, out _);
+		var idle = Sleeping (0x01, out _);
+
+		Assert.Multiple (() => {
+			Assert.That (powerDown.CreateClockGate (ClockKind.Io).Running, Is.False);
+			Assert.That (idle.CreateClockGate (ClockKind.Io).Running, Is.True);
 		});
 	}
 

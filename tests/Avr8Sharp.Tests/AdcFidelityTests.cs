@@ -302,6 +302,37 @@ main:   LDI r16, 0x40   ; ADMUX: AVcc, ADC0
 		});
 	}
 
+	[Test (Description = "\"If the ADC is enabled, a conversion starts automatically when this mode is entered\" (Idle Mode): without ADIE it wakes nothing")]
+	public void Entering_Idle_Starts_A_Conversion_Without_The_Interrupt ()
+	{
+		Use (AdcPeripheral.AdcConfig);
+		_adc.ChannelValues[0] = 2.5;
+		var program = new AsmProgram (@"
+        LDI r16, 0x40   ; ADMUX: AVcc, ADC0
+        STS 0x7c, r16
+        LDI r16, 0x87   ; ADCSRA: ADEN, clk/128
+        STS 0x7a, r16
+        LDI r16, 0x01   ; SMCR: SE, idle
+        OUT 0x33, r16
+        SEI
+        SLEEP
+        INC r20
+").Compile ();
+		Cpu.LoadProgram (program.Program);
+		var decoder = new AVR8Sharp.Core.Decoders.NativeLutDecoder ();
+		decoder.RunUntil (Cpu, 100);
+		Assert.That (Cpu.IsSleeping, Is.True);
+		Assert.That (Cpu.Mmio.Data[_config.ADCSRA] & ADIF, Is.Zero);
+
+		decoder.RunUntil (Cpu, 100 + 26 * (ulong)Adck);
+
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[_config.ADCSRA] & ADIF, Is.EqualTo (ADIF), "converted");
+			Assert.That (Cpu.Mmio.Data[_config.ADCL] | Cpu.Mmio.Data[_config.ADCH] << 8, Is.EqualTo (512));
+			Assert.That (Cpu.IsSleeping, Is.True, "no interrupt, no wake-up");
+		});
+	}
+
 	// Auto trigger from the interrupt flags themselves
 
 	private void WaitFor (int register, int mask)

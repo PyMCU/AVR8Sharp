@@ -22,7 +22,7 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
     // One word per vector, so the vector number is the word address (iotnx4.h:393-476).
     // INT0: ISC01:0 in MCUCR (0x55), INT0 bit 6 of GIMSK (0x5B), INTF0 bit 6 of GIFR (0x5A); vector 1 (iotnx4.h:343-381, 393)
     private static readonly ExternalInterrupt Int0 = new(
-        eicr: 0x55, iscOffset: 0, eimsk: 0x5B, eifr: 0x5A, index: 6, interrupt: 1);
+        eicr: 0x55, iscOffset: 0, eimsk: 0x5B, eifr: 0x5A, index: 6, interrupt: 1, edgeNeedsIoClock: true);
 
     // Port A — PIN 0x39, DDR 0x3A, PORT 0x3B; PCINT0-7 in PCMSK0 (0x32), PCIE0 bit 4, vector 2;
     // DIDR0 (0x21) bit n is PAn (iotnx4.h:64-72, 161, 195-215, 378-381, 400)

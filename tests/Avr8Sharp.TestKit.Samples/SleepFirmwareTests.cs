@@ -71,6 +71,24 @@ public class SleepFirmwareTests
         });
     }
 
+    [Test(Description = "Runs that count instructions pass a sleep too: a second asleep costs a handful of them, not sixteen million")]
+    public void SleepMode_PowerDown_InstructionBudgetedRunsPassTheSleep()
+    {
+        var uno = new ArduinoUnoSimulation();
+        uno.WithHex(SleepPowerDown);
+
+        uno.RunUntil(s => s.Data[0x3E] == 2);   // the default budget of 100,000 instructions
+        var afterTwo = uno.Cpu.Cycles;
+        uno.RunInstructions(1000);
+
+        Assert.Multiple(() =>
+        {
+            // 131,072 cycles of the 128 kHz oscillator a period, and the start-up time before the second handler
+            Assert.That(afterTwo, Is.InRange(2 * 16_384_000UL, 2 * 16_384_000UL + 20_000), "two periods of the watchdog");
+            Assert.That(uno.Data[0x3E], Is.GreaterThan(2), "and more of them in the next thousand instructions");
+        });
+    }
+
     [Test]
     public void SleepMode_Idle_OnePassPerTimerInterrupt()
     {

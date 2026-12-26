@@ -157,13 +157,13 @@ public class GpioPort
 	/// <summary>ATmega2560 INT3 (PD3): EICRA ISC30/31, vector 4 -> word 0x08.</summary>
 	public static readonly ExternalInterrupt Mega2560INT3 = new ExternalInterrupt (eicr: 0x69, eimsk: 0x3d, eifr: 0x3c, iscOffset: 6, index: 3, interrupt: 0x08);
 	/// <summary>ATmega2560 INT4 (PE4): EICRB ISC40/41, vector 5 -> word 0x0A.</summary>
-	public static readonly ExternalInterrupt Mega2560INT4 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 0, index: 4, interrupt: 0x0a);
+	public static readonly ExternalInterrupt Mega2560INT4 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 0, index: 4, interrupt: 0x0a, edgeNeedsIoClock: true);
 	/// <summary>ATmega2560 INT5 (PE5): EICRB ISC50/51, vector 6 -> word 0x0C.</summary>
-	public static readonly ExternalInterrupt Mega2560INT5 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 2, index: 5, interrupt: 0x0c);
+	public static readonly ExternalInterrupt Mega2560INT5 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 2, index: 5, interrupt: 0x0c, edgeNeedsIoClock: true);
 	/// <summary>ATmega2560 INT6 (PE6): EICRB ISC60/61, vector 7 -> word 0x0E.</summary>
-	public static readonly ExternalInterrupt Mega2560INT6 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 4, index: 6, interrupt: 0x0e);
+	public static readonly ExternalInterrupt Mega2560INT6 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 4, index: 6, interrupt: 0x0e, edgeNeedsIoClock: true);
 	/// <summary>ATmega2560 INT7 (PE7): EICRB ISC70/71, vector 8 -> word 0x10.</summary>
-	public static readonly ExternalInterrupt Mega2560INT7 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 6, index: 7, interrupt: 0x10);
+	public static readonly ExternalInterrupt Mega2560INT7 = new ExternalInterrupt (eicr: 0x6a, eimsk: 0x3d, eifr: 0x3c, iscOffset: 6, index: 7, interrupt: 0x10, edgeNeedsIoClock: true);
 
 	/// <summary>PCINT0 group: PORTB (PCINT0-7), PCMSK0 0x6B, vector 9 -> word 0x12.</summary>
 	public static readonly PinChangeInterrupt Mega2560PCINT0 = new PinChangeInterrupt (pcie: 0, pcicr: 0x68, pcifr: 0x3b, pcmsk: 0x6b, pinChangeInterrupt: 0x12, mask: 0xFF, offset: 0);
@@ -652,6 +652,10 @@ public class GpioPort
 		if (external != null && externalConfig != null) {
 			var enabled = (_cpu.Mmio.Data[externalConfig.EIMSK] & (1 << externalConfig.Index)) != 0;
 			var configuration = (InterruptMode)((_cpu.Mmio.Data[externalConfig.EICR] >> externalConfig.IscOffset) & 0x3);
+			// "Recognition of falling or rising edge interrupts ... requires the presence of an I/O clock", which
+			// "is halted in all sleep modes except Idle mode": such an edge is not seen at all
+			if (configuration != InterruptMode.LowLevel && externalConfig.EdgeNeedsIoClock &&
+			    _cpu.IsSleeping && _cpu.SleepMode != SleepMode.Idle) return;
 			var generateInterrupt = false;
 			switch (configuration) {
 				case InterruptMode.LowLevel:
@@ -772,7 +776,13 @@ public class GpioPort
 	}
 }
 
-public class ExternalInterrupt (byte eicr, byte eimsk, byte eifr, byte iscOffset, byte index, byte interrupt)
+/// <param name="edgeNeedsIoClock">
+/// The edge modes are detected with the I/O clock, so an edge does nothing in the sleep modes that stop it
+/// and only the low level wakes the chip there: INT7:4 of the ATmega2560 and INT0 of the ATtinies. False,
+/// the default, for edges detected asynchronously: INT3:0 of the ATmega2560 and INT0 and INT1 of the
+/// ATmega328P (whose datasheet says they need the clock; the chip wakes on them all the same).
+/// </param>
+public class ExternalInterrupt (byte eicr, byte eimsk, byte eifr, byte iscOffset, byte index, byte interrupt, bool edgeNeedsIoClock = false)
 {
 	public readonly byte EICR = eicr;
 	public readonly byte EIMSK = eimsk;
@@ -782,6 +792,8 @@ public class ExternalInterrupt (byte eicr, byte eimsk, byte eifr, byte iscOffset
 	public readonly byte Index = index;
 
 	public readonly byte Interrupt = interrupt;
+
+	public readonly bool EdgeNeedsIoClock = edgeNeedsIoClock;
 }
 
 public class PinChangeInterrupt (byte pcie, byte pcicr, byte pcifr, byte pcmsk, byte pinChangeInterrupt, byte mask = 0xff, byte offset = 0)

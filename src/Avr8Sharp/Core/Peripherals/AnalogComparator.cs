@@ -55,6 +55,8 @@ public class AnalogComparatorPeripheral
         acmeMask: 0x40, acicMask: 0x04, muxMask: 0x1f, mux5Mask: 0, channels: 8);
 
     private readonly Cpu _cpu;
+    // The output is synchronised with the I/O clock: where a sleep mode stops it, ACO and ACI stand still
+    private readonly ClockGate _clock;
     private readonly AnalogComparatorConfig _config;
     private readonly AdcPeripheral? _adc;
     private readonly TimerPeripheral? _timer;
@@ -108,6 +110,7 @@ public class AnalogComparatorPeripheral
     public AnalogComparatorPeripheral(Cpu cpu, AnalogComparatorConfig config, AdcPeripheral? adc = null, TimerPeripheral? timer = null)
     {
         _cpu = cpu;
+        _clock = cpu.CreateClockGate(ClockKind.Io);
         _config = config;
         _adc = adc;
         _timer = timer;
@@ -141,7 +144,7 @@ public class AnalogComparatorPeripheral
         _output = output;
         // A change that is undone before it is synchronised never reaches ACO
         _cpu.CancelClockEvent(_syncEvent);
-        if (output != _aco) _syncEvent = _cpu.ScheduleClockEvent(_syncAction, SyncCycles);
+        if (output != _aco) _syncEvent = _cpu.ScheduleClockEvent(_syncAction, SyncCycles, _clock);
     }
 
     // ACO has no reset value ("N/A"): it is the comparison of the inputs, without an event

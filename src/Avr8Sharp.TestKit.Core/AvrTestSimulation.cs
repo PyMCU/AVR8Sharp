@@ -308,6 +308,10 @@ public class AvrTestSimulation
 
     // ── Execution ────────────────────────────────────────────────────────────
 
+    // A loop that counts instructions has no target cycle: a sleeping CPU passes to its next clock event in
+    // one step there, however far it is. The limit goes back to 0 afterwards, the safe value for any loop.
+    private const ulong NoSleepLimit = ulong.MaxValue;
+
     /// <summary>
     /// Executes one decoded instruction and one CPU tick.
     /// Converts a raw <see cref="IndexOutOfRangeException"/> (PC out of flash) into an
@@ -368,8 +372,11 @@ public class AvrTestSimulation
         if (!_counting)
             StepUntilCycle(target);
         else
+        {
+            if (target > 0) Runner.Cpu.SleepLimit = (ulong)target;
             while ((long)Runner.Cpu.Cycles < target)
                 StepCounted();
+        }
         return this;
     }
 
@@ -407,12 +414,20 @@ public class AvrTestSimulation
     /// </summary>
     public AvrTestSimulation RunInstructions(int count)
     {
-        if (!_counting)
-            for (var i = 0; i < count; i++)
-                Step();
-        else
-            for (var i = 0; i < count; i++)
-                StepCounted();
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
+        {
+            if (!_counting)
+                for (var i = 0; i < count; i++)
+                    Step();
+            else
+                for (var i = 0; i < count; i++)
+                    StepCounted();
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
+        }
         return this;
     }
 
@@ -426,11 +441,19 @@ public class AvrTestSimulation
         Func<AvrTestSimulation, bool> predicate,
         int maxInstructions = 100_000)
     {
-        for (var i = 0; i < maxInstructions; i++)
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
         {
-            if (predicate(this))
-                return this;
-            if (!_counting) Step(); else StepCounted();
+            for (var i = 0; i < maxInstructions; i++)
+            {
+                if (predicate(this))
+                    return this;
+                if (!_counting) Step(); else StepCounted();
+            }
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
         }
         throw new TimeoutException(
             $"RunUntil: predicate was not satisfied within {maxInstructions} instructions.");
@@ -443,12 +466,20 @@ public class AvrTestSimulation
     /// </summary>
     public AvrTestSimulation RunToBreak(int maxInstructions = 100_000)
     {
-        for (var i = 0; i < maxInstructions; i++)
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
         {
-            var pc = Runner.Cpu.Pc;
-            if (Runner.Cpu.ProgramMemory[(int)pc] == BreakOpcode)
-                return this;
-            if (!_counting) Step(); else StepCounted();
+            for (var i = 0; i < maxInstructions; i++)
+            {
+                var pc = Runner.Cpu.Pc;
+                if (Runner.Cpu.ProgramMemory[(int)pc] == BreakOpcode)
+                    return this;
+                if (!_counting) Step(); else StepCounted();
+            }
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
         }
         throw new TimeoutException(
             $"RunToBreak: BREAK instruction not reached within {maxInstructions} instructions.");
@@ -492,6 +523,7 @@ public class AvrTestSimulation
         double maxMs = 1000)
     {
         _runTarget = (long)Runner.Cpu.Cycles + (long)(maxMs / 1000.0 * Runner.Speed);
+        if (_runTarget > 0) Runner.Cpu.SleepLimit = (ulong)_runTarget;
         while ((long)Runner.Cpu.Cycles < _runTarget)
         {
             if (predicate(this)) return this;
@@ -656,6 +688,7 @@ public class AvrTestSimulation
     public AvrTestSimulation RunCyclesProfiled(long cycles, ProfilingDecoder decoder)
     {
         var target = (long)Runner.Cpu.Cycles + cycles;
+        if (target > 0) Runner.Cpu.SleepLimit = (ulong)target;
         while ((long)Runner.Cpu.Cycles < target)
             StepProfiling(decoder);
         return this;
@@ -665,6 +698,7 @@ public class AvrTestSimulation
     public AvrTestSimulation RunMillisecondsProfiled(double ms, ProfilingDecoder decoder)
     {
         _runTarget = (long)Runner.Cpu.Cycles + (long)(ms / 1000.0 * Runner.Speed);
+        if (_runTarget > 0) Runner.Cpu.SleepLimit = (ulong)_runTarget;
         while ((long)Runner.Cpu.Cycles < _runTarget)
             StepProfiling(decoder);
         return this;
@@ -673,8 +707,16 @@ public class AvrTestSimulation
     /// <summary>Runs exactly <paramref name="count"/> instructions through the profiling slow path.</summary>
     public AvrTestSimulation RunInstructionsProfiled(int count, ProfilingDecoder decoder)
     {
-        for (var i = 0; i < count; i++)
-            StepProfiling(decoder);
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
+        {
+            for (var i = 0; i < count; i++)
+                StepProfiling(decoder);
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
+        }
         return this;
     }
 
@@ -687,10 +729,18 @@ public class AvrTestSimulation
         ProfilingDecoder decoder,
         int maxInstructions = 100_000)
     {
-        for (var i = 0; i < maxInstructions; i++)
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
         {
-            if (predicate(this)) return this;
-            StepProfiling(decoder);
+            for (var i = 0; i < maxInstructions; i++)
+            {
+                if (predicate(this)) return this;
+                StepProfiling(decoder);
+            }
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
         }
         throw new TimeoutException(
             $"RunUntilProfiled: predicate was not satisfied within {maxInstructions} instructions.");
