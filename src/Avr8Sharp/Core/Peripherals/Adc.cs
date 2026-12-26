@@ -375,6 +375,10 @@ public class AdcPeripheral
     private ulong _completeAt;
     // REFS changed during a conversion: the next one is extended (ATtiny25/45/85, ATtiny24/44/84)
     private bool _longNext;
+    // The conversion in flight: how it was started, CKADC2 when the user initiated it, the division factor
+    private StartKind _startKind;
+    private bool _ckAdc2High;
+    private ulong _prescaler = 2;
     // The result ADCL and ADCH present, which ADLAR rearranges at once
     private int _shownResult;
     // Conversions take their time on clkADC, which runs in idle and ADC noise reduction only
@@ -491,7 +495,8 @@ public class AdcPeripheral
             var refs = (_config.RefsMask << REFS_SHIFT) | _config.Refs2Mask;
             if (_config.RefsChangeExtendsConversion && ((value ^ oldValue) & refs) != 0)
             {
-                if (_converting) _longNext = true;
+                // A conversion not yet at its start edge takes the new reference, so it is the next one
+                if (_converting && Now >= _startAt) _longNext = true;
                 else _conversionCycles = 25;
             }
 
@@ -693,12 +698,7 @@ public class AdcPeripheral
     {
         var n = (ulong)Prescaler;
         var now = Now;
-        // In half ADC clocks from the start: sample-and-hold and end (Table "ADC Conversion Time")
-        var first = _conversionCycles == 25;
-        ulong sample = first ? 27UL : 3;
-        ulong total = first ? 50UL : 26;
-        var synchronised = _config.DifferentialSynchronisation && input.Type == AdcMuxInputType.Differential;
-        ulong start;
+        _startKind = kind;
         switch (kind)
         {
             case StartKind.Auto:
@@ -706,39 +706,58 @@ public class AdcPeripheral
                 // sample-and-hold takes place two ADC clock cycles after the rising edge on the trigger source
                 // signal. Three additional CPU clock cycles are used for synchronization logic."
                 _prescalerOrigin = now + 3;
-                start = _prescalerOrigin + n / 2;
+                _startAt = _prescalerOrigin + n / 2;
                 break;
             case StartKind.FreeRunning:
                 // "In Free Running mode, a new conversion will be started immediately after the conversion completes"
-                start = _completeAt;
-                // The ATtiny24/44/84 table gives 2.5 and 14 for these; the ATmega2560 "all automatically started
-                // (that is, all but the first) Free Running conversions will take 14 ADC clock cycles" when differential
-                if (!first && (_config.FreeRunningClocks == 14 || synchronised))
-                {
-                    sample = 5;
-                    total = 28;
-                }
+                _startAt = _completeAt;
                 break;
             default:
                 // "When initiating a single ended conversion by setting the ADSC bit in ADCSRA, the conversion starts
                 // at the following rising edge of the ADC clock cycle"
-                start = NextEdge(now, n);
-                // "A conversion initiated by the user when CKADC2 is high will take 14 ADC clock cycles" (ATmega2560)
-                if (synchronised && CkAdc2High(now, n))
-                {
-                    sample += 2;
-                    total += 2;
-                }
+                _startAt = NextEdge(now, n);
+                // CKADC2 as it is when the user initiates the conversion
+                _ckAdc2High = CkAdc2High(now, n);
                 break;
         }
 
-        // The channel and reference are latched when the conversion starts (datasheet 24.5)
         _converting = true;
+        _prescaler = n;
+        Latch(input);
+    }
+
+    // The channel and reference are latched when the conversion starts (datasheet 24.5), and with them what the
+    // conversion takes: extended or not, differential or single ended. Called again for a write before the start edge.
+    private void Latch(AdcMuxInput input)
+    {
         _convertingInput = input;
         _convertingReference = _cachedReferenceVoltage;
-        _startAt = start;
-        _completeAt = start + total * n / 2;
-        _sampleEvent = ScheduleAt(_sampleAction, start + sample * n / 2);
+        // In half ADC clocks from the start: sample-and-hold and end (Table "ADC Conversion Time")
+        var first = _conversionCycles == 25;
+        ulong sample = first ? 27UL : 3;
+        ulong total = first ? 50UL : 26;
+        var synchronised = _config.DifferentialSynchronisation && input.Type == AdcMuxInputType.Differential;
+        if (_startKind == StartKind.FreeRunning)
+        {
+            // The ATtiny24/44/84 table gives 2.5 and 14 for these; the ATmega2560 "all automatically started
+            // (that is, all but the first) Free Running conversions will take 14 ADC clock cycles" when differential
+            if (!first && (_config.FreeRunningClocks == 14 || synchronised))
+            {
+                sample = 5;
+                total = 28;
+            }
+        }
+        else if (_startKind == StartKind.User && synchronised && _ckAdc2High)
+        {
+            // "A conversion initiated by the user when CKADC2 is high will take 14 ADC clock cycles" (ATmega2560)
+            sample += 2;
+            total += 2;
+        }
+
+        _cpu.CancelClockEvent(_sampleEvent);
+        _cpu.CancelClockEvent(_completeEvent);
+        _completeAt = _startAt + total * _prescaler / 2;
+        _sampleEvent = ScheduleAt(_sampleAction, _startAt + sample * _prescaler / 2);
         _completeEvent = ScheduleAt(_completeAdcAction, _completeAt);
     }
 
@@ -750,11 +769,7 @@ public class AdcPeripheral
     // "Changing the ADLAR bit will affect the ADC Data Register immediately, regardless of any ongoing conversions"
     private void SelectionWritten(ushort address, byte oldValue, byte newValue)
     {
-        if (_converting && Now < _startAt)
-        {
-            _convertingInput = SelectedInput();
-            _convertingReference = _cachedReferenceVoltage;
-        }
+        if (_converting && Now < _startAt) Latch(SelectedInput());
 
         if (address == _config.AdlarRegister && ((oldValue ^ newValue) & _config.AdlarMask) != 0) Present();
     }
