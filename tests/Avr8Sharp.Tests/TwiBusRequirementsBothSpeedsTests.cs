@@ -130,11 +130,22 @@ public class TwiBusRequirementsBothSpeeds(bool mega2560)
         var result = new List<(ulong, ulong)>();
         var scl = true;
         ulong fall = 0;
+        // The low period after a START or a repeated START lasts while TWINT is set: the TWI stretches it, and the
+        // data hold time's maximum does not apply to it (on the ATmega2560, whose low period is two cycles short, it
+        // comes out under a period and would pass the filter below)
+        var started = false;
+        var stretched = false;
         for (var i = 0; i < _edges.Count; i++)
         {
             var e = _edges[i];
-            if (e.Line == 'C') { scl = e.Level; if (!scl) fall = e.Cycle; continue; }
-            if (scl) continue;
+            if (e.Line == 'C')
+            {
+                scl = e.Level;
+                if (!scl) { fall = e.Cycle; stretched = started; started = false; }
+                continue;
+            }
+            if (scl) { if (!e.Level) started = true; continue; }
+            if (stretched) continue;
             var rise = _edges.Skip(i + 1).First(x => x is { Line: 'C', Level: true }).Cycle;
             if (rise - fall < period) result.Add((e.Cycle - fall, rise - e.Cycle));
         }

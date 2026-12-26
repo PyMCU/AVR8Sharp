@@ -49,9 +49,10 @@ public class TwiSclLowPeriod
         return (low, high, setUp);
     }
 
-    [TestCase (72, 78UL, 82UL, 38UL, Description = "ATmega2560, TWBR 72 (100 kHz at 16 MHz, 160 cycles): low 78 cycles (4.875 us >= 4.7), high 82; SDA set up a quarter period into the low half, 38 cycles before the rise")]
-    [TestCase (12, 18UL, 22UL, 8UL, Description = "ATmega2560, TWBR 12 (400 kHz, 40 cycles): low 18 cycles (1.125 us, under the 1.3 us the table asks, as note 7 says), high 22; set-up 8 cycles (500 ns >= 100)")]
-    [TestCase (0, 6UL, 10UL, 2UL, Description = "ATmega2560, TWBR 0 (16 cycles, 1 MHz, above the table): low 6 cycles, high 10; set-up 2 cycles")]
+    // SDA moves on the cycle SCL falls (Table 31-7, tHD;DAT, see Twi.cs DataHold): the set-up time is the whole low period
+    [TestCase (72, 78UL, 82UL, 78UL, Description = "ATmega2560, TWBR 72 (100 kHz at 16 MHz, 160 cycles): low 78 cycles (4.875 us >= 4.7), high 82; SDA set up the whole low period before the rise")]
+    [TestCase (12, 18UL, 22UL, 18UL, Description = "ATmega2560, TWBR 12 (400 kHz, 40 cycles): low 18 cycles (1.125 us, under the 1.3 us the table asks, as note 7 says), high 22; set-up 18 cycles (1.125 us >= 100 ns)")]
+    [TestCase (0, 6UL, 10UL, 6UL, Description = "ATmega2560, TWBR 0 (16 cycles, 1 MHz, above the table): low 6 cycles, high 10; set-up 6 cycles")]
     public void Mega2560 (int twbr, ulong low, ulong high, ulong setUp)
     {
         var (lows, highs, setUps) = Address (true, twbr);

@@ -1013,11 +1013,19 @@ public class TwiPeripheral
     // table has no such notes, and its low and high periods are half the period each.
     private int LowShort => _config.SclLowTwoCyclesShort ? 2 : 0;
 
-    // From SDA set up, a quarter period into the low half, to the release of SCL
-    private int LowRest => Math.Max(0, _half - _quarter - LowShort);
+    // From SDA set up, DataHold cycles after SCL falls, to the release of SCL
+    private int LowRest => Math.Max(0, _half - DataHold - LowShort);
+
+    // tHD;DAT, the data hold time: Table 29-14 (ATmega2560 Table 31-7) gives 0 to 3.45 us for fSCL <= 100 kHz and 0 to 0.9 us
+    // above, which the interface "meets or exceeds" at every bit rate, so the time is a number of CPU cycles after SCL falls,
+    // not a fraction of the period. It has to meet the maximum at the slowest clock each range allows (fCK > max(16 fSCL,
+    // 250 kHz)): just above 250 kHz one cycle is 4 us, over 3.45 us, and just above 1.6 MHz two cycles are 1.25 us, over
+    // 0.9 us. Only no delay meets both, so the master moves SDA on the cycle SCL falls, after it, as the slave does on the
+    // pins; the set-up time is then the whole low period. A choice inside the bound, by that rule.
+    private const int DataHold = 0;
 
     // Timing of the master, from the bit rate generator: an SCL period of 16 + 2 * TWBR * prescaler cycles,
-    // low for one half and high for the other. SDA changes a quarter period into the low half, where the data
+    // low for one half and high for the other. SDA changes DataHold cycles into the low half, where the data
     // is not sampled ("The level of the data line must be stable when the clock line is high", datasheet,
     // 2-wire Serial Interface Bus Definition). The SCL high half is counted from the moment SCL reads high, so
     // a slave that holds it low stretches the period ("slaves may prolong the SCL low period", Bit Rate
@@ -1062,13 +1070,13 @@ public class TwiPeripheral
                 StartCondition();
                 break;
             case Wire.RepeatedStart:
-                ScheduleWire(20, _quarter);
+                ScheduleWire(20, DataHold);
                 break;
             case Wire.Stop:
-                ScheduleWire(30, _quarter);
+                ScheduleWire(30, DataHold);
                 break;
             default:
-                ScheduleWire(0, _quarter);
+                ScheduleWire(0, DataHold);
                 break;
         }
     }
@@ -1135,7 +1143,7 @@ public class TwiPeripheral
             case 2:
                 _masterSclLow = true;
                 ApplyPins();
-                if (++_bit < 9) ScheduleWire(0, _quarter);
+                if (++_bit < 9) ScheduleWire(0, DataHold);
                 else WireEnd();
                 break;
             case 9:

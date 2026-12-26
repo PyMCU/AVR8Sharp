@@ -79,7 +79,8 @@ public class TwiPins : AvrTestBase
         return Cpu.Cycles + 1;
     }
 
-    // The edges of one byte clocked by the master from SCL low at `start`, period 16: SDA set up at +4 when it
+    // The edges of one byte clocked by the master from SCL low at `start`, period 16: SDA set up on the cycle SCL fell when it
+    // changes (Table 29-14, tHD;DAT: no delay, see Twi.cs DataHold), formerly at +4
     // changes, SCL high at +8 and low at +16, for each of the nine bits. `sda` gives the line level of each bit.
     private static IEnumerable<(ulong, char, bool)> ByteEdges(ulong start, bool sdaBefore, Func<int, bool> sda)
     {
@@ -90,7 +91,7 @@ public class TwiPins : AvrTestBase
             if (sda(bit) != level)
             {
                 level = sda(bit);
-                yield return (t + 4, 'D', level);
+                yield return (t, 'D', level);
             }
             yield return (t + 8, 'C', true);
             yield return (t + 16, 'C', false);
@@ -231,7 +232,7 @@ public class TwiPins : AvrTestBase
         // Table 29-14: tSU;STA, tHD;STA and tSU;STO are one half period of SCL, tBUF two (see Twi.cs, BusTimes)
         Assert.Multiple(() =>
         {
-            Assert.That(_edges, Is.EqualTo(new[] { (stop + 4, 'D', false), (stop + 8, 'C', true), (stop + 16, 'D', true) }));
+            Assert.That(_edges, Is.EqualTo(new[] { (stop, 'D', false), (stop + 8, 'C', true), (stop + 16, 'D', true) }));
             Assert.That(Cpu.Mmio.Data[TWCR] & TWSTO, Is.Zero);
             Assert.That(TwintSet, Is.False);
             Assert.That(Status, Is.EqualTo(0xf8));
