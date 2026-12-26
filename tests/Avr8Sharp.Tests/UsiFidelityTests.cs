@@ -1107,8 +1107,9 @@ public class UsiFirmware
         {
             if (high)
             {
+                // The bus pull-up: "Pull-ups on the SDA and SCL port pin are disabled in Two-wire mode" (Table 15-1)
                 _lineLow = -1;
-                _port.ReleasePin(SDA);
+                _port.SetPinValue(SDA, true);
             }
             else
             {

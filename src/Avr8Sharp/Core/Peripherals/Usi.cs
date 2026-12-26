@@ -156,6 +156,7 @@ public class UsiPeripheral
         _startHold = false;
         _doMode = _sdaMode = _sclMode = PinOverrideMode.None;
         _port.OpenCollector &= (byte)~(_dataMask | _clockMask);
+        _port.NoPullUp &= (byte)~(_dataMask | _clockMask);
     }
 
     private bool DataInput => (_cpu.Mmio.Data[_pin] & _dataMask) != 0;
@@ -368,6 +369,9 @@ public class UsiPeripheral
         var twoWire = mode >= 2;
         var pins = (byte)(_dataMask | _clockMask);
         _port.OpenCollector = (byte)(twoWire ? _port.OpenCollector | pins : _port.OpenCollector & ~pins);
+        // "Pull-ups on the SDA and SCL port pin are disabled in Two-wire mode" (Table 15-1)
+        var noPullUp = (byte)(twoWire ? _port.NoPullUp | pins : _port.NoPullUp & ~pins);
+        if (noPullUp != _port.NoPullUp) _port.NoPullUp = noPullUp;
 
         var dataOutput = mode == 1 ? (_latch ? PinOverrideMode.Set : PinOverrideMode.Clear) : PinOverrideMode.None;
         SetPin(_config.DataOutputPin, ref _doMode, dataOutput);

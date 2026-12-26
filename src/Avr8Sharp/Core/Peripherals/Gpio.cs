@@ -260,6 +260,9 @@ public class GpioPort
 	private byte _lastPin = 0;
 	private readonly Action<bool>?[] _inputListeners = new Action<bool>?[8];
 	private readonly int _didrMask;
+	// PUD of MCUCR for this port, and the PORTx address, read on every pin update
+	private readonly int _pullUpDisable;
+	private readonly ushort _portAddress;
 
 	// MCUCR, home of PUD, is at this data address on every supported chip
 	private const ushort Mcucr = 0x55;
@@ -299,6 +302,8 @@ public class GpioPort
 		_cpu = cpu;
 		_portConfig = portConfig;
 		_didrMask = portConfig.DIDRMask;
+		_pullUpDisable = portConfig.PullUpDisable;
+		_portAddress = portConfig.PORT;
 		
 		_cpu.GpioPorts.Add (this);
 		_cpu.GpioByPort[_portConfig.PORT] = this;
@@ -650,6 +655,18 @@ public class GpioPort
 		}
 	}
 
+	// The complement of NoPullUp, an int so that the pull-up line needs no widening
+	private int _pullUpMask = 0xff;
+
+	/// <summary>Pins whose pull-up a peripheral disables whatever PORTx says (SDA and SCL in the USI's two-wire mode).</summary>
+	internal byte NoPullUp {
+		get => (byte)~_pullUpMask;
+		set {
+			_pullUpMask = ~value & 0xff;
+			UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
+		}
+	}
+
 	internal bool ReadPin (byte pin) => (_cpu.Mmio.Data[_portConfig.PIN] & (1 << pin)) != 0;
 
 	internal bool IsDdrOutput (byte pin) => (_cpu.Mmio.Data[_portConfig.DDR] & (1 << pin)) != 0;
@@ -696,7 +713,7 @@ public class GpioPort
 		var ddr = EffectiveDdr (_cpu.Mmio.Data[_portConfig.DDR]);
 		var port = _cpu.Mmio.Data[_portConfig.PORT];
 		var bitMask = (byte)(1 << index);
-		var pullUp = (port & bitMask) != 0 && (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) == 0;
+		var pullUp = (port & _pullUpMask & bitMask) != 0 && (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) == 0;
 		var openState = pullUp ? PinState.InputPullup : PinState.Input;
 		// A released open-drain output does not pull up: the bus does
 		var highValue = (OpenCollector & bitMask) != 0 ? PinState.Input : PinState.High;
@@ -893,7 +910,8 @@ public class GpioPort
 	private void UpdatePinRegister (byte ddr, ulong from)
 	{
 		ddr = EffectiveDdr (ddr);
-		var pullUps = (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) != 0 ? 0 : _cpu.Mmio.Data[_portConfig.PORT];
+		var data = _cpu.Mmio.Data;
+		var pullUps = (data[Mcucr] & _pullUpDisable) != 0 ? 0 : data[_portAddress] & _pullUpMask;
 		var pulled = (pullUps | (_lastPin & _keeper)) & ~_driven;
 		// An open-drain output that is not pulling low reads the line: the outside drive, or high from the bus pull-up
 		var released = OpenCollector & ddr & _lastValue;
