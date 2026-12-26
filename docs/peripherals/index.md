@@ -234,8 +234,14 @@ With the low fuse of the ATtiny85 at CKSEL = 0011 the chip is in ATtiny15 compat
 Timer/Counter1 then has the ATtiny15's clock select table (PCK, PCK/2, PCK/4, PCK/8, then CK
 down to CK/1024) with the fast clock at sixteen times the CPU clock; PLLCSR reads PCKE and
 PLLE set, which writes cannot clear, and there is no low speed mode; OCR1B and OC1B do
-nothing; and neither CLKPR nor CKDIV8 changes the system clock. Give the board
-`WithFrequency(1_600_000)`, the chip's frequency in this mode.
+nothing; and neither CLKPR nor CKDIV8 changes the system clock. In PWM mode OC1A takes its
+compare match level in the last fast clock of the timer clock in which the counter reaches
+OCR1A, so it keeps its BOTTOM level for OCR1A + 1 timer clocks less one fast clock, as the
+chapter's duty cycle equation gives; a change inside a CPU cycle shows from the end of that
+cycle. Give the board `WithFrequency(1_600_000)`, the chip's frequency in this mode.
+
+With CKSEL = 0001, the PLL as the system clock, PLLCSR reads PLLE and PLOCK set, which writes
+cannot clear, and LSM cannot be set.
 
 The synchronous timers count from one free-running prescaler that starts at CPU reset, so a
 timer enabled with a prescaler of N takes its first count 1 to N cycles after the write, as

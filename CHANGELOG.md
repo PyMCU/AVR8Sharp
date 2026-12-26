@@ -706,7 +706,19 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   mode is selected by writing the code "0011" to the CKSEL fuses": Timer/Counter1 then has the
   ATtiny15's prescaler and clock select table, PCKE and PLLE are always set, OCR1B is replaced
   with OCR1C, and "neither writing to CLKPR, nor programming the CKDIV8 fuse has any effect on
-  the system clock".
+  the system clock". In this mode the PWM duty cycle follows "D = ((OCR1A + 1) x TTCK1 - TPCK) /
+  ((OCR1C + 1) x TTCK1)", and CKDIV8 does not shorten the reset time-out either.
+- **PLLCSR with the PLL as the ATtiny85's system clock.** With CKSEL = 0001 PLLE read 0 and LSM
+  could be set: "If PLL is selected as a system clock source the value for this bit is always
+  1" and "LSM can not be set if PLLCLK is used as system clock". PLLE and PLOCK now read 1 and
+  LSM stays clear.
+- **A TC1 interrupt enabled while its flag was in the output synchronisation was lost.** On the
+  ATtiny85, OCIE1A written in the cycle of the match found OCF1A not yet in TIFR and the flag
+  then came in without a request: "When the I-bit in SREG, OCIE1A, and OCF1A are set (one), the
+  Timer/Counter1 A compare match interrupt is executed".
+- **OCR1A and OCR1B were never latched in PWM mode with OCR1C = $00.** "The value is latched into
+  OCR1A or OCR1B when the Timer/Counter reaches OCR1C": with OCR1C at $00 the counter reaches it
+  on every clock.
 - **Phase correct PWM lost its symmetry when OCRnx left MAX.** "OCnx has a transition from high
   to low even though there is no Compare Match. The point of this transition is to guarantee
   symmetry around BOTTOM": the 8-bit timers take the up-counting level at TOP in the two cases
