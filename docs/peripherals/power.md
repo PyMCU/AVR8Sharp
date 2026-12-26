@@ -67,9 +67,10 @@ Two sources follow rules of their own:
   asynchronously". `ExternalInterrupt.EdgeNeedsIoClock` is the switch, one per interrupt.
 - **EEPROM ready and SPM ready** wake the chip from idle and ADC noise reduction only. In the
   deeper modes the request waits and is served once something else has woken the chip.
-- **The USI counter overflow** wakes the chip from idle only, although a master can clock the
-  USI while the chip sleeps: of the USI only the start condition is a wake-up source of the
-  deeper modes.
+- **The USI counter overflow** wakes the chip from idle only: in ADC noise reduction and
+  power-down the USI's clock is stopped, so its counter and data register stand still and a
+  master's USCK edges neither count nor shift; only the start condition detector, which is
+  asynchronous, works there and wakes the chip.
 
 Entering ADC noise reduction or idle starts a conversion when the ADC is enabled in single
 conversion mode. With ADIE set, the end of that conversion wakes the CPU.
@@ -102,8 +103,8 @@ not expect, as the datasheet warns.
 A pin change pin whose input is clamped (its PCMSK bit set, the group's PCIE bit clear, no
 INTn enabled on it) hears no edge during the sleep, and the clamp itself is a change the pin
 change logic sees, so PCIFn is set if the pin was high as the sleep began or is high as it
-ends. The USI's start detector and external clock hear SDA and SCL in sleep only while
-USISIE is set or a pin change interrupt keeps the pins on.
+ends. The USI's start detector hears SDA and SCL in sleep only while USISIE is set or a pin
+change interrupt keeps the pins on.
 
 The inputs are clamped in power-down, power-save, standby and, on the megas, extended
 standby: the section that defines the clamp names three modes, but the sleep chapter calls

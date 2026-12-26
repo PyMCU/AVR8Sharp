@@ -215,7 +215,11 @@ public class UsiPeripheral
             _startHold = true;
         }
 
-        if ((control & USICS1) != 0)
+        // The data register and the counter run on the USI's clock: "In all other sleep modes, the clock is already
+        // stopped" and "The current state of the peripheral is frozen" (7.3); ADC noise reduction "halts clkI/O", power-down
+        // "halts all generated clocks, allowing operation of asynchronous modules only" (7.1.2, 7.1.3). Only the start
+        // condition detector, above, is asynchronous ("The start condition detector is working asynchronously")
+        if ((control & USICS1) != 0 && _clock.Running)
         {
             if (high == ((control & USICS0) == 0))
             {

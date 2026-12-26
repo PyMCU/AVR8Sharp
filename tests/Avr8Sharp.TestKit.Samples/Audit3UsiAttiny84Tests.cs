@@ -246,7 +246,7 @@ public class Audit3UsiAttiny84Tests
     }
 
     [TestCase("0x20", true, Description = "14.5.3 USIOIF: \"A counter overflow interrupt will wakeup the processor from Idle sleep mode\"")]
-    [TestCase("0x28", false, Description = "14.5.3 USIOIF / Table 7-1: the overflow does not wake the processor from ADC noise reduction")]
+    [TestCase("0x28", false, Description = "14.5.3 USIOIF / Table 7-1: the overflow does not wake the processor from ADC noise reduction, where 7.1.2 \"halts clkI/O\" and 7.3 \"In all other sleep modes, the clock is already stopped\": the counter is frozen and does not overflow at all")]
     public void OverflowWakesFromIdleOnly(string mcucr, bool wakes)
     {
         var tiny = Sleeper(mcucr, "0x58");    // USIOIE | USIWM0 | USICS1
@@ -259,7 +259,7 @@ public class Audit3UsiAttiny84Tests
 
         Assert.Multiple(() =>
         {
-            Assert.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(USIOIF), "the counter overflowed");
+            Assert.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(wakes ? USIOIF : 0), wakes ? "the counter overflowed" : "the USI's clock stopped: nothing counted");
             Assert.That(tiny.Data[17], Is.EqualTo(wakes ? 1 : 0));
         });
     }

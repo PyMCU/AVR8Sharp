@@ -124,7 +124,9 @@ public class ATtiny85PeripheralTests
 
     // Three-wire mode clocked from USCK: the host shifts a byte in while the chip sleeps
     [TestCase(0x20, true, true, TestName = "The USI counter overflow wakes the chip from idle")]
-    [TestCase(0x28, false, true, TestName = "The USI counter overflow does not wake the chip from ADC noise reduction")]
+    // ADC noise reduction "halts clkI/O" (7.1.2) and the USI's clock with it: "In all other sleep modes, the clock is already
+    // stopped" with "The current state of the peripheral is frozen" (7.3): the edges are not counted at all
+    [TestCase(0x28, false, false, TestName = "The USI counter overflow does not wake the chip from ADC noise reduction")]
     // Table 10-5, PB2: "DIEOE = PCINT2 • PCIE + ADC1D + USISIE": with USISIE clear the clock pin is clamped in power-down
     // (10.2.5), so the counter does not see the host's edges at all
     [TestCase(0x30, false, false, TestName = "The USI counter overflow does not wake the chip from power-down")]
@@ -165,7 +167,7 @@ public class ATtiny85PeripheralTests
         {
             Assert.That(tiny.Data[R21], Is.EqualTo(wakes ? 1 : 0));
             Assert.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(wakes || !counted ? 0 : USIOIF),
-                wakes ? "served" : counted ? "set, and waiting for another wake-up" : "USCK clamped: nothing counted");
+                wakes ? "served" : counted ? "set, and waiting for another wake-up" : "the USI's clock stopped (and USCK clamped in power-down): nothing counted");
         });
     }
 
