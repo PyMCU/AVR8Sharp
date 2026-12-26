@@ -153,8 +153,8 @@ uno.RunUntilSerial(uno.Serial, "adc=819", maxMs: 1000);
 
 ### TWI / I²C (slave device simulation)
 
-The built-in TWI peripheral emulates master mode. To simulate a slave device responding
-to the firmware, hook the TWI events:
+When the firmware is the master, hook the TWI events to simulate the slave device that
+answers it. For firmware that is the slave, see [Peripherals](../peripherals/index.md).
 
 ```csharp
 var uno = new ArduinoUnoSimulation()

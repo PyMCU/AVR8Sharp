@@ -35,7 +35,8 @@ registers), which is a strict subset.
 Known limitations:
 
 - `SPM` (Store Program Memory) — not emulated; self-programming flash is not modelled.
-- TWI slave state machine — not emulated (master mode only).
+- TWI and SPI slave modes work by bytes, with the host as the master. Arbitration between TWI
+  masters, TWI bus errors and the SPI SS pin (mode fault included) are not modelled.
 
 ## Accuracy fixes vs. avr8js
 
