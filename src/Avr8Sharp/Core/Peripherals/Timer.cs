@@ -747,11 +747,14 @@ public class TimerPeripheral
             });
         }
 
-        cpu.Mmio.RegisterWrite(config.TIFR, (value, _, _, _) =>
+        cpu.Mmio.RegisterWrite(config.TIFR, (value, _, _, mask) =>
         {
             // TIFR flags are cleared by writing 1; writing 0 leaves them untouched (datasheet:
             // "cleared by writing a logic one"), so the written value is never stored.
             if (Frozen) return true;
+            // "The CBI and SBI instructions will only operate on the specified bit" (I/O Memory): SBI clears its own
+            // flag and no other that reads as set, CBI clears none
+            value &= mask;
             _cpu.ClearInterruptByFlag(_ovf, value);
             _cpu.ClearInterruptByFlag(_ocfa, value);
             _cpu.ClearInterruptByFlag(_ocfb, value);
