@@ -151,6 +151,50 @@ public class SelfProgrammingPeripheral
         return (6 + 14, (lowFuse & 3) != 0 ? RcTimeOut(sut, rstdisbl) : TimeOutBySut[sut]);
     }
 
+    // Fuse word bits: CKSEL3:0 in bits 3:0 and CKOUT in bit 6 of the low fuse, RSTDISBL in bit 7 of the high fuse (bit 15)
+    private static bool Unprogrammed(int fuses, int bit) => (fuses >> bit & 1) != 0;
+
+    /// <summary>
+    /// ATmega328P: "XTAL1 ... Used for all chip clock sources except internal calibrated RC Oscillator", "XTAL2 ... Used
+    /// as clock pin for crystal Oscillator or Low-frequency crystal Oscillator", "If PB7 is used as a clock pin, DDB7,
+    /// PORTB7 and PINB7 will all read 0" (and PB6), "If PC6 is used as a reset pin, DDC6, PORTC6 and PINC6 will all read
+    /// 0". The 128 kHz oscillator is internal as the calibrated one is: neither needs a pin.
+    /// </summary>
+    public static FusePinSet[] Atmega328PFusePins(int fuses)
+    {
+        var cksel = fuses & 0x0f;
+        var xtal1 = cksel is 2 or 3 ? 0 : 0x40;
+        var xtal2 = cksel >= 4 ? 0x80 : 0;
+        var reset = Unprogrammed(fuses, 15) ? 0x40 : 0;
+        return [new(0x25, (byte)(xtal1 | xtal2), 0, 0), new(0x28, (byte)reset, 0, 0)];
+    }
+
+    // The ATtinies: "Pullup is activated and output driver and digital input are deactivated when the pin is used as
+    // the RESET pin"; XTAL1 (and CLKI) "Used for all chip clock sources except internal calibrateble RC oscillator",
+    // XTAL2 "all chip clock sources except internal calibrateble RC Oscillator and external clock. When used as a clock
+    // pin, the pin can not be used as an I/O pin". The texts do not say DDxn and PORTxn read 0. The internal
+    // oscillators (the ATtiny85's PLL runs from the RC oscillator) leave both pins free.
+    private static FusePinSet[] AttinyFusePins(int fuses, byte xtal1, byte xtal2, byte reset, byte clockOut)
+    {
+        var cksel = fuses & 0x0f;
+        var crystal = cksel >= 8 || cksel == 6;
+        var clockPins = crystal ? xtal1 | xtal2 : cksel == 0 ? xtal1 : 0;
+        var resetPin = Unprogrammed(fuses, 15) ? reset : 0;
+        return [new(0x38, 0, (byte)(clockPins | resetPin), 0)];
+    }
+
+    /// <summary>ATtiny25/45/85: RESET on PB5, XTAL1/CLKI on PB3, XTAL2 on PB4.</summary>
+    public static FusePinSet[] Attiny85FusePins(int fuses) => AttinyFusePins(fuses, 0x08, 0x10, 0x20, 0x10);
+
+    /// <summary>ATtiny24/44/84: RESET on PB3, XTAL1/CLKI on PB0, XTAL2 on PB1.</summary>
+    public static FusePinSet[] AttinyX4FusePins(int fuses) => AttinyFusePins(fuses, 0x01, 0x02, 0x08, 0x04);
+
+    /// <summary>
+    /// ATtiny13A: RESET on PB5 with RSTDISBL (high fuse bit 0) unprogrammed, by its override table (Table 10-4, which
+    /// has no entry for CLKI on PB3: an external clock leaves the port alone).
+    /// </summary>
+    public static FusePinSet[] Attiny13FusePins(int fuses) => [new(0x38, 0, (byte)(Unprogrammed(fuses, 8) ? 0x20 : 0), 0)];
+
     public static readonly SelfProgrammingConfig Atmega328PConfig = new SelfProgrammingConfig
     {
         SpmReadyInterrupt = 0x32,
@@ -169,6 +213,7 @@ public class SelfProgrammingPeripheral
         RstdisblBit = 8 + 7,
         // MCUCR bit 6 BODS, bit 5 BODSE ("only available for picoPower devices ATmega48PA/88PA/168PA/328P")
         BodControl = 0x55, Bods = 0x40, Bodse = 0x20,
+        FusePins = Atmega328PFusePins,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
@@ -220,6 +265,7 @@ public class SelfProgrammingPeripheral
         RstdisblBit = 8 + 7,
         // MCUCR bit 7 BODS, bit 2 BODSE (implemented from ATtiny25 revision E, ATtiny45 D, ATtiny85 C, ATtiny24 E,
         // ATtiny44 D and ATtiny84 B on; earlier revisions read zero there)
+        FusePins = Attiny85FusePins,
         BodControl = 0x55, Bods = 0x80, Bodse = 0x04,
         // The PLL clock (0001) multiplies the RC oscillator; 0011 is the same oscillator in ATtiny15 mode
         CalibratedOscillator = low => (low & 0x0f) is 1 or 2 or 3,
@@ -252,6 +298,7 @@ public class SelfProgrammingPeripheral
         // An external clock and the three internal oscillators: "6 CK" from power-down for every one
         StartUpCycles = (_, _) => 6,
         ResetTimeOut = Attiny13ResetTimeOut,
+        FusePins = Attiny13FusePins,
         RstdisblBit = 8 + 0,
         // BODCR (I/O 0x30): bit 1 BODS, bit 0 BODSE
         BodControl = 0x50, Bods = 0x02, Bodse = 0x01,
@@ -301,6 +348,7 @@ public class SelfProgrammingPeripheral
         RstdisblBit = 8 + 7,
         // MCUCR bit 7 BODS, bit 2 BODSE (implemented from ATtiny25 revision E, ATtiny45 D, ATtiny85 C, ATtiny24 E,
         // ATtiny44 D and ATtiny84 B on; earlier revisions read zero there)
+        FusePins = AttinyX4FusePins,
         BodControl = 0x55, Bods = 0x80, Bodse = 0x04,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x51,
@@ -660,6 +708,21 @@ public class SelfProgrammingPeripheral
         return pc >= BootStart ? !vectorsInBoot && (LockBits & 0x20) == 0 : vectorsInBoot && (LockBits & 0x08) == 0;
     }
 
+    // The pins the fuses take: the bits that read 0 masked in PINx, DDRx and PORTx (PINx = PORTx - 2, DDRx = PORTx - 1 on
+    // every chip here), the rest handed to the port. The ports are mounted before this peripheral.
+    private void ApplyFusePins()
+    {
+        if (_config.FusePins == null) return;
+        foreach (var set in _config.FusePins(Fuses))
+        {
+            var mmio = _cpu.Mmio;
+            mmio.SetTakenBits((ushort)(set.Port - 2), set.ReadZero);
+            mmio.SetTakenBits((ushort)(set.Port - 1), set.ReadZero);
+            mmio.SetTakenBits(set.Port, set.ReadZero);
+            if (_cpu.GpioByPort.TryGetValue(set.Port, out var port)) port.TakePins(set.Disconnected, set.ClockOut);
+        }
+    }
+
     // The watchdog oscillator the delay is timed from, at the frequency the watchdog model uses
     const uint WatchdogOscillatorHz = 128_000;
 
@@ -683,6 +746,7 @@ public class SelfProgrammingPeripheral
         if (_cpu._watchdog != null && (changed >> _config.WdtonBit & 1) != 0)
             _cpu._watchdog.AlwaysOn = Programmed(_config.WdtonBit);
         UpdateResetDelay();
+        ApplyFusePins();
     }
 
     // What CKSEL and SUT in the low fuse decide beyond the frequency, which the board gives
@@ -910,6 +974,11 @@ public class SelfProgrammingConfig
     public Func<byte, bool, (int Ck, int Wdt)>? ResetTimeOut { get; set; }
     /// <summary>Position of RSTDISBL in the fuse word, -1 on a part without it.</summary>
     public int RstdisblBit { get; set; } = -1;
+    /// <summary>
+    /// The port pins the fuses take, from the fuse word (low fuse in bits 7:0, high in 15:8, extended in 23:16): an
+    /// entry for every port the chip's fuses can touch, whatever they hold now. Null leaves the ports alone.
+    /// </summary>
+    public Func<int, FusePinSet[]>? FusePins { get; set; }
     /// <summary>Data address of the register with BODS and BODSE (MCUCR, or BODCR on the ATtiny13A); 0 on a part without BOD disable.</summary>
     public ushort BodControl { get; set; }
     /// <summary>The BODS bit of <see cref="BodControl"/>.</summary>
@@ -927,3 +996,11 @@ public class SelfProgrammingConfig
     /// <summary>Position of SELFPRGEN in the fuse word, used on parts without a boot section (extended fuse bit 0 on the ATtiny85).</summary>
     public int SelfprgenBit { get; set; } = 16;
 }
+
+/// <summary>
+/// The pins of one port that the fuses take: <see cref="ReadZero"/> read 0 in PINx, DDRx and PORTx and ignore writes (the
+/// megas' clock and RESET pins); <see cref="Disconnected"/> are not driven and read 0 in PINx while DDRx and PORTx keep
+/// what is written (the ATtinies'); <see cref="ClockOut"/> is the clock output.
+/// </summary>
+/// <param name="Port">Data address of PORTx.</param>
+public readonly record struct FusePinSet(ushort Port, byte ReadZero, byte Disconnected, byte ClockOut);

@@ -62,8 +62,35 @@ public unsafe class MmioController
     public void SetImplementedBits(ushort address, byte bits)
     {
         EnsureHookCapacity(address);
-        _writeHookChains[address].Reserved = (byte)~bits;
-        if (address < Data.Length) Data[address] &= bits;
+        _writeHookChains[address].Absent = (byte)~bits;
+        UpdateReserved(address);
+    }
+
+    /// <summary>
+    /// Declares the bits of the register at <paramref name="address"/> that the fuses take from it for now (a port pin
+    /// that is the RESET or a clock pin): they read as zero and ignore writes as the bits it does not have do, on top
+    /// of <see cref="SetImplementedBits"/>, whichever is called first. 0 gives them back.
+    /// </summary>
+    public void SetTakenBits(ushort address, byte bits)
+    {
+        EnsureHookCapacity(address);
+        _writeHookChains[address].Taken = bits;
+        UpdateReserved(address);
+    }
+
+    /// <summary>The bits of the register at <paramref name="address"/> that exist and are not taken.</summary>
+    public byte ImplementedBits(ushort address) =>
+        address < _writeHookChains.Length ? (byte)~_writeHookChains[address].Reserved : (byte)0xff;
+
+    /// <summary>Raised with the address whose implemented or taken bits changed.</summary>
+    public event Action<ushort>? ImplementedBitsChanged;
+
+    private void UpdateReserved(ushort address)
+    {
+        ref var chain = ref _writeHookChains[address];
+        chain.Reserved = (byte)(chain.Absent | chain.Taken);
+        if (address < Data.Length) Data[address] &= (byte)~chain.Reserved;
+        ImplementedBitsChanged?.Invoke(address);
     }
 
     // Raises _hookLimit to cover address, growing both tables first when it lies beyond them.
@@ -141,6 +168,9 @@ internal struct WriteHookChain
 {
     public Func<byte, byte, ushort, byte, bool>? H0, H1, H2, H3;
     public int Count;
-    // Kept here, beside the hooks, so a write loads it from a line it touches anyway
+    // Kept here, beside the hooks, so a write loads it from a line it touches anyway: Absent | Taken
     public byte Reserved;
+    // The bits the register does not have, and those the fuses take for now
+    public byte Absent;
+    public byte Taken;
 }

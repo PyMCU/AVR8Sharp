@@ -259,6 +259,12 @@ public class GpioPort
 	private byte _lastDdr = 0;
 	private byte _lastPin = 0;
 	private readonly Action<bool>?[] _inputListeners = new Action<bool>?[8];
+	// The pins PINx shows: those the chip has and the fuses leave to the port
+	private byte _pinMask = 0xff;
+	// Pins the fuses take from the port without clearing DDRxn and PORTxn (an ATtiny's RESET and clock pins):
+	// not driven, and PINxn reads 0. And the pin of the clock output, an output the port does not drive.
+	private byte _disconnected;
+	private byte _clockOut;
 	private readonly int _didrMask;
 	// PUD of MCUCR for this port, and the PORTx address, read on every pin update
 	private readonly int _pullUpDisable;
@@ -402,6 +408,31 @@ public class GpioPort
 		if (pinIo is >= 0 and < 0x20) _skipPinOpcode = (ushort)(0x9900 | (pinIo << 3));
 
 		cpu.OnPeripheralReset += ResetState;
+		_pinMask = cpu.Mmio.ImplementedBits (portConfig.PIN);
+		cpu.Mmio.ImplementedBitsChanged += address => {
+			if (address == _portConfig.PIN) UpdatePinMask ();
+		};
+	}
+
+	private void UpdatePinMask ()
+	{
+		_pinMask = (byte)(_cpu.Mmio.ImplementedBits (_portConfig.PIN) & ~_disconnected);
+		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
+	}
+
+	/// <summary>
+	/// The pins the fuses take from the port while their registers keep what is written: <paramref name="disconnected"/>
+	/// are not driven and read 0 in PINx; <paramref name="clockOut"/> is the clock output, an output whose level the
+	/// port does not set (see <see cref="SelfProgrammingPeripheral"/>).
+	/// </summary>
+	internal void TakePins (byte disconnected, byte clockOut)
+	{
+		var changed = (byte)(_disconnected | _clockOut | disconnected | clockOut);
+		_disconnected = disconnected;
+		_clockOut = clockOut;
+		_altValue &= (byte)~clockOut;
+		_pinMask = (byte)(_cpu.Mmio.ImplementedBits (_portConfig.PIN) & ~disconnected);
+		OverridePins (changed, (byte)(disconnected | clockOut), clockOut, clockOut);
 	}
 
 	/// <summary>
@@ -417,12 +448,15 @@ public class GpioPort
 		_overrideValue = 0;
 		_modulatorOc = _modulatorEnabled = 0;
 		_altDdrMask = _altDdrValue = _altValueMask = _altValue = 0;
+		// The fuses keep their pins through a reset: "It will also be output during reset"
+		_altDdrMask = (byte)(_disconnected | _clockOut);
+		_altDdrValue = _altValueMask = _clockOut;
 		foreach (var external in _externalInts) {
 			if (external != null) external.Constant = false;
 		}
 		WriteGpio (0, 0);
 		// Not through UpdatePinRegister: the pins take their reset level, no edge reaches the peripherals
-		_lastPin = _cpu.Mmio.Data[_portConfig.PIN] = (byte)(_pinValue & _driven);
+		_lastPin = _cpu.Mmio.Data[_portConfig.PIN] = (byte)(_pinValue & _driven & _pinMask);
 		_syncFrom = 0;
 		_pinChangeScheduled = false;
 		_pinChangeDue = 0;
@@ -917,6 +951,7 @@ public class GpioPort
 		var released = OpenCollector & ddr & _lastValue;
 		var outside = (_pinValue & _driven) | ~_driven;
 		var newPin = (byte)(((((_pinValue & _driven) | pulled) & ~ddr) | (_lastValue & ddr & ~released) | (outside & released)) & ~DisabledInputs ());
+		newPin &= _pinMask;
 		_cpu.Mmio.Data[_portConfig.PIN] = newPin;
 		var lastPin = _lastPin;
 		if (lastPin == newPin) return;

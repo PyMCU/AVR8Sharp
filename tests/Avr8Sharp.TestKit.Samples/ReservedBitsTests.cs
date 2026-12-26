@@ -13,7 +13,15 @@ public class ReservedBitsTests
 {
     private static IEnumerable<TestCaseData> Chips()
     {
-        yield return new TestCaseData((Func<AvrTestSimulation>)(() => new ArduinoUnoSimulation()), ReservedBits.ATmega328P).SetName("ATmega328P");
+        // With the calibrated RC oscillator and RSTDISBL programmed, so that PB6, PB7 and PC6 are I/O pins: the fuses
+        // that take them are tested in FusePinsTests
+        yield return new TestCaseData((Func<AvrTestSimulation>)(() =>
+        {
+            var uno = new ArduinoUnoSimulation();
+            uno.SelfProgramming.LowFuse = 0xE2;
+            uno.SelfProgramming.HighFuse = 0x5E;
+            return uno;
+        }), ReservedBits.ATmega328P).SetName("ATmega328P");
         yield return new TestCaseData((Func<AvrTestSimulation>)(() => new ArduinoMegaSimulation()), ReservedBits.ATmega2560).SetName("ATmega2560");
         yield return new TestCaseData((Func<AvrTestSimulation>)(() => new ATtiny85Simulation()), ReservedBits.ATtiny85).SetName("ATtiny85");
         yield return new TestCaseData((Func<AvrTestSimulation>)(() => ATtinyX4Simulation.ATtiny84()), ReservedBits.ATtiny84).SetName("ATtiny84");
@@ -86,7 +94,8 @@ public class ReservedBitsTests
             nop
             in r24, 0x06        ; PINC
         ");
-        Assert.That(r, Is.EqualTo(new byte[] { 0x06, 0x10, 0x03, 0x0F, 0x07, 0x7F, 0x7F, 0x7F }));
+        // PC6 is the reset pin with the Uno's fuses: "If PC6 is used as a reset pin, DDC6, PORTC6 and PINC6 will all read 0"
+        Assert.That(r, Is.EqualTo(new byte[] { 0x06, 0x10, 0x03, 0x0F, 0x07, 0x7F, 0x3F, 0x3F }));
     }
 
     [Test]
@@ -139,7 +148,8 @@ public class ReservedBitsTests
             nop
             in r24, 0x16        ; PINB
         ");
-        Assert.That(r, Is.EqualTo(new byte[] { 0x60, 0x3F, 0x7E, 0x03, 0x0F, 0x3F, 0x3F, 0x3F }));
+        // PB5 is RESET: "output driver and digital input are deactivated", so PINB5 reads 0
+        Assert.That(r, Is.EqualTo(new byte[] { 0x60, 0x3F, 0x7E, 0x03, 0x0F, 0x3F, 0x3F, 0x1F }));
     }
 
     [Test]
@@ -166,7 +176,8 @@ public class ReservedBitsTests
         ");
         Assert.That(r[0..3], Is.EqualTo(new byte[] { 0x70, 0x0F, 0x07 }));
         Assert.That(r[3] & ~0xC0, Is.Zero, "TCCR1C");
-        Assert.That(r[4..], Is.EqualTo(new byte[] { 0x01, 0x0F, 0x0F, 0x0F }));
+        // PB3 is RESET: "output driver and digital input are deactivated", so PINB3 reads 0
+        Assert.That(r[4..], Is.EqualTo(new byte[] { 0x01, 0x0F, 0x0F, 0x07 }));
     }
 
     [Test]
@@ -205,6 +216,7 @@ public class ReservedBitsTests
             nop
             in r24, 0x16        ; PINB
         ");
-        Assert.That(r, Is.EqualTo(new byte[] { 0x40, 0x60, 0x3F, 0x0E, 0x3F, 0x3F, 0x3F, 0x3F }));
+        // PB5 is RESET (Table 10-4): PINB5 reads 0
+        Assert.That(r, Is.EqualTo(new byte[] { 0x40, 0x60, 0x3F, 0x0E, 0x3F, 0x3F, 0x3F, 0x1F }));
     }
 }
