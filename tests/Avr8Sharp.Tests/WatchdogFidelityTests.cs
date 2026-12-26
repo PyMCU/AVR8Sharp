@@ -174,6 +174,30 @@ public class WatchdogFidelity : AvrTestBase
 		Assert.That (Cpu.Pc, Is.Zero);
 	}
 
+	[Test (Description = "ATmega328P 11.9.2 WDTCSR, WDCE: \"Once written to one, hardware will clear WDCE after four clock cycles\": it reads one while the window is open, and the window takes a write for four cycles as before")]
+	public void WdceReadsOneForItsFourCycles ()
+	{
+		Create ();
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		var written = Cpu.ReadData (WDTCSR);
+		PassCycles (3);
+		var lastCycle = Cpu.ReadData (WDTCSR);
+		PassCycles (1);
+		var cleared = Cpu.ReadData (WDTCSR);
+		Cpu.WriteData (WDTCSR, 0);
+		Assert.Multiple (() => {
+			Assert.That (written, Is.EqualTo (WDCE | WDE));
+			Assert.That (lastCycle, Is.EqualTo (WDCE | WDE));
+			Assert.That (cleared, Is.EqualTo (WDE), "cleared four cycles after the write");
+			Assert.That (Cpu.ReadData (WDTCSR), Is.EqualTo (WDE), "the window is closed: WDE stays set");
+		});
+
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		PassCycles (3);
+		Cpu.WriteData (WDTCSR, WDP2);
+		Assert.That (Cpu.ReadData (WDTCSR) & ~WDCE, Is.EqualTo (WDP2), "three cycles on, the window still takes the write");
+	}
+
 	[Test (Description = "Safety level 1: WDE is set without the timed sequence, the prescaler still needs it")]
 	public void WdeSetsWithoutTimedSequence ()
 	{

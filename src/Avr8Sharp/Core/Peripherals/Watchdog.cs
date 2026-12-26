@@ -88,6 +88,8 @@ public class WatchdogPeripheral
 
     private readonly InterruptConfig _watchdog;
     private readonly Action _checkWatchdogAction;
+    private readonly Action _closeWindowAction;
+    private ClockEventHandle _closeWindowEvent;
     private ClockEventHandle _checkWatchdogEvent;
 
     /// <summary>
@@ -155,6 +157,7 @@ public class WatchdogPeripheral
 
         _cpu.OnWatchdogReset = ResetWatchdog;
         _checkWatchdogAction = CheckWatchdog;
+        _closeWindowAction = () => _cpu.Mmio.Data[config.WDTCSR] &= ~WDTCSR_WDCE & 0xff;
         _clock.FrequencyChanged += RescaleTimeout;
 
         // MCUSR is owned here because the watchdog is the peripheral that reports reset causes.
@@ -208,8 +211,14 @@ public class WatchdogPeripheral
             {
                 value = (byte)((value & ~WDTCSR_PROTECT_MASK) | (oldValue & WDTCSR_PROTECT_MASK) | (value & WDTCSR_WDE));
             }
-            if (opensWindow) _changeEnabledCycles = _cpu.Cycles + 4;
-            value &= ~WDTCSR_WDCE & 0xff;
+            if (opensWindow)
+            {
+                _changeEnabledCycles = _cpu.Cycles + 4;
+                _cpu.CancelClockEvent(_closeWindowEvent);
+                _closeWindowEvent = _cpu.ScheduleClockEvent(_closeWindowAction, 4);
+            }
+            // "Once written to one, hardware will clear this bit after four clock cycles": it reads one while the window is open
+            value = (byte)(_cpu.Cycles < _changeEnabledCycles ? value | WDTCSR_WDCE : value & ~WDTCSR_WDCE);
             if ((_cpu.Mmio.Data[config.MCUSR] & MCUSR_WDRF) != 0) value |= WDTCSR_WDE;
             if (_alwaysOn) value = (byte)((value | WDTCSR_WDE) & ~WDTCSR_WDIE);
 
