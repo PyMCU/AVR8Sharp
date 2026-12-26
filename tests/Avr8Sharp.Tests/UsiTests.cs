@@ -66,8 +66,9 @@ public class Usi : AvrTestBase
     [Test(Description = "Two-wire mode: USISIF is set when start condition (SCL=1, SDA=0) is detected")]
     public void TwoWire_StartCondition()
     {
-        // Enable two-wire mode
+        // Enable two-wire mode; SDA follows USIDR bit 7 as well as PORTB, so release it there
         Cpu.WriteData((ushort)USICR, (byte)USIWM1);
+        Cpu.WriteData((ushort)USIDR, 0xff);
 
         // Configure SCL and SDA as outputs so WriteGpio sees the values
         Cpu.WriteData((ushort)DDRB, (byte)((1 << CLOCK_PIN) | (1 << DATA_PIN)));
@@ -94,6 +95,7 @@ public class Usi : AvrTestBase
     public void TwoWire_StopCondition()
     {
         Cpu.WriteData((ushort)USICR, (byte)USIWM1);
+        Cpu.WriteData((ushort)USIDR, 0xff);
         Cpu.WriteData((ushort)DDRB, (byte)((1 << CLOCK_PIN) | (1 << DATA_PIN)));
 
         // Start with SCL=1, SDA=0 (after a data bit)
@@ -120,6 +122,7 @@ public class Usi : AvrTestBase
     public void TwoWire_StartCondition_FiresOnlyOnEdge()
     {
         Cpu.WriteData((ushort)USICR, (byte)USIWM1);
+        Cpu.WriteData((ushort)USIDR, 0xff);
         Cpu.WriteData((ushort)DDRB, (byte)((1 << CLOCK_PIN) | (1 << DATA_PIN)));
 
         Cpu.WriteData((ushort)PORTB, (byte)((1 << CLOCK_PIN) | (1 << DATA_PIN)));

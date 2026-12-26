@@ -59,6 +59,13 @@ public class AvrBuilder (AvrRunner @base, int flashSize = 0x8000)
 		usi = new UsiPeripheral (@base.Cpu, portObj, portPin, dataPin, clockPin);
 		return this;
 	}
+
+	/// <summary>Adds the USI of <paramref name="config"/>; its port must exist. Give Timer/Counter0 for its compare match clock.</summary>
+	public AvrBuilder AddUsi(UsiConfig config, out UsiPeripheral usi, TimerPeripheral? timer0 = null)
+	{
+		usi = new UsiPeripheral (@base.Cpu, config, timer0);
+		return this;
+	}
 	
 	public AvrBuilder AddSpi(SpiConfig config, out SpiPeripheral spi)
 	{
