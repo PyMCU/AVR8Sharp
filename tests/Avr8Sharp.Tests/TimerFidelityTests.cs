@@ -718,4 +718,75 @@ public class TimerFidelity : AvrTestBase
 		}
 		Assert.That (max, Is.EqualTo (10));
 	}
+
+	[Test (Description = "15.7.4: \"When the counter reaches TOP, it changes the count direction\"; 15.5.3: \"do not write the " +
+	                     "TCNT0 value equal to BOTTOM when the counter is downcounting\", which assumes a write leaves the counter " +
+	                     "counting down. A TCNT0 write while counting down does not turn the counter round")]
+	public void PhaseCorrectTcnt0WriteKeepsCountingDown ()
+	{
+		Cpu.WriteData (TCCR0A, WGM00); // mode 1: phase correct, TOP = 0xFF
+		Cpu.WriteData (TCCR0B, CS00);
+		while (Cpu.ReadData (TCNT0) != 0xff) RunTo (Cpu.Cycles + 1);
+		RunTo (Cpu.Cycles + 2);
+		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (0xfd), "counting down from TOP");
+		Cpu.WriteData (TCNT0, 100);
+		RunTo (Cpu.Cycles + 2);        // the write lands at the end of its cycle; the next timer clock counts from 100
+		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (99), "still counting down");
+	}
+
+	[Test (Description = "16.9.4 and 16.7.3: as for Timer/Counter0, a TCNT1 write while counting down leaves the direction")]
+	public void PhaseCorrectTcnt1WriteKeepsCountingDown ()
+	{
+		Cpu.WriteData (TCCR1A, WGM10); // mode 1: phase correct 8-bit, TOP = 0x00FF
+		Cpu.WriteData (TCCR1B, CS10);
+		while (ReadTcnt1 () != 0xff) RunTo (Cpu.Cycles + 1);
+		RunTo (Cpu.Cycles + 2);
+		Assert.That (ReadTcnt1 (), Is.EqualTo (0xfd), "counting down from TOP");
+		Cpu.WriteData (TCNT1H, 0);
+		Cpu.WriteData (TCNT1, 100);
+		RunTo (Cpu.Cycles + 2);
+		Assert.That (ReadTcnt1 (), Is.EqualTo (99), "still counting down");
+	}
+
+	[Test (Description = "A TCNT0 write of BOTTOM while counting down turns the counter up, as an ATmega328P does in mode 9 " +
+	                     "(TCNT1 = 0 written, then read 1, 3, 5, 3)")]
+	public void PhaseCorrectTcntWriteOfBottomCountsUp ()
+	{
+		Cpu.WriteData (TCCR0A, WGM00);
+		Cpu.WriteData (TCCR0B, CS00);
+		while (Cpu.ReadData (TCNT0) != 0xff) RunTo (Cpu.Cycles + 1);
+		RunTo (Cpu.Cycles + 2);
+		Cpu.WriteData (TCNT0, 0);
+		RunTo (Cpu.Cycles + 3);
+		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (2));
+	}
+
+	[Test (Description = "A TCNT0 write of the fixed TOP while counting up turns the counter down, as when it arrives at TOP " +
+	                     "by counting: no compare match makes a fixed TOP, so the write blocks nothing there")]
+	public void PhaseCorrectTcntWriteOfFixedTopCountsDown ()
+	{
+		Cpu.WriteData (TCCR0A, WGM00);
+		Cpu.WriteData (TCCR0B, CS00);
+		RunTo (Cpu.Cycles + 20);
+		Cpu.WriteData (TCNT0, 0xff);
+		RunTo (Cpu.Cycles + 3);
+		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (0xfd));
+	}
+
+	[Test (Description = "16.7.3: \"Do not write the TCNT1 equal to TOP in PWM modes with variable TOP values. The compare match " +
+	                     "for the TOP will be ignored and the counter will continue to 0xFFFF.\" In phase correct mode 11 the " +
+	                     "written TOP is passed going up")]
+	public void PhaseCorrectTcntWriteOfVariableTopRunsOn ()
+	{
+		Cpu.WriteData (TCCR1B, WGM12);                  // CTC first, where OCR1A is written directly
+		Cpu.WriteData (OCR1AH, 0);
+		Cpu.WriteData (OCR1AL, 100);
+		Cpu.WriteData (TCCR1A, WGM11 | WGM10);
+		Cpu.WriteData (TCCR1B, WGM13 | CS10);           // mode 11, TOP = OCR1A = 100
+		RunTo (Cpu.Cycles + 20);
+		Cpu.WriteData (TCNT1H, 0);
+		Cpu.WriteData (TCNT1, 100);
+		RunTo (Cpu.Cycles + 3);
+		Assert.That (ReadTcnt1 (), Is.EqualTo (102));
+	}
 }

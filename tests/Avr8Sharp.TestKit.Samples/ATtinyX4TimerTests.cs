@@ -142,6 +142,22 @@ public class ATtinyX4TimerTests
         }
         Assert.That(max, Is.EqualTo(10));
     }
+
+    [Test(Description = "ATtiny84: a TCNT1 write while counting down in phase correct PWM leaves the direction (12.6.3: " +
+                        "\"do not write the TCNT1 value equal to BOTTOM when the counter is downcounting\")")]
+    public void PhaseCorrectTcnt1WriteKeepsCountingDown()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        tiny.Cpu.WriteData(0x4F, 0x01);         // mode 1: phase correct 8-bit
+        tiny.Cpu.WriteData(0x4E, 0x01);
+        while (Read16(tiny, TCNT1L) != 0xff) tiny.RunCycles(1);
+        tiny.RunCycles(2);
+        Assert.That(Read16(tiny, TCNT1L), Is.EqualTo(0xfd), "counting down from TOP");
+        tiny.Cpu.WriteData(TCNT1H, 0);
+        tiny.Cpu.WriteData(TCNT1L, 100);
+        tiny.RunCycles(2);
+        Assert.That(Read16(tiny, TCNT1L), Is.EqualTo(99));
+    }
 }
 
 /// <summary>

@@ -1177,7 +1177,7 @@ public class TimerPeripheral
         _tcntNext = (ushort)((_highByteTemp << 8) | value);
         if (_config.Bits == 16) _cpu.Mmio.Data[_config.TCNT + 1] = _highByteTemp;
         _tcntWritten = _tcntNext;
-        _countingUp = true;
+        _countingUp = WrittenCountsUp(_tcntNext);
         _tcntUpdated = true;
         _cpu.CancelClockEvent(_countEvent);
         _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
@@ -1187,6 +1187,24 @@ public class TimerPeripheral
         }
     }
     
+    /// <summary>
+    /// The count direction after a CPU write of TCNTn. The single-slope modes only count up. In the dual-slope modes a
+    /// write leaves the direction as it was: "do not write the TCNTn value equal to BOTTOM when the counter is
+    /// downcounting" only means something if a write does not turn it round. Written to BOTTOM the counter counts up
+    /// from there, as it does on an ATmega328P in mode 9 (TCNT1 = 0 written, then read 1, 3, 5, 3 two cycles apart
+    /// with OCR1A = 5). Written to a variable TOP it counts up too: "Do not write the TCNTn equal to TOP in PWM modes
+    /// with variable TOP values. The compare match for the TOP will be ignored and the counter will continue to
+    /// 0xFFFF" (16-bit timers, Using the Output Compare Unit), the write blocking the match of the next timer clock.
+    /// Written to a fixed TOP, which no compare match makes, it counts down from there, as when it arrives by counting.
+    /// </summary>
+    private bool WrittenCountsUp(int value)
+    {
+        if (_timerMode != TimerMode.PWMPhaseCorrect && _timerMode != TimerMode.PWMPhaseFrequencyCorrect) return true;
+        if (value == 0) return true;
+        if (value == _cachedTop) return _topValue is TOP_OCRA or TOP_ICR;
+        return _countingUp;
+    }
+
     private bool WriteOcra(byte value, byte _, ushort __, byte ___)
     {
         if (Frozen) return true;
@@ -1440,6 +1458,10 @@ public class TimerPeripheral
         {
             _tcnt = _tcntNext;
             _tcntUpdated = false;
+            // A counter written to its update point takes the buffered OCRnx there, as one that counts to it does. This
+            // rests on a measurement, not on the text, which ties the update to TOP or BOTTOM on a timer clock: an
+            // ATmega328P in mode 9 with OCR1A = 8, OCR1AL = 5 written into the buffer, then TCNT1L = 0, read 1, 3, 5, 3
+            // two cycles apart, turning at the 5 the write of BOTTOM had loaded. The other buffered modes share the logic
             if (_tcnt == 0 && _ocrUpdateMode == OcrUpdateMode.Bottom ||
                 _tcnt == _cachedTop && _ocrUpdateMode == OcrUpdateMode.Top)
             {

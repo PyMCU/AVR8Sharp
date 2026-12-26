@@ -95,7 +95,9 @@ public class TimerPhaseCorrectSymmetry : AvrTestBase
 	{
 		Start (inverted, 0x40);
 		RunToTop ();
-		// Past BOTTOM, counting up below OCR0A: the level of the down-counting match
+		// Past BOTTOM, counting up below OCR0A: the level of the down-counting match. The write does not turn the
+		// counter round, so 0x10 is waited for on the way up
+		while (Cpu.ReadData (TCNT0) != 0) Step ();
 		while (Cpu.ReadData (TCNT0) != 0x10) Step ();
 		Assert.That (Oc0a, Is.EqualTo (!inverted));
 		Cpu.WriteData (TCNT0, 0x80);
