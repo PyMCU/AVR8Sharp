@@ -563,4 +563,31 @@ public class Attiny84CpuCoreAndInterruptTests
             Assert.That(cpu.ReadData(0x5A) & 0x30, Is.EqualTo(flag), "enabled: its group's flag only");
         });
     }
+
+    [Test(Description = "22 note 3 / 5.4: \"unlike most other AVRs, the CBI and SBI instructions will only operation the specified bit, and can therefore be " +
+                        "used on registers containing such Status Flags\": SBI of ACIE leaves ACI set, SBI of TOV1 clears TOV1 and leaves OCF1A")]
+    public void SbiActsOnTheSpecifiedFlagOnly()
+    {
+        var sim = ATtinyX4Simulation.ATtiny84();
+        var cpu = sim.Cpu;
+        sim.Comparator.Ain0Volts = 1;
+        sim.Comparator.Ain1Volts = 2;
+        cpu.WriteData(0x4A, 10);                    // OCR1A
+        cpu.WriteData(0x4E, 0x01);                  // Timer1 clk/1, normal mode
+        sim.Comparator.Ain0Volts = 3;
+        sim.Comparator.Update();
+        sim.WithAsm("loop: rjmp loop");
+        sim.RunCycles(0x10000 + 20);                // TOV1 and OCF1A both set
+        sim.WithAsm("sbi 0x08, 3\nsbi 0x0B, 0\nin r17, 0x08\nin r18, 0x0B\nbreak");
+        sim.Cpu.Pc = 0;
+        var before = (cpu.ReadData(0x28), cpu.ReadData(0x2B));
+        sim.RunToBreak();
+        Assert.Multiple(() =>
+        {
+            Assert.That(before.Item1 & 0x10, Is.EqualTo(0x10), "ACI set before");
+            Assert.That(before.Item2 & 0x03, Is.EqualTo(0x03), "TOV1 and OCF1A set before");
+            Assert.That(R(sim, 17) & 0x18, Is.EqualTo(0x18), "ACIE set, ACI kept");
+            Assert.That(R(sim, 18) & 0x03, Is.EqualTo(0x02), "TOV1 cleared, OCF1A kept");
+        });
+    }
 }
