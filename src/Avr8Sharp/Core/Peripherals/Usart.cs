@@ -190,6 +190,7 @@ public class UsartPeripheral
     private ulong _txFrameEnd;
     private bool _txBufferFull;
     private ushort _txBuffer; // the byte written to UDR, with TXB8 as it was at the write in bit 8
+    private ushort _txShift; // the frame in the transmit shift register
     private byte _spiRxByte;
     private readonly Action _rxCompleteAction;
     private ushort _incomingRxBuffer;
@@ -232,6 +233,7 @@ public class UsartPeripheral
     private int _shiftSetUp;
     private int _shiftSampled;
     private bool _sampleRxd;
+    private readonly Func<byte, byte, ushort, byte, bool> _xckDdrWrite;
 
     public Action<byte>? OnByteTransmit { get; set; } = null;
     public Action<string>? OnLineTransmit { get; set; } = null;
@@ -407,6 +409,11 @@ public class UsartPeripheral
         _rxSampleAction = RxSample;
         _xckEdgeAction = XckEdge;
         _xckPinAction = XckPinEdge;
+        _xckDdrWrite = (value, oldValue, _, mask) =>
+        {
+            if (((value ^ oldValue) & mask & (1 << _config.XckPin)) != 0) ClockSourceChanged();
+            return false;
+        };
 
         _rxCompleteAction = () =>
         {
@@ -483,11 +490,17 @@ public class UsartPeripheral
             return true;
         });
 
-        cpu.Mmio.RegisterWrite(_config.UCSRC, (value, _, _, _) =>
+        cpu.Mmio.RegisterWrite(_config.UCSRC, (value, oldValue, _, _) =>
         {
             _cpu.Mmio.Data[_config.UCSRC] = value;
             UpdateCalculatedValues();
             UpdateXck();
+            if (((value ^ oldValue) & UCSRC_UMSEL_MASK) != 0)
+            {
+                // A frame half received in the old mode is dropped: the new one recovers bits its own way
+                StopRxdFrame();
+                ClockSourceChanged();
+            }
             OnConfigurationChange?.Invoke();
             return true;
         });
@@ -567,27 +580,46 @@ public class UsartPeripheral
     {
         _txShiftBusy = true;
         _txBufferFull = false;
+        _txShift = _txBuffer;
+        ClockShift(start, true);
+    }
+
+    // Puts the frame of the shift register on its clock source: edges on XCK for a slave, the baud rate generator otherwise
+    private void ClockShift(ulong start, bool announce)
+    {
         _txFrameEnd = start + (ulong)_cachedCyclesPerChar;
         var xck = _xckPort != null && (SyncMode || MasterSpiMode);
         // "The Data Direction Register for the XCKn pin (DDR_XCKn) controls whether the clock source is internal
         // (Master mode) or external (Slave mode)" (Clock Generation): a slave's frame waits for edges on XCK
         if (xck && !_xckPort!.IsDdrOutput(_config.XckPin))
         {
-            StartFrame(_txBuffer);
-            LoadShift(_txBuffer, true);
+            if (announce) StartFrame(_txShift);
+            LoadShift(_txShift, true);
             return;
         }
 
         _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, (int)((long)_txFrameEnd - (long)_clock.Cycles), _clock);
-        if (_txdDriven && !xck && _txdPort!.HasListeners) StartTxdFrame(start, _txBuffer);
-        StartFrame(_txBuffer);
-        // A master clocks XCK bit by bit while a host watches the port, or when MISO has to be sampled
+        if (_txdDriven && !xck && _txdPort!.HasListeners) StartTxdFrame(start, _txShift);
+        if (announce) StartFrame(_txShift);
+        // A master clocks XCK bit by bit while a host watches the port, or while its receiver needs the samples of RXD
         if (xck && (_xckPort!.HasListeners || (_txdPort?.HasListeners ?? false) || (_rxdPort?.HasListeners ?? false) ||
-                    (MasterSpiMode && OnSpiTransfer == null)))
+                    (RxEnable && (SyncMode || OnSpiTransfer == null))))
         {
-            LoadShift(_txBuffer, false);
+            LoadShift(_txShift, false);
             StartXck(start);
         }
+    }
+
+    // The datasheet does not say what becomes of a frame in the shift register when the mode or the direction of XCK
+    // changes ("be sure that there are no ongoing transmissions", USART Initialization). A frame waiting for edges on
+    // XCK goes out on the new clock source instead, so that the transmitter does not wait for good; a frame on the
+    // baud rate generator ends on it.
+    private void ClockSourceChanged()
+    {
+        if (!_shiftLoaded || !_shiftFromPin) return;
+        if (_xckPort != null && (SyncMode || MasterSpiMode) && !_xckPort.IsDdrOutput(_config.XckPin)) return;
+        _shiftLoaded = false;
+        ClockShift(_clock.Cycles, false);
     }
 
     private void StartFrame(ushort frame)
@@ -808,6 +840,8 @@ public class UsartPeripheral
             _xckPort = _cpu.GpioByPort.GetValueOrDefault(_config.XckPort);
             if (_xckPort == null) return;
             _xckPort.AddPeripheralInput(_config.XckPin, _xckPinAction);
+            // DDRx is the address below PORTx on these chips; the port's own hook has stored the value by now
+            _cpu.Mmio.RegisterWrite((ushort)(_config.XckPort - 1), _xckDdrWrite);
         }
         var pin = (byte)(1 << _config.XckPin);
         _cpu.CancelClockEvent(_xckEvent);

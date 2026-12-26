@@ -229,6 +229,25 @@ public class UsartClockPins : AvrTestBase
 		Assert.That (Cpu.ReadData (UDR0), Is.EqualTo (0x5A));
 	}
 
+	[Test (Description = "Master SPI mode transmitting only (RXEN clear, no handler, nothing listening): nothing to drive or sample, so one event per byte and XCK stays idle")]
+	public void MasterSpi_TransmitOnly_NotObserved_OneEventPerByte ()
+	{
+		Cpu.WriteData (DDRD, 1 << XCK);
+		Cpu.WriteData (UCSR0C, UMSEL_SPI);
+		Cpu.WriteData (UCSR0B, TXEN);
+		Cpu.WriteData (UBRR0L, 1);
+
+		Cpu.WriteData (UDR0, 0x5A);
+		var xckHigh = 0;
+		for (var i = 0; i < 31; i++) {
+			Run (1);
+			xckHigh |= Cpu.Mmio.Data[PIND] & (1 << XCK);
+		}
+		Assert.That (xckHigh, Is.Zero);
+		Run (1);
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC));
+	}
+
 	// ── Synchronous master ───────────────────────────────────────────────────
 
 	[TestCase (false, Description = "Synchronous master, UCPOL = 0: XCK idles low, TXD changes on the rising edge, a bit is 2 (UBRR + 1) cycles, TXC at the end of the stop bit")]
@@ -313,6 +332,25 @@ public class UsartClockPins : AvrTestBase
 		Assert.That (sent, Is.EqualTo (new byte[] { 0x00 }));
 	}
 
+	[Test (Description = "Synchronous master with RXEN and nothing listening to the port: its receiver still samples RXD driven by the host")]
+	public void SyncMaster_ReceivesWithoutAWatcher ()
+	{
+		Cpu.WriteData (DDRD, 1 << XCK);
+		Cpu.WriteData (UBRR0L, 1); // 4 cycles a bit, sampled in mid-bit on the falling edge
+		Cpu.WriteData (UCSR0C, UMSEL_SYNC | UCSZ_8BIT);
+		Cpu.WriteData (UCSR0B, TXEN | RXEN);
+		_portD.SetPinValue (RXD, true);
+		var start = Cpu.Cycles;
+		var wire = Frame (0x96, false);
+		for (var i = 0; i < wire.Length; i++) _portD.SetPinValue (RXD, wire[i] != 0, start + (ulong)(4 * i + 1));
+
+		Cpu.WriteData (UDR0, 0xFF);
+		Run (40);
+
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & (RXC | FE), Is.EqualTo (RXC));
+		Assert.That (Cpu.ReadData (UDR0), Is.EqualTo (0x96));
+	}
+
 	// ── Synchronous slave ────────────────────────────────────────────────────
 
 	[TestCase (false, Description = "Synchronous slave, UCPOL = 0: with XCK an input the frame waits for the clock, TXD changes on rising edges and RXD is sampled on falling ones")]
@@ -373,6 +411,81 @@ public class UsartClockPins : AvrTestBase
 		_usart.ClockGate.PowerReduced = false;
 		_portD.SetPinValue (XCK, true);
 		Assert.That (Txd, Is.False, "the start bit");
+	}
+
+	[Test (Description = "Synchronous slave: a frame waiting for XCK goes out on the baud rate generator when DDRD4 makes this USART the master, and the transmitter takes the next byte")]
+	public void SyncSlave_FrameGoesOutWhenXckBecomesAnOutput ()
+	{
+		Cpu.WriteData (UBRR0L, 1); // a frame of 10 bits in 40 cycles
+		Cpu.WriteData (UCSR0C, UMSEL_SYNC | UCSZ_8BIT);
+		Cpu.WriteData (UCSR0B, TXEN);
+		Cpu.WriteData (UDR0, 0x55);
+		Run (100);
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero, "waiting for the clock");
+
+		Cpu.WriteData (DDRD, 1 << XCK);
+		Run (39);
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero);
+		Run (1);
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC));
+
+		Cpu.WriteData (UDR0, 0x66);
+		Run (40);
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & (TXC | UDRE), Is.EqualTo (TXC | UDRE));
+	}
+
+	[Test (Description = "Synchronous slave: a frame waiting for XCK goes out when the firmware switches to asynchronous mode (Serial.begin), and so do the bytes after it")]
+	public void SyncSlave_FrameGoesOutInAsynchronousMode ()
+	{
+		var sent = new List<byte> ();
+		_usart.OnByteTransmit = sent.Add;
+		Cpu.WriteData (UCSR0C, UMSEL_SYNC | UCSZ_8BIT);
+		Cpu.WriteData (UCSR0B, TXEN);
+		Cpu.WriteData (UDR0, 0x55);
+		Run (100);
+
+		Cpu.WriteData (UBRR0L, 16);
+		Cpu.WriteData (UCSR0A, 0x02); // U2X
+		Cpu.WriteData (UCSR0C, UCSZ_8BIT);
+		Cpu.WriteData (UCSR0B, 0);
+		Cpu.WriteData (UCSR0B, TXEN);
+		Cpu.WriteData (UDR0, 0x41);
+		Run (2 * 10 * 17 * 8);
+
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & (TXC | UDRE), Is.EqualTo (TXC | UDRE));
+		Assert.That (sent, Is.EqualTo (new byte[] { 0x55, 0x41 }));
+	}
+
+	[Test (Description = "Synchronous slave: a frame half received when the firmware switches to asynchronous mode is dropped, and the asynchronous receiver takes the next one")]
+	public void SyncSlave_HalfFrameDroppedOnModeChange ()
+	{
+		_portD.SetPinValue (XCK, false);
+		_portD.SetPinValue (RXD, false);
+		Cpu.WriteData (UCSR0C, UMSEL_SYNC | UCSZ_8BIT);
+		Cpu.WriteData (UCSR0B, RXEN);
+		for (var i = 0; i < 4; i++) {
+			_portD.SetPinValue (XCK, true);
+			_portD.SetPinValue (XCK, false);
+		}
+		Assert.That (_usart.RxBusy, Is.True, "a start bit and three data bits in");
+
+		Cpu.WriteData (UCSR0C, UCSZ_8BIT);
+		Assert.Multiple (() => {
+			Assert.That (_usart.RxBusy, Is.False);
+			Assert.That (_usart.WriteByte (0x41, immediate: true), Is.True);
+		});
+		Assert.That (Cpu.ReadData (UDR0), Is.EqualTo (0x41));
+
+		Cpu.WriteData (UBRR0L, 1); // 32 cycles a bit
+		_portD.SetPinValue (RXD, true);
+		Run (100);
+		var start = Cpu.Cycles + 1;
+		var wire = Frame (0x5A, false);
+		for (var i = 0; i < wire.Length; i++) _portD.SetPinValue (RXD, wire[i] != 0, start + (ulong)(32 * i));
+		_portD.SetPinValue (RXD, true, start + (ulong)(32 * wire.Length));
+		Run (32 * 12);
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & (RXC | FE), Is.EqualTo (RXC));
+		Assert.That (Cpu.ReadData (UDR0), Is.EqualTo (0x5A));
 	}
 
 	// ── Allocations ──────────────────────────────────────────────────────────
