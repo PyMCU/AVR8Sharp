@@ -238,6 +238,28 @@ public class Audit5AdcMegaTimingTests
         Assert.That(run.Value & ADIF, Is.EqualTo(delta < 0 ? ADIF : 0));
     }
 
+    private static IEnumerable<TestCaseData> ReenableCases() => Around("Off_And_On_Again_Extends_The_Next_Conversion");
+
+    [TestCaseSource(nameof(ReenableCases), Category = "ATmega328P 10.10.1; ATmega2560 11.9.1")]
+    [Description("ATmega328P 10.10.1 / ATmega2560 11.9.1 Analog to Digital Converter: \"When the ADC is turned off and on again, the next conversion will be an extended conversion\"")]
+    public void Off_And_On_Again_Extends_The_Next_Conversion(string chip, int offset)
+    {
+        // clk/2, ADEN and ADSC land at 11: the first conversion ends at 62; a normal one landing at 71 ends at 72 + 26 = 98;
+        // ADEN cleared at 111, set again with ADSC landing at 121: from the edge at 122, 25 clocks to 172
+        const int n = 2;
+        const int complete = 121 + n / 2 + 25 * n;
+        var run = Execute(chip, f =>
+        {
+            var mux = f.Reg(REFS0);
+            var go = f.Reg(ADEN | ADSC | ADIF | 1);
+            var off = f.Reg(ADIF | 1);
+            f.Sts(5, ADMUX, mux).Sts(10, ADCSRA, go).Sts(70, ADCSRA, go).Sts(110, ADCSRA, off).Sts(120, ADCSRA, go)
+             .Lds(complete + offset, ADCSRA);
+        }, complete + offset + 4);
+        Assert.That(run.Value & (ADIF | ADSC), Is.EqualTo(offset < 0 ? ADSC : ADIF));
+        Assert.That(run.Sampled, Is.EqualTo(new ulong[] { 11 + 1 + 27, 72 + 3, 122 + 27 }), "S/H at 13.5, 1.5 and 13.5 ADC clocks");
+    }
+
     // ---- The prescaler restarts with ADEN ----
 
     private static IEnumerable<TestCaseData> RestartCases() => Around("Aden_Restarts_The_Prescaler");
