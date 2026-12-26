@@ -93,7 +93,9 @@ public class Allocations : AvrTestBase
 		_usart = new UsartPeripheral (Cpu, UsartPeripheral.Usart0Config, DefaultFreq);
 	}
 
-	private static void AssertNoAllocations (Action repetition, int warmup = Warmup)
+	// Measured here and not in the test: a loop measured inside a test method is replaced on the stack by
+	// the JIT in Release builds, and that replacement is charged to the thread
+	internal static void AssertNoAllocations (Action repetition, int warmup = Warmup)
 	{
 		for (var i = 0; i < warmup; i++) repetition ();
 
