@@ -373,15 +373,18 @@ public class UsartClockPins : AvrTestBase
 			Assert.That (_portD.GetPinState (XCK), Is.EqualTo (PinState.Input));
 		});
 
-		// One bit: the leading edge changes data, the trailing edge samples it
+		// One bit: the leading edge changes data, the trailing edge samples it, each two clocks after it is on the pin
+		// ("a two CPU clock period delay", External Clock)
 		List<int> Exchange (int[] toSlave)
 		{
 			var fromSlave = new List<int> ();
 			foreach (var level in toSlave) {
 				_portD.SetPinValue (XCK, !ucpol);
 				_portD.SetPinValue (RXD, level != 0);
+				Run (2);
 				fromSlave.Add (Txd ? 1 : 0);
 				_portD.SetPinValue (XCK, ucpol);
+				Run (2);
 			}
 			return fromSlave;
 		}
@@ -408,10 +411,12 @@ public class UsartClockPins : AvrTestBase
 		_usart.ClockGate.PowerReduced = true;
 
 		_portD.SetPinValue (XCK, true);
+		Run (2);
 		Assert.That (Txd, Is.True, "the start bit is not set up");
 		_portD.SetPinValue (XCK, false);
 		_usart.ClockGate.PowerReduced = false;
 		_portD.SetPinValue (XCK, true);
+		Run (2); // "a two CPU clock period delay" (External Clock)
 		Assert.That (Txd, Is.False, "the start bit");
 	}
 
@@ -470,6 +475,7 @@ public class UsartClockPins : AvrTestBase
 			_portD.SetPinValue (XCK, true);
 			_portD.SetPinValue (XCK, false);
 		}
+		Run (2); // "a two CPU clock period delay" (External Clock)
 		Assert.That (_usart.RxBusy, Is.True, "a start bit and three data bits in");
 
 		Cpu.WriteData (UCSR0C, UCSZ_8BIT);
@@ -524,6 +530,7 @@ public class UsartClockPins : AvrTestBase
 				_portD.SetPinValue (XCK, true);
 				_portD.SetPinValue (XCK, false);
 			}
+			Run (2); // "a two CPU clock period delay" (External Clock)
 			if ((Cpu.Mmio.Data[UCSR0A] & TXC) != 0) frames++;
 			Cpu.WriteData (UCSR0A, TXC);
 		});

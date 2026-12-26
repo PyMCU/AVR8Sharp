@@ -415,6 +415,7 @@ public class UsartPeripheral
         _xckEdgeAction = XckEdge;
         _xckFreeAction = FreeXckEdge;
         _xckPinAction = XckPinEdge;
+        _xckLineAction = ServeXckLine;
         _xckDdrWrite = (value, oldValue, _, mask) =>
         {
             if (((value ^ oldValue) & mask & (1 << _config.XckPin)) == 0) return false;
@@ -957,18 +958,84 @@ public class UsartPeripheral
         } while (!ScheduleXckEdge());
     }
 
-    // A slave shifts on the edges it sees on XCK. The datasheet limits them to fosc / 4 (External Clock); faster
-    // edges are taken all the same, without the two-cycle delay of the synchronisation register.
+    // A slave shifts on the edges it sees on XCK. "External clock input from the XCKn pin is sampled by a
+    // synchronization register ... then pass through an edge detector before it can be used by the Transmitter and
+    // Receiver. This process introduces a two CPU clock period delay" (External Clock). A level that reaches the pin at
+    // the start of cycle t reads in PINx from t + 1, the output of the synchronisation register (Figure 20-2: Sync
+    // Register, then Edge Detector); the edge detector adds a clock, so the shift registers act on it at t + 2. Edges
+    // closer together than that each count, in order, on their own cycle; above fosc / 4 the model is outside the
+    // datasheet's limit. Master SPI mode supports "only internal clock generation": an external edge there is taken at
+    // once, as before.
     private void XckPinEdge(bool level)
     {
         if (!(SyncMode || MasterSpiMode) || !_clock.Running || _xckPort!.IsDdrOutput(_config.XckPin)) return;
-        var leading = level != XckIdleHigh;
-        ShiftEdge(leading == SetUpOnLeadingEdge);
+        var setUp = (level != XckIdleHigh) == SetUpOnLeadingEdge;
+        if (!SyncMode)
+        {
+            ShiftEdge(setUp, RxdLevel);
+            return;
+        }
+        // A choice, as the text does not settle it: the receiver takes the level RXD had when the edge was on the pin.
+        // Figure 20-1 draws sync logic on XCK only, while 20.3.1 runs RxDn through the recovery units with 2 states in
+        // synchronous mode, whose delay is not given; data and clock delayed alike keep a sender that changes data on
+        // the other edge correct at every legal rate.
+        // shortcut: the edge is dated from EventCycle, exact for levels from outside (SetPinValue, dated or not, as
+        // they are applied); a PORT write that moves an input XCK through its pull-up would be one or two cycles early.
+        // Exact dating needs the port to pass its change cycle to peripheral inputs.
+        var due = _clock.Cycles + (_cpu.EventCycle + XckEdgeDelay - _cpu.Cycles);
+        // shortcut: more than eight edges within two cycles is far above fosc / 4; the oldest arrives early to make room
+        if (_xckLineCount == XckLineCapacity) XckLineArrive();
+        var tail = (_xckLineHead + _xckLineCount) & (XckLineCapacity - 1);
+        _xckLineDue[tail] = due;
+        _xckLineSetUp[tail] = setUp;
+        _xckLineRxd[tail] = RxdLevel;
+        if (++_xckLineCount == 1)
+            _xckLineEvent = _cpu.ScheduleClockEvent(_xckLineAction, (int)(due - _clock.Cycles), _clock);
     }
+
+    // From the pin to the shift registers: one clock to PINx (the synchronisation register), one in the edge detector
+    private const ulong XckEdgeDelay = 2;
+    private const int XckLineCapacity = 8;
+    private readonly ulong[] _xckLineDue = new ulong[XckLineCapacity];
+    private readonly bool[] _xckLineSetUp = new bool[XckLineCapacity];
+    private readonly bool[] _xckLineRxd = new bool[XckLineCapacity];
+    private int _xckLineHead;
+    private int _xckLineCount;
+    private ClockEventHandle _xckLineEvent;
+    private readonly Action _xckLineAction;
+
+    // One clock event serves the edges on their way, without allocating per edge
+    private void ServeXckLine()
+    {
+        var now = _clock.Cycles;
+        while (_xckLineCount > 0 && _xckLineDue[_xckLineHead] <= now) XckLineArrive();
+        if (_xckLineCount > 0)
+            _xckLineEvent = _cpu.ScheduleClockEvent(_xckLineAction, (int)(_xckLineDue[_xckLineHead] - now), _clock);
+    }
+
+    private void XckLineArrive()
+    {
+        var setUp = _xckLineSetUp[_xckLineHead];
+        var rxd = _xckLineRxd[_xckLineHead];
+        _xckLineHead = (_xckLineHead + 1) & (XckLineCapacity - 1);
+        _xckLineCount--;
+        // Still a synchronous slave when the edge comes out of the edge detector
+        if (SyncMode && !_xckPort!.IsDdrOutput(_config.XckPin)) ShiftEdge(setUp, rxd);
+    }
+
+    private void ClearXckLine()
+    {
+        _cpu.CancelClockEvent(_xckLineEvent);
+        _xckLineCount = 0;
+    }
+
+    private bool RxdLevel => _rxdPort != null && _rxdPort.ReadPin(_config.RxdPin);
+
+    private void ShiftEdge(bool setUp) => ShiftEdge(setUp, RxdLevel);
 
     // "Data input (on RxDn) is sampled at the opposite XCKn clock edge of the edge the data output (TxDn) is changed"
     // (Synchronous Clock Operation)
-    private void ShiftEdge(bool setUp)
+    private void ShiftEdge(bool setUp, bool rxd)
     {
         if (setUp)
         {
@@ -985,7 +1052,6 @@ public class UsartPeripheral
             return;
         }
 
-        var rxd = _rxdPort != null && _rxdPort.ReadPin(_config.RxdPin);
         if (!MasterSpiMode && RxEnable) SyncReceive(rxd);
         // A frame loaded while XCK was in mid-bit starts at the next edge that sets data up
         if (!_shiftLoaded || _shiftSampled == _shiftSetUp) return;
@@ -1016,6 +1082,7 @@ public class UsartPeripheral
         _cpu.Mmio.Data[_config.UCSRC] = UCSRC_UCSZ1 | UCSRC_UCSZ0; // default: 8 bits per byte
         _baudPhase = _clock.Cycles;
         _cpu.CancelClockEvent(_txFrameEndEvent);
+        ClearXckLine();
         _txShiftBusy = false;
         _txBufferFull = false;
         _shiftLoaded = false;
