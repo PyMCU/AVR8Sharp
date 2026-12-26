@@ -386,20 +386,22 @@ public class TwiFidelity : AvrTestBase
         });
     }
 
-    [Test(Description = "Address 0 is the general call only: with TWAR = 0 and TWGCE clear it is not acknowledged, with TWGCE set it gives 0x70")]
-    public void AddressZeroIsTheGeneralCallOnly()
+    // "The Address Match unit checks if received address bytes match the seven-bit address in the TWI Address Register
+    // (TWAR). If ... TWGCE ... is written to one, all incoming address bits will also be compared against the General
+    // Call address" (Address Match Unit): the general call needs TWGCE, the own address compare does not exclude 0
+    [TestCase(0x02, false, 0xf8, Description = "Address 0 with TWAR = 0x02 (own address 1) and TWGCE clear: not acknowledged")]
+    [TestCase(0x03, true, 0x70, Description = "Address 0 with TWGCE set: the general call, 0x70")]
+    [TestCase(0x00, true, 0x60, Description = "Address 0 with TWAR = 0x00 and TWGCE clear: it matches the own address, 0x60")]
+    public void AddressZero(int twar, bool acked, int status)
     {
-        Cpu.WriteData(TWAR, 0x00);
+        Cpu.WriteData(TWAR, (byte)twar);
         Cpu.WriteData(TWCR, TWEN | TWEA);
-        var withoutGce = _twi.SimulateIncomingAddress(0x00, isWrite: true);
-        Cpu.WriteData(TWAR, 0x01);
-        var withGce = _twi.SimulateIncomingAddress(0x00, isWrite: true);
+        var result = _twi.SimulateIncomingAddress(0x00, isWrite: true);
 
         Assert.Multiple(() =>
         {
-            Assert.That(withoutGce, Is.False);
-            Assert.That(withGce, Is.True);
-            Assert.That(Status, Is.EqualTo(0x70));
+            Assert.That(result, Is.EqualTo(acked));
+            Assert.That(Status, Is.EqualTo(status));
         });
     }
 

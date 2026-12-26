@@ -794,10 +794,16 @@ public class TwiPeripheral
         var ownAddress = (_cpu.Mmio.Data[_config.TWAR] & TWAR_TWA_MASK) >> 1;
         var mask = (_cpu.Mmio.Data[_config.TWAMR] & TWAR_TWA_MASK) >> 1;
 
-        // "the address '0000 000' is reserved for a general call": a write answered only with TWGCE set.
-        // Address 0 with the read bit is the START byte, which no device answers.
-        if (address == 0)
-            return isWrite && (_cpu.Mmio.Data[_config.TWAR] & TWAR_TWGCE) != 0 ? SlaveRole.GeneralCallReceiver : SlaveRole.None;
+        // "If the TWI General Call Recognition Enable (TWGCE) bit in the TWAR is written to one, all incoming address bits
+        // will also be compared against the General Call address" (Address Match Unit): 0000 000 with the write bit and
+        // TWGCE set is a general call, 0x70, also where the masked own address matches it as well (a choice: both
+        // comparators match, and the status the general call has of its own, "General call address has been received",
+        // says what came). The general call with the read bit has no status of its own (Table 22-5 has only "Own SLA+R"),
+        // so it is not answered unless the own address matches it.
+        if (address == 0 && isWrite && (_cpu.Mmio.Data[_config.TWAR] & TWAR_TWGCE) != 0)
+            return SlaveRole.GeneralCallReceiver;
+        // The own address, bit by bit: "If the mask bit is set to one then the address match logic ignores the compare
+        // between the incoming address bit and the corresponding bit in TWAR" (TWAMR), address 0 included
         if (((address ^ ownAddress) & ~mask) != 0)
             return SlaveRole.None;
         return isWrite ? SlaveRole.Receiver : SlaveRole.Transmitter;
