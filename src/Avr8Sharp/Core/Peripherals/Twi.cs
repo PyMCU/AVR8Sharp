@@ -145,6 +145,8 @@ public class TwiPeripheral
     private Action? _applyStart, _applyStop, _applyConnect, _applyWrite, _applyRead, _applyArbitrationLost;
     private bool _completionAck;
     private bool _completionInAddress;
+    // The acknowledge a master receiver returns for the byte in flight
+    private bool _readAck;
     private byte _completionData;
     private int _completionStatus;
     private SlaveRole _completionRole;
@@ -501,6 +503,7 @@ public class TwiPeripheral
         else if (_state == STATUS_SLAR_ACK || _state == STATUS_DATA_RECEIVED_ACK)
         {
             var ack = (value & TWCR_TWEA) != 0;
+            _readAck = ack;
             if (!BeginEvent(BYTE_SCL_PERIODS, Wire.Read, 0xff, ack)) EventHandler.ReadByte(ack);
         }
     }
@@ -653,9 +656,10 @@ public class TwiPeripheral
         _completionData = data;
         Finish(_applyRead ??= () =>
         {
-            var ack = (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEA) != 0;
+            // 0x50 "Data byte has been received; ACK has been returned", 0x58 "NOT ACK has been returned": the status
+            // tells what went on the bus, the ACK of the TWEA written with TWINT, whatever TWEA holds by now
             _cpu.Mmio.Data[_config.TWDR] = _completionData;
-            UpdateStatus(ack ? STATUS_DATA_RECEIVED_ACK : STATUS_DATA_RECEIVED_NACK);
+            UpdateStatus(_readAck ? STATUS_DATA_RECEIVED_ACK : STATUS_DATA_RECEIVED_NACK);
         });
     }
 
