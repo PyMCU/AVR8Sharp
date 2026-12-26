@@ -362,7 +362,8 @@ public class ClockPeripheral
     void SetFrequency(uint baseFreqHz, int prescaler) => SetFrequency(baseFreqHz, prescaler, _oscillatorFactor);
 
     void SetFrequency(uint baseFreqHz, int prescaler, double oscillatorFactor) =>
-        SetFrequency(baseFreqHz, prescaler, oscillatorFactor, _cpu.Cycles);
+        // From the landing of the write that changes it (OSCCAL), by the rule; a host's change and a reset's at once
+        SetFrequency(baseFreqHz, prescaler, oscillatorFactor, _cpu.EventCycle);
 
     // The division a CLKPS write selected becomes active at the cycle it was due, also when the event runs later (at the
     // end of a multi-cycle instruction) or a second write comes first

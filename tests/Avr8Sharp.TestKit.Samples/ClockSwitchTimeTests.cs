@@ -144,4 +144,17 @@ public class ClockSwitchTimeTests
             Assert.That(sim.Clock.Frequency, Is.EqualTo(1_000_000));
         });
     }
+
+    [Test(Description = "OSCCAL written by OUT in cycle C moves the RC oscillator from the landing, by the rule: on the ATtiny85, from 0x80 " +
+                        "(8 MHz) to 0x00 (4.6 / 7.5 of it), the OUT's cycle keeps the old period and the two NOPs after it take the new one")]
+    public void OsccalMovesTheClockFromTheLanding()
+    {
+        var sim = new ATtiny85Simulation();
+        sim.WithAsm("ldi r16, 0\nout 0x31, r16\nnop\nnop\nbreak");
+        sim.RunInstructions(1);
+        double before = sim.Clock!.TimeNanos;
+        sim.RunInstructions(3);
+        var slow = 1e9 / sim.Clock.Frequency;
+        Assert.That(sim.Clock.TimeNanos - before, Is.EqualTo(125 + 2 * slow).Within(2));
+    }
 }

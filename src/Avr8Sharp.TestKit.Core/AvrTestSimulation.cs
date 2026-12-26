@@ -273,7 +273,7 @@ public class AvrTestSimulation
             var old = Runner.Speed;
             Runner.SetSpeed(hz);
             // From the cycle the new frequency counts from: a CLKPS switch is active a cycle after its write
-            var now = (long)Math.Min(created.FrequencyChangedAt, Runner.Cpu.Cycles);
+            var now = (long)created.FrequencyChangedAt;
             if (_runTarget > now) _runTarget = now + (long)((_runTarget - now) * (double)hz / old);
         };
         _clock = clock;

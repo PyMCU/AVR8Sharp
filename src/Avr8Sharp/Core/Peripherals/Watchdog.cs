@@ -305,7 +305,7 @@ public class WatchdogPeripheral
     {
         if (!Enabled || _timeoutFrequency == 0) return;
         // From the cycle the new frequency counts from, which a CLKPS switch puts a cycle after its write
-        var at = Math.Min(_clock.FrequencyChangedAt, _cpu.Cycles);
+        var at = _clock.FrequencyChangedAt;
         var left = _watchdogTimeout > at ? _watchdogTimeout - at : 0;
         _watchdogTimeout = at + left * frequency / _timeoutFrequency;
         _timeoutFrequency = frequency;
