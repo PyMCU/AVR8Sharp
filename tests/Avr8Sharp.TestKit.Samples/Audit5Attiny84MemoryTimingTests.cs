@@ -205,9 +205,9 @@ public class Audit5Attiny84MemoryTimingTests
 
     [Test(Description = "18.9.1 SPMEN: \"This bit enables the SPM instruction for the next four clock cycles\", \"auto-clear ... if no SPM instruction " +
                         "is executed within four clock cycles\"; PGWRT and PGERS \"will auto-clear ... if no SPM instruction is executed within four " +
-                        "clock cycles\"; 18.6.1 RFLB (a choice, see the ledger: the bits stand for the SPM's four cycles); 18.6.3 \"The RSIG and SPMEN " +
+                        "clock cycles\" (RFLB, 18.6.1, is in Audit5Attiny84RflbExpiryFindingTests); 18.6.3 \"The RSIG and SPMEN " +
                         "bits will auto-clear after three CPU cycles\". Written in cycle C, read in C + 3 to C + 6")]
-    public void CommandBitsClearAfterTheirWindow([Values(0x01, 0x03, 0x05, 0x09, 0x21)] int command, [Values("out", "sts")] string write,
+    public void CommandBitsClearAfterTheirWindow([Values(0x01, 0x03, 0x05, 0x21)] int command, [Values("out", "sts")] string write,
         [Values("in", "lds")] string read)
     {
         var last = command == 0x21 ? 3 : 4;
