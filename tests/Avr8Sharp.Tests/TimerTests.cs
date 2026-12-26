@@ -540,11 +540,12 @@ public class Timer : AvrTestBase
 		Cpu.Cycles = 1;
 		Cpu.Tick();
 		
-		Cpu.Cycles = 1 + 511;
+		// The prescaler runs free from reset (cycle 0), so it ticks at 256, 512, ...
+		Cpu.Cycles = 511;
 		Cpu.Tick();
 		Assert.That(Cpu.ReadData(TCNT2), Is.EqualTo(1));
 		
-		Cpu.Cycles = 1 + 512;
+		Cpu.Cycles = 512;
 		Cpu.Tick();
 		Assert.That(Cpu.ReadData(TCNT2), Is.EqualTo(2));
 	}

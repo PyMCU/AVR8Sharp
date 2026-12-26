@@ -15,6 +15,9 @@ public class TimerFidelity : AvrTestBase
 	const int TCCR0B = 0x45;
 	const int TCNT0 = 0x46;
 	const int OCR0A = 0x47;
+	const int GTCCR = 0x43;
+	const int TCCR2B = 0xb1;
+	const int TCNT2 = 0xb2;
 	const int TIMSK1 = 0x6f;
 	const int TCCR1A = 0x80;
 	const int TCCR1B = 0x81;
@@ -40,11 +43,18 @@ public class TimerFidelity : AvrTestBase
 	const int ICNC1 = 1 << 7;
 	const int COM0A1 = 1 << 7;
 	const int FOC0A = 1 << 7;
+	const int TSM = 1 << 7;
+	const int PSRASY = 1 << 1;
+	const int PSRSYNC = 1 << 0;
+	const int CS11 = 2;
+	const int CS22 = 4;
 
 	private GpioPort _portB;
 	private GpioPort _portD;
 	private TimerPeripheral _timer0;
 	private TimerPeripheral _timer1;
+
+	private TimerPeripheral _timer2;
 
 	protected override void SetupPeripherals()
 	{
@@ -52,6 +62,7 @@ public class TimerFidelity : AvrTestBase
 		_portD = new GpioPort (Cpu, GpioPort.PortDConfig);
 		_timer0 = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
 		_timer1 = new TimerPeripheral (Cpu, TimerPeripheral.Timer1Config);
+		_timer2 = new TimerPeripheral (Cpu, TimerPeripheral.Timer2Config);
 	}
 
 	private void RunTo (ulong cycle)
@@ -248,9 +259,9 @@ public class TimerFidelity : AvrTestBase
 		RunTo (2 * 256 * 64 + 2);
 
 		Assert.That (raised, Is.EqualTo (new[] {
-			(TimerFlag.CompareA, 1 + 100UL * 64),
-			(TimerFlag.CompareB, 1 + 256UL * 64), // OCR0B = 0 matches on the wrap
-			(TimerFlag.Overflow, 1 + 256UL * 64),
+			(TimerFlag.CompareA, 100UL * 64),
+			(TimerFlag.CompareB, 256UL * 64), // OCR0B = 0 matches on the wrap
+			(TimerFlag.Overflow, 256UL * 64),
 		}));
 	}
 
@@ -262,5 +273,75 @@ public class TimerFidelity : AvrTestBase
 		Cpu.WriteData (TCCR1B, ICES1 | CS10);
 		_portB.SetPinValue (0, true);
 		Assert.That (raised, Is.EqualTo (new[] { TimerFlag.Capture }));
+	}
+
+	[Test (Description = "The first prescaled count comes on the next tick of the shared prescaler, not N cycles after TCCRnB is written")]
+	public void PrescaledCountFollowsSharedPrescaler ()
+	{
+		RunTo (100);
+		Cpu.WriteData (TCCR0B, CS01 | CS00); // clk/64, prescaler ticks at 64, 128, ...
+		Cpu.WriteData (TCCR1B, CS11);        // clk/8, same prescaler: ticks at 104, 112, ...
+		RunTo (127);
+		Assert.Multiple (() =>
+		{
+			Assert.That (Cpu.ReadData (TCNT0), Is.Zero);
+			Assert.That (ReadTcnt1 (), Is.EqualTo (3)); // 104, 112, 120
+		});
+		RunTo (128);
+		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (1));
+	}
+
+	[Test (Description = "PSRSYNC restarts the prescaler of Timer0 and Timer1 and reads back 0")]
+	public void PsrsyncResetsSynchronousPrescaler ()
+	{
+		Cpu.WriteData (TCCR0B, CS01 | CS00);
+		RunTo (100); // One count, at 64
+		Cpu.WriteData (GTCCR, PSRSYNC);
+		Assert.That (Cpu.ReadData (GTCCR), Is.Zero);
+		RunTo (163);
+		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (1));
+		RunTo (164);
+		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (2));
+	}
+
+	[Test (Description = "PSRASY restarts the Timer2 prescaler only")]
+	public void PsrasyResetsTimer2PrescalerOnly ()
+	{
+		Cpu.WriteData (TCCR0B, CS01 | CS00); // clk/64
+		Cpu.WriteData (TCCR2B, CS22);        // clk/64 on Timer2
+		RunTo (100);
+		Cpu.WriteData (GTCCR, PSRASY);
+		RunTo (128);
+		Assert.Multiple (() =>
+		{
+			Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (2));
+			Assert.That (Cpu.ReadData (TCNT2), Is.EqualTo (1));
+		});
+		RunTo (164);
+		Assert.That (Cpu.ReadData (TCNT2), Is.EqualTo (2));
+	}
+
+	[Test (Description = "TSM keeps the prescaler reset: the timers stay halted until TSM is cleared, then start together")]
+	public void TsmHaltsTimersUntilCleared ()
+	{
+		Cpu.WriteData (GTCCR, TSM | PSRSYNC);
+		Cpu.WriteData (TCCR0B, CS00);
+		Cpu.WriteData (TCCR1B, CS10);
+		RunTo (100);
+		Assert.Multiple (() =>
+		{
+			Assert.That (Cpu.ReadData (GTCCR), Is.EqualTo (TSM | PSRSYNC));
+			Assert.That (Cpu.ReadData (TCNT0), Is.Zero);
+			Assert.That (ReadTcnt1 (), Is.Zero);
+		});
+
+		Cpu.WriteData (GTCCR, 0);
+		Assert.That (Cpu.ReadData (GTCCR), Is.Zero);
+		RunTo (150);
+		Assert.Multiple (() =>
+		{
+			Assert.That (Cpu.ReadData (TCNT0), Is.GreaterThan (0));
+			Assert.That (ReadTcnt1 (), Is.EqualTo (Cpu.ReadData (TCNT0)));
+		});
 	}
 }

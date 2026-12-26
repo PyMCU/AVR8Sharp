@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
@@ -13,6 +14,14 @@ public class TimerPeripheral
     const int TOP_ICR = 2;
 
     const int OC_TOGGLE = 1;
+
+    // GTCCR bits
+    const int TSM = 1 << 7;
+    const int PSRASY = 1 << 1;
+    const int PSRSYNC = 1 << 0;
+
+    // The timers of each CPU that share its GTCCR
+    private static readonly ConditionalWeakTable<Cpu, List<TimerPeripheral>> GtccrTimers = new();
 
     public static readonly int[] Timer01Dividers = new[]
     {
@@ -75,7 +84,7 @@ public class TimerPeripheral
         ociea: DefaultTimerBits.OCIEA,
         ocieb: DefaultTimerBits.OCIEB,
         ociec: DefaultTimerBits.OCIEC
-    );
+    ) { Gtccr = 0x43 };
 
     public static readonly TimerConfig Timer1Config = new TimerConfig(
         bits: 16,
@@ -116,7 +125,7 @@ public class TimerPeripheral
         ocieb: DefaultTimerBits.OCIEB,
         ociec: DefaultTimerBits.OCIEC,
         icie: 0x20  // ICIE1 = TIMSK1 bit 5 (ATmega328P datasheet)
-    );
+    ) { Gtccr = 0x43 };
 
     public static readonly TimerConfig Timer2Config = new TimerConfig(
         bits: 8,
@@ -163,7 +172,7 @@ public class TimerPeripheral
         ociea: DefaultTimerBits.OCIEA,
         ocieb: DefaultTimerBits.OCIEB,
         ociec: DefaultTimerBits.OCIEC
-    );
+    ) { Gtccr = 0x43, AsyncPrescaler = true };
 
     // ── ATmega2560 ──────────────────────────────────────────────────────────
     // Naming: Mega2560Timer<N>Config. Interrupt "address" values are word indices = avr-libc vector
@@ -251,7 +260,7 @@ public class TimerPeripheral
         ocieb: DefaultTimerBits.OCIEB,
         ociec: 0x08,
         icie: 0x20
-    );
+    ) { Gtccr = 0x43 };
 
     /// <summary>ATmega2560 Timer4: 16-bit, OC4A/B/C = PH3/PH4/PH5, T4 = PH7, ICP4 = PL0. Vectors CAPT 0x52, COMPA 0x54, COMPB 0x56, COMPC 0x58, OVF 0x5A.</summary>
     public static readonly TimerConfig Mega2560Timer4Config = new TimerConfig(
@@ -292,7 +301,7 @@ public class TimerPeripheral
         ocieb: DefaultTimerBits.OCIEB,
         ociec: 0x08,
         icie: 0x20
-    );
+    ) { Gtccr = 0x43 };
 
     /// <summary>ATmega2560 Timer5: 16-bit, OC5A/B/C = PL3/PL4/PL5, T5 = PL2, ICP5 = PL1. Vectors CAPT 0x5C, COMPA 0x5E, COMPB 0x60, COMPC 0x62, OVF 0x64.</summary>
     public static readonly TimerConfig Mega2560Timer5Config = new TimerConfig(
@@ -333,7 +342,7 @@ public class TimerPeripheral
         ocieb: DefaultTimerBits.OCIEB,
         ociec: 0x08,
         icie: 0x20
-    );
+    ) { Gtccr = 0x43 };
 
     public static readonly WgmConfig[] WgmModes8Bit =
     [
@@ -397,6 +406,11 @@ public class TimerPeripheral
     private readonly int _max;
     private readonly bool _hasCaptureInterrupt;
     private ulong _lastCycle = 0;
+
+    // The prescaler runs free from this cycle (CPU reset or prescaler reset), whatever the clock select
+    private ulong _prescalerEpoch;
+    // TSM keeps the prescaler reset asserted: the timer is halted
+    private bool _prescalerHeld;
 
     // Lazy scheduling: the count event is only scheduled for the next timer clock on which
     // something other than the counter changes (a compare match, a compare output, TOP,
@@ -682,8 +696,50 @@ public class TimerPeripheral
             return false;
         });
 
+        if (config.Gtccr != 0)
+        {
+            if (!GtccrTimers.TryGetValue(cpu, out var timers))
+            {
+                timers = [];
+                GtccrTimers.Add(cpu, timers);
+                var gtccr = config.Gtccr;
+                cpu.Mmio.RegisterWrite(gtccr, (value, _, _, _) =>
+                {
+                    WriteGtccr(cpu, timers, gtccr, value);
+                    return true;
+                });
+            }
+
+            timers.Add(this);
+        }
+
+        _prescalerEpoch = cpu.Cycles;
         cpu.OnPeripheralReset += ResetFromCpu;
         TryAttachIcp();
+    }
+
+    private static void WriteGtccr(Cpu cpu, List<TimerPeripheral> timers, ushort address, byte value)
+    {
+        var tsm = (value & TSM) != 0;
+        foreach (var timer in timers)
+        {
+            var reset = (value & (timer._config.AsyncPrescaler ? PSRASY : PSRSYNC)) != 0;
+            if (reset || timer._prescalerHeld) timer.ResetPrescaler(reset && tsm);
+        }
+
+        // PSRASY and PSRSYNC clear at once unless TSM keeps them
+        cpu.Mmio.Data[address] = (byte)(tsm ? value & (TSM | PSRASY | PSRSYNC) : 0);
+    }
+
+    private void ResetPrescaler(bool hold)
+    {
+        Sync();
+        _boring = 0;
+        _prescalerEpoch = _cpu.Cycles;
+        _prescalerHeld = hold;
+        _updateDivider = true;
+        _cpu.CancelClockEvent(_countEvent);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
     }
 
     /// <summary>
@@ -697,6 +753,8 @@ public class TimerPeripheral
         // Reset() must not queue the event again for them
         _boring = 0;
         Reset();
+        _prescalerEpoch = _cpu.Cycles;
+        _prescalerHeld = false;
         _highByteTemp = 0;
         _compA = 0;
         _compB = 0;
@@ -1018,8 +1076,9 @@ public class TimerPeripheral
 
         if (_updateDivider)
         {
-            var newDivider = _config.Dividers?[CS] ?? 0;
-            _lastCycle = newDivider != 0 ? _cpu.Cycles : 0;
+            var newDivider = _prescalerHeld ? 0 : _config.Dividers?[CS] ?? 0;
+            // The first count comes on the next tick of the free-running prescaler
+            _lastCycle = newDivider != 0 ? _cpu.Cycles - (_cpu.Cycles - _prescalerEpoch) % (ulong)newDivider : 0;
             _updateDivider = false;
             _divider = newDivider;
             if (_config.ExternalClockPort != 0 && _externalClockPort == null)
@@ -1667,6 +1726,12 @@ public class TimerConfig
     public readonly ushort IcpPort;
     public readonly byte IcpPin;
 
+    /// <summary>GTCCR address (TSM, PSRASY, PSRSYNC). Optional: 0 if not modelled.</summary>
+    public ushort Gtccr { get; init; }
+
+    /// <summary>The timer is clocked by the Timer/Counter2 prescaler, reset by PSRASY, instead of the synchronous one reset by PSRSYNC.</summary>
+    public bool AsyncPrescaler { get; init; }
+
     public TimerConfig(
         byte bits = 0,
         int[]? dividers = null,
@@ -1827,7 +1892,7 @@ public class TimerConfig
             externalClockPin: externalClockPin ?? ExternalClockPin,
             icpPort: icpPort ?? IcpPort,
             icpPin: icpPin ?? IcpPin
-        );
+        ) { Gtccr = Gtccr, AsyncPrescaler = AsyncPrescaler };
     }
 }
 
