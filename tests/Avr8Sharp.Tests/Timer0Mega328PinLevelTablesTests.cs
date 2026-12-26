@@ -84,8 +84,12 @@ public class Timer0Mega328PinLevelTables : AvrTestBase
 		Cpu.WriteData (TCCR0B, CS1);
 		RunTo (40);
 		Cpu.WriteData (TCCR0B, 0);
+		// The write takes effect with the count event of the next cycle, which counts that cycle's clock as the start of
+		// the timer leaves it out: 40 counts for 40 cycles of clk/1. A read on the cycle of the write would see 39, but
+		// changes nothing after it
+		RunTo (41);
 		var stopped = Cpu.ReadData (TCNT0);
-		Assert.That (stopped, Is.EqualTo (39));
+		Assert.That (stopped, Is.EqualTo (40));
 		RunTo (400);
 		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (stopped), "stopped");
 		Cpu.WriteData (TCNT0, 0xa5);

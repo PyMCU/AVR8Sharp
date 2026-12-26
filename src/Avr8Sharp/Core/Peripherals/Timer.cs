@@ -1150,16 +1150,22 @@ public class TimerPeripheral
     private byte ReadTcnt(ushort addr)
     {
         if (_readHeld && ReadStillHeld()) return _readAtSleep;
+        // A read counts the clocks gone by and nothing more: a TCNTn or TCCRnB write still waiting for its count event is
+        // left to that event, so that a read by the host, which may come on the cycle of the write, changes nothing after it
+        _readDefers = (_tcntUpdated || _updateDivider) && _cpu.IsClockEventPending(_countEvent);
         Count(false);
+        _readDefers = false;
+        // A write of TCNTn whose count event has not come yet reads as written
+        var tcnt = _tcntUpdated ? _tcntNext : _tcnt;
         // Frozen: the count of the moment PRTIMn stopped it, and the high byte latch stays as it is
-        if (Frozen) return (byte)_tcnt;
+        if (Frozen) return (byte)tcnt;
         if (_config.Bits == 16)
         {
             // "The temporary register is updated with the TCNTnH value when the TCNTnL is read"
-            _highByteTemp = _cpu.Mmio.Data[addr + 1] = (byte)(_tcnt >> 8);
+            _highByteTemp = _cpu.Mmio.Data[addr + 1] = (byte)(tcnt >> 8);
         }
 
-        return _cpu.Mmio.Data[addr] = (byte)(_tcnt & 0xff);
+        return _cpu.Mmio.Data[addr] = (byte)(tcnt & 0xff);
     }
 
     private bool WriteTcnt(byte value, byte _, ushort __, byte ___)
@@ -1398,6 +1404,9 @@ public class TimerPeripheral
     }
 
     // original count function
+    // Set by a read of TCNTn around its Count while a write waits for its count event
+    private bool _readDefers;
+
     public void Count(bool reschedule, bool external = false)
     {
         if (reschedule) CountEvents++;
@@ -1458,7 +1467,7 @@ public class TimerPeripheral
             if (countsFromWrite) _tcntWritten = -1;
         }
 
-        if (_tcntUpdated)
+        if (_tcntUpdated && !_readDefers)
         {
             _tcnt = _tcntNext;
             _tcntUpdated = false;
@@ -1476,7 +1485,7 @@ public class TimerPeripheral
             }
         }
 
-        if (_updateDivider)
+        if (_updateDivider && !_readDefers)
         {
             var newDivider = _prescalerHeld ? 0 : (ulong)(_config.Dividers?[CS] ?? 0) * _prescalerTick;
             // The first count comes on the next tick of the free-running prescaler

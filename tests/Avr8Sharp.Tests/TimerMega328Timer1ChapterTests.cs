@@ -145,6 +145,7 @@ public class TimerMega328Timer1Chapter : AvrTestBase
 		Cpu.WriteData (TCCR1B, CS1);
 		RunTo (50);
 		Cpu.WriteData (TCCR1B, 0);
+		RunTo (51); // the write takes effect with the count event of the next cycle
 		var stopped = Tcnt1 ();
 		RunTo (500);
 		Assert.That (Tcnt1 (), Is.EqualTo (stopped));
