@@ -471,4 +471,44 @@ public class UsartDatasheetTables
 		}
 		Assert.That (failures, Is.Empty);
 	}
+	[TestCase (false, Description = "Normal speed: the next start bit falls one cycle after sample 10 of the stop bit, point (A)")]
+	[TestCase (true, Description = "Double speed: the next start bit falls one cycle after sample 6 of the stop bit, point (B)")]
+	[Description ("ATmega328P 20.8.2, Figure 20-7 (ATmega2560 22.8.2, Figure 22-7): \"A new high to low transition indicating the start bit of " +
+	              "a new frame can come right after the last of the bits used for majority voting. For Normal Speed mode, the first low " +
+	              "level sample can be at point marked (A) ... For Double Speed mode the first low level must be delayed to (B)\". Two " +
+	              "8N1 frames, 0x00 then 0x5A, the second starting one cycle after the last voting sample of the first one's stop bit: " +
+	              "both are received, without a frame error")]
+	public void NextStartBitRightAfterTheLastVotingSample (bool u2x)
+	{
+		var cpu = new AvrCpu (new ushort[1024], 8192);
+		var port = new GpioPort (cpu, GpioPort.PortDConfig);
+		_ = new UsartPeripheral (cpu, UsartPeripheral.Usart0Config, 16_000_000);
+		port.SetPinValue (0, true);
+		cpu.WriteData (UCSR0C, 0x06);
+		cpu.WriteData (UCSR0A, (byte)(u2x ? 0x02 : 0));
+		cpu.WriteData (UBRR0L, P - 1);
+		cpu.WriteData (UCSR0B, 0x10);
+		var s = u2x ? 8 : 16;
+		var e0 = 20UL * P; // on a tick: sample 1 at e0
+		var bit = (ulong)(s * P);
+		port.SetPinValue (0, false, e0);
+		port.SetPinValue (0, true, e0 + 9 * bit); // data 0x00, then the stop bit
+		// The last voting sample of the stop bit: sample s/2 + 2 of bit 9, index 9 s + s/2 + 1 after sample 1
+		var e1 = e0 + (ulong)((9 * s + s / 2 + 1) * P) + 1;
+		var levels = new List<(ulong, bool)> { (e1, false) };
+		for (var b = 0; b < 8; b++) levels.Add ((e1 + (ulong)(b + 1) * bit, ((0x5A >> b) & 1) != 0));
+		levels.Add ((e1 + 9 * bit, true));
+		var last = true;
+		foreach (var (at, level) in levels) {
+			if (level != last) port.SetPinValue (0, level, at);
+			last = level;
+		}
+		var received = new List<(int, int)> ();
+		while (cpu.Cycles < e1 + 12 * bit) {
+			cpu.Cycles++;
+			cpu.Tick ();
+			while ((cpu.Mmio.Data[UCSR0A] & 0x80) != 0) received.Add ((cpu.Mmio.Data[UCSR0A] & 0x1C, cpu.ReadData (UDR0)));
+		}
+		Assert.That (string.Join (" ", received), Is.EqualTo ("(0, 0) (0, 90)"));
+	}
 }
