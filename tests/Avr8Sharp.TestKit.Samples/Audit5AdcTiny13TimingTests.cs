@@ -402,14 +402,13 @@ public class Audit5AdcTiny13TimingTests
     // ---------------------------------------------------------------- what the datasheet leaves open, pinned
 
     // clk/2: a first conversion by ADSC in 1 ends at 53; ADEN | ADATE | ADIF in 60; ADTS = 001 in 70 with ACI set: the edge on 71,
-    // the prescaler reset at 74, the start edge at 75. ADMUX = 01 written in 72 lands at 73, one ADC clock after the flag rose,
-    // and is still taken by this conversion (its start edge is later); written in 74 it lands on the start edge and goes to the next
-    [TestCase(false, 72, 1)]
-    [TestCase(true, 72, 1)]
+    // the prescaler reset at 74, the start edge at 75. ADMUX = 01 written in 74 lands on the start edge, two ADC clocks after the
+    // flag rose, and goes to the next conversion. A write landing one ADC clock after the flag (73) is the fifth pass's finding
+    // (Audit5AdcAdmuxAfterTriggerOtherChipsFindingTests), so it is not pinned here
     [TestCase(false, 74, 0)]
     [TestCase(true, 74, 0)]
-    [Description("14.6: \"ADMUX can be safely updated ... During conversion, minimum one ADC clock cycle after the trigger event\" against 14.5's three synchronisation cycles and Figure 14-6's MUX and REFS " +
-                 "update at the first ADC clock edge after the prescaler reset (choice: the selection is taken up to the start edge, three cycles and half an ADC clock after the flag rises)")]
+    [Description("14.6: \"ADMUX can be safely updated ... During conversion, minimum one ADC clock cycle after the trigger event\" When updating ADMUX in one of these conditions, the new settings will affect the next ADC conversion\": " +
+                 "written two ADC clocks after the flag, on the start edge, ADMUX goes to the next conversion")]
     public void Auto_Triggered_Selection_Is_Taken_Up_To_The_Start_Edge(bool sts, int w, int channel)
     {
         var channels = new List<int>();
