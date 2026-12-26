@@ -230,6 +230,24 @@ public class Audit5AdcTiny84TimingTests
         }
     }
 
+    // After a first conversion, ADEN | ADSC | ADATE with ADTS = 000 in cycle 120 lands at 121, an edge: the conversion that
+    // starts free running begins at 125 and is timed as a normal one (sample 131, end 177); the next, started by the
+    // completion, is a free running one (sample 187, end 233)
+    [Test]
+    [Description("16.4: in Free Running mode \"The first conversion must be started by writing a logical one to the ADSC bit\"; Table 16-1 has \"Normal conversions " +
+                 "1.5, 13\" and \"Free Running conversion 2.5, 14\" and does not say which row that first conversion is: the emulator times it as a normal one")]
+    public void The_Adsc_Conversion_That_Starts_Free_Running_Is_Timed_As_A_Normal_One([Values] bool lds)
+    {
+        var sampled = new List<ulong>();
+        int Read(int read) => Run(Program([0xC2, 0xF2], (10, W(false, ADCSRA, 16)), (120, W(false, ADCSRA, 17)), (read, R(lds, 24, ADCSRA))), 250, s =>
+        {
+            sampled.Clear();
+            s.Adc.ReadChannelVolts = _ => { sampled.Add(s.Cpu.EventCycle); return 1.0; };
+        }).Data[24] & ADIF;
+        Assert.That(new[] { 176, 177 }.Select(Read), Is.EqualTo(new[] { 0, ADIF }));
+        Assert.That(sampled, Is.EqualTo(new ulong[] { 67, 131, 187, 243 }));
+    }
+
     // ADSC in cycle 120 lands at 121, an edge, so the conversion starts at 125. REFS1 written landing at 124 (before the
     // start) belongs to this conversion, which takes 25 clocks and ends at 225; landing at 125 (the start edge) belongs
     // to the next: this one ends at 177, and the one after, started by ADSC landing at 191 (edge 193), takes 25 clocks
