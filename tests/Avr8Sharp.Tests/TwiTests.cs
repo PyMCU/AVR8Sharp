@@ -748,8 +748,8 @@ public class Twi : AvrTestBase
             // Own address = 0x48, written into TWAR bits 7:1
             Cpu.Mmio.Data[TWAR] = 0x48 << 1;
 
-            // Clear TWINT left from construction
-            Cpu.WriteData(TWCR, TWEN | TWINT);
+            // Listen for the address (TWEA) and clear TWINT left from construction
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
 
             var matched = _twi.SimulateIncomingAddress(0x48, isWrite: true);
 
@@ -769,7 +769,7 @@ public class Twi : AvrTestBase
             Cpu.Mmio.Data[TWAR] = (byte)(0x48 << 1);
 
             // Clear TWINT
-            Cpu.WriteData((ushort)TWCR, (byte)(TWEN | TWINT));
+            Cpu.WriteData((ushort)TWCR, (byte)(TWEN | TWEA | TWINT));
 
             var matched = _twi.SimulateIncomingAddress(0x50, isWrite: true);
 
@@ -829,7 +829,7 @@ public class Twi : AvrTestBase
         {
             // Own address 0x48, general call enable (bit 0)
             Cpu.Mmio.Data[TWAR] = (byte)((0x48 << 1) | 0x01);
-            Cpu.WriteData((ushort)TWCR, (byte)(TWEN | TWINT));
+            Cpu.WriteData((ushort)TWCR, (byte)(TWEN | TWEA | TWINT));
 
             var matched = _twi.SimulateIncomingAddress(0x00, isWrite: true);
 
@@ -848,7 +848,7 @@ public class Twi : AvrTestBase
             Cpu.Mmio.Data[TWAR] = (byte)(0x48 << 1);
             Cpu.Mmio.Data[TWAMR] = (byte)(0x40 << 1); // mask bit 6 of address
 
-            Cpu.WriteData((ushort)TWCR, (byte)(TWEN | TWINT));
+            Cpu.WriteData((ushort)TWCR, (byte)(TWEN | TWEA | TWINT));
 
             // 0x08 differs from 0x48 only in bit 6, which is masked → should match
             var matched = _twi.SimulateIncomingAddress(0x08, isWrite: true);
@@ -861,7 +861,7 @@ public class Twi : AvrTestBase
         {
             Cpu.Mmio.Data[TWAR] = (byte)(0x48 << 1);
             Cpu.Mmio.Data[TWDR] = 0xDE; // firmware loads TX byte
-            Cpu.WriteData((ushort)TWCR, (byte)(TWEN | TWINT));
+            Cpu.WriteData((ushort)TWCR, (byte)(TWEN | TWEA | TWINT));
 
             var matched = _twi.SimulateIncomingAddress(0x48, isWrite: false);
 
@@ -1003,10 +1003,11 @@ public class Twi : AvrTestBase
         {
             Cpu.Mmio.Data[TWAR] = 0x48 << 1;
 
-            Cpu.WriteData (TWCR, TWEN | TWINT);
+            Cpu.WriteData (TWCR, TWEN | TWEA | TWINT);
 
             _twi.SimulateIncomingAddress (0x48, isWrite: true);
 
+            // The firmware answers the address with TWEA clear: the next byte is not acknowledged
             Cpu.WriteData (TWCR, TWEN | TWINT);
             _twi.SimulateIncomingData (0x5A);
 
@@ -1094,8 +1095,8 @@ public class Twi : AvrTestBase
             Cpu.Mmio.Data[SREG] = 0x80;
             Cpu.Mmio.Data[TWAR] = 0x48 << 1;
 
-            // Enable TWI and clear TWINT, but do NOT set TWIE
-            Cpu.WriteData(TWCR, TWEN | TWINT);
+            // Enable TWI, listen for the address and clear TWINT, but do NOT set TWIE
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
 
             _twi.SimulateIncomingAddress(0x48, isWrite: true);
             Cpu.Tick(); // Allow CPU to process pending interrupts
@@ -1105,8 +1106,12 @@ public class Twi : AvrTestBase
                 Assert.That(Cpu.Pc, Is.EqualTo(0), "CPU should NOT jump to interrupt vector because TWIE is 0");
             });
 
+            // End that transfer with TWIE still clear
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            _twi.SimulateIncomingStop();
+
             // Reset TWINT, keep TWI enabled, AND enable TWIE
-            Cpu.WriteData(TWCR, TWEN | TWINT | TWIE);
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT | TWIE);
 
             _twi.SimulateIncomingAddress(0x48, isWrite: true);
             Cpu.Tick();
@@ -1114,6 +1119,329 @@ public class Twi : AvrTestBase
             Assert.Multiple(() => {
                 Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.EqualTo(0), "TWINT flag is cleared automatically by hardware when ISR executes");
                 Assert.That(Cpu.Pc, Is.EqualTo(INT_TWI), "CPU should jump to TWI interrupt vector because TWIE is 1");
+            });
+        }
+
+        // TWAR written, the TWI listening for its address, TWINT clear
+        private void Listen(byte twar = 0x48 << 1)
+        {
+            Cpu.Mmio.Data[TWAR] = twar;
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+        }
+
+        private int StatusCode => Cpu.Mmio.Data[TWSR] & TWSR_TWS_MASK;
+
+        [Test(Description = "Address: not acknowledged while TWEA or TWEN is clear, the device being disconnected from the bus")]
+        public void SlaveAddress_NotAcknowledgedWithoutTweaOrTwen()
+        {
+            Cpu.Mmio.Data[TWAR] = 0x48 << 1;
+
+            Cpu.WriteData(TWCR, TWEN | TWINT);
+            var withoutTwea = _twi.SimulateIncomingAddress(0x48, isWrite: true);
+            Cpu.WriteData(TWCR, TWEA | TWINT);
+            var withoutTwen = _twi.SimulateIncomingAddress(0x48, isWrite: true);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(withoutTwea, Is.False, "TWEA clear");
+                Assert.That(withoutTwen, Is.False, "TWEN clear");
+                Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.Zero, "no status is raised");
+            });
+        }
+
+        [Test(Description = "Slave transmit: the master's ACK asks for the next byte (0xB8), its NACK ends the transfer (0xC0)")]
+        public void SlaveTransmit_AckThenNack()
+        {
+            Listen();
+            _twi.SimulateIncomingAddress(0x48, isWrite: false);
+            var stretchedAfterAddress = _twi.IsClockStretched;
+
+            Cpu.Mmio.Data[TWDR] = 0x11;
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            var stretchedAfterRelease = _twi.IsClockStretched;
+            var first = _twi.ReadSlaveTransmitByte();
+            _twi.SimulateIncomingAck(true);
+            var afterAck = StatusCode;
+
+            Cpu.Mmio.Data[TWDR] = 0x22;
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            var second = _twi.ReadSlaveTransmitByte();
+            _twi.SimulateIncomingAck(false);
+            var afterNack = StatusCode;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(stretchedAfterAddress, Is.True, "SCL is held until the firmware answers 0xA8");
+                Assert.That(stretchedAfterRelease, Is.False);
+                Assert.That(first, Is.EqualTo(0x11));
+                Assert.That(afterAck, Is.EqualTo(0xB8), "data transmitted, ACK received");
+                Assert.That(second, Is.EqualTo(0x22));
+                Assert.That(afterNack, Is.EqualTo(0xC0), "data transmitted, NACK received");
+                Assert.That(_twi.ReadSlaveTransmitByte(), Is.EqualTo(0xFF), "no longer addressed: SDA is released");
+            });
+        }
+
+        [Test(Description = "Slave transmit: an ACK after the byte sent with TWEA clear gives 0xC8, and the master then reads ones")]
+        public void SlaveTransmit_LastByteAcknowledged()
+        {
+            Listen();
+            _twi.SimulateIncomingAddress(0x48, isWrite: false);
+            Cpu.Mmio.Data[TWDR] = 0x33;
+            Cpu.WriteData(TWCR, TWEN | TWINT); // TWEA clear: the last byte
+
+            _twi.SimulateIncomingAck(true);
+            var status = StatusCode;
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            _twi.SimulateIncomingAck(true); // the master keeps reading
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(status, Is.EqualTo(0xC8), "last data byte transmitted, ACK received");
+                Assert.That(_twi.ReadSlaveTransmitByte(), Is.EqualTo(0xFF));
+                Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.Zero, "a device that is not addressed ignores the master");
+            });
+        }
+
+        [Test(Description = "Slave transmit: the STOP that follows the master's NACK raises no status")]
+        public void SlaveTransmit_StopRaisesNothing()
+        {
+            Listen();
+            _twi.SimulateIncomingAddress(0x48, isWrite: false);
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            _twi.SimulateIncomingAck(false);
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+
+            _twi.SimulateIncomingStop();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(StatusCode, Is.EqualTo(0xF8), "0xA0 belongs to the slave receiver");
+                Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.Zero);
+            });
+        }
+
+        [Test(Description = "General call: data bytes report 0x90 with ACK and 0x98 with NACK")]
+        public void GeneralCall_DataStatuses()
+        {
+            Listen((0x48 << 1) | 0x01);
+            _twi.SimulateIncomingAddress(0x00, isWrite: true);
+
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            var acked = _twi.SimulateIncomingData(0x01);
+            var withAck = StatusCode;
+            Cpu.WriteData(TWCR, TWEN | TWINT); // TWEA clear
+            var nacked = _twi.SimulateIncomingData(0x02);
+            var withNack = StatusCode;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(acked, Is.True);
+                Assert.That(withAck, Is.EqualTo(0x90));
+                Assert.That(nacked, Is.False);
+                Assert.That(withNack, Is.EqualTo(0x98));
+            });
+        }
+
+        [Test(Description = "Slave receive: a byte for a device that is not addressed changes nothing")]
+        public void SlaveReceive_IgnoredWhenNotAddressed()
+        {
+            Listen();
+            Cpu.Mmio.Data[TWDR] = 0x11;
+
+            var acked = _twi.SimulateIncomingData(0x5A);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(acked, Is.False);
+                Assert.That(Cpu.Mmio.Data[TWDR], Is.EqualTo(0x11));
+                Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.Zero);
+            });
+        }
+
+        [Test(Description = "Slave receive: after a NACK the device is no longer addressed, so the STOP raises no 0xA0")]
+        public void SlaveReceive_NackLeavesAddressedState()
+        {
+            Listen();
+            _twi.SimulateIncomingAddress(0x48, isWrite: true);
+            Cpu.WriteData(TWCR, TWEN | TWINT); // TWEA clear: the next byte is not acknowledged
+            _twi.SimulateIncomingData(0x5A);
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+
+            _twi.SimulateIncomingStop();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(StatusCode, Is.EqualTo(0xF8));
+                Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.Zero);
+            });
+        }
+
+        [Test(Description = "Address 0: a device that never set TWAR answers neither the general call nor the START byte")]
+        public void AddressZero_NotAcknowledgedWithoutAnAddress()
+        {
+            Listen(twar: 0); // what a plain Wire.begin() leaves: TWEN and TWEA set, TWAR untouched
+
+            var generalCall = _twi.SimulateIncomingAddress(0x00, isWrite: true);
+            var startByte = _twi.SimulateIncomingAddress(0x00, isWrite: false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(generalCall, Is.False, "TWGCE is clear");
+                Assert.That(startByte, Is.False);
+                Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.Zero);
+            });
+        }
+
+        [Test(Description = "Repeated START: the receiver sees 0xA0 first, and the address is taken once the firmware has answered it")]
+        public void RepeatedStart_EndsTheTransferBeforeTheNewAddress()
+        {
+            Listen();
+            _twi.SimulateIncomingAddress(0x48, isWrite: true);
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            _twi.SimulateIncomingData(0x07);
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+
+            var first = _twi.SimulateIncomingAddress(0x48, isWrite: false);
+            var afterFirst = StatusCode;
+            var whileStretched = _twi.SimulateIncomingAddress(0x48, isWrite: false);
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            var second = _twi.SimulateIncomingAddress(0x48, isWrite: false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(first, Is.False, "the address cannot be clocked before the firmware handles 0xA0");
+                Assert.That(afterFirst, Is.EqualTo(0xA0));
+                Assert.That(whileStretched, Is.False);
+                Assert.That(second, Is.True);
+                Assert.That(StatusCode, Is.EqualTo(STATUS_SLAVE_SLAR_ACK));
+            });
+        }
+
+        [Test(Description = "Clock stretching: an event that arrives before the firmware answered the previous status is ignored")]
+        public void EventsWhileStretched_AreIgnored()
+        {
+            Listen();
+            _twi.SimulateIncomingAddress(0x48, isWrite: true); // 0x60 waits for the firmware
+
+            var early = _twi.SimulateIncomingData(0x01);
+            _twi.SimulateIncomingStop();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(early, Is.False);
+                Assert.That(StatusCode, Is.EqualTo(STATUS_SLAVE_SLAW_ACK), "the firmware still has 0x60 to handle");
+                Assert.That(_twi.IsClockStretched, Is.True);
+            });
+        }
+
+        [Test(Description = "TWEN cleared: the transfer in progress is over, a later byte raises nothing")]
+        public void DisablingTwi_EndsTheTransfer()
+        {
+            Listen();
+            _twi.SimulateIncomingAddress(0x48, isWrite: true);
+            Cpu.WriteData(TWCR, 0); // TWEN clear, with 0x60 still unanswered
+
+            var acked = _twi.SimulateIncomingData(0x01);
+            Cpu.WriteData(TWCR, TWEN | TWEA); // enabled again, as Wire.begin does, without touching TWINT
+            var addressedAgain = _twi.SimulateIncomingAddress(0x48, isWrite: true);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(acked, Is.False);
+                Assert.That(addressedAgain, Is.True, "nothing is left of the transfer that was cut short");
+            });
+        }
+
+        [Test(Description = "After a slave transfer TWSR reads 0xF8, and the device's own START is a START, not a repeated one")]
+        public void AfterSlaveTransfer_OwnStartIsNotRepeated()
+        {
+            Listen();
+            _twi.SimulateIncomingAddress(0x48, isWrite: true);
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            _twi.SimulateIncomingStop();
+            Cpu.WriteData(TWCR, TWEN | TWEA | TWINT);
+            var idle = StatusCode;
+
+            Cpu.WriteData(TWCR, TWINT | TWSTA | TWEN);
+            Cpu.Cycles++;
+            Cpu.Tick();        // the START is dispatched
+            Cpu.Cycles += 200;
+            Cpu.Tick();        // its wire time has passed
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(idle, Is.EqualTo(0xF8));
+                Assert.That(StatusCode, Is.EqualTo(0x08), "START, not 0x10");
+            });
+            _mockTwiEventHandler.Verify(t => t.Start(false), Times.Once);
+        }
+
+        [Test(Description = "Firmware: a polled slave transmitter sends three bytes and stops on the master's NACK")]
+        public void ShouldTransmitSeveralBytesActingAsSlave()
+        {
+            var asmCode = $@"
+        ldi r16, 0x44
+        sts {TWAR}, r16
+        ldi r20, 0x11
+
+        ldi r16, {TWINT | TWEA | TWEN}
+        sts {TWCR}, r16
+
+        next:
+        call wait_for_twint
+        lds r16, {TWSR}
+        andi r16, 0xf8
+        cpi r16, 0xA8
+        breq send
+        cpi r16, 0xB8
+        breq send
+        cpi r16, 0xC0
+        breq done
+        jmp error
+
+        send:
+        sts {TWDR}, r20
+        subi r20, 0xEF
+        ldi r16, {TWINT | TWEA | TWEN}
+        sts {TWCR}, r16
+        jmp next
+
+        done:
+        ldi r17, 0x42
+        ldi r16, {TWINT | TWEA | TWEN}
+        sts {TWCR}, r16
+        loop: jmp loop
+
+        wait_for_twint:
+        lds r16, {TWCR}
+        andi r16, {TWINT}
+        breq wait_for_twint
+        ret
+
+        error: break
+    ";
+
+            var program = new AsmProgram(asmCode).Compile();
+            Cpu.LoadProgram(program.Program);
+            var runner = new TestProgramRunner(Cpu,
+                _ => { Console.WriteLine($"[AVR CRASH] Breakpoint hit at PC: {Cpu.Pc}"); });
+            runner.RunInstructions(32);
+
+            Assert.That(_twi.SimulateIncomingAddress(0x22, isWrite: false), Is.True);
+            var sent = new List<byte>();
+            for (var i = 0; i < 3; i++)
+            {
+                runner.RunInstructions(32);
+                Assert.That(_twi.IsClockStretched, Is.False, "the firmware loaded TWDR and released SCL");
+                sent.Add(_twi.ReadSlaveTransmitByte());
+                _twi.SimulateIncomingAck(i < 2);
+            }
+            runner.RunInstructions(32);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(sent, Is.EqualTo(new byte[] { 0x11, 0x22, 0x33 }));
+                Assert.That(Cpu.Mmio.Data[17], Is.EqualTo(0x42), "the firmware saw the NACK as 0xC0");
             });
         }
     }
