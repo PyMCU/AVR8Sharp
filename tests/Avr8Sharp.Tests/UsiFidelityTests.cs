@@ -957,7 +957,6 @@ public class UsiFirmware
         ":00000001FF\n";
 
     [Test(Description = "ATTinyCore Wire as a USI_TWI_Slave receives a write and answers a read from a master played on SDA and SCL")]
-    [Ignore("Needs GpioPort to read a released open-collector output (DDR 1, not pulling low) from the outside: the slave keeps SCL as an output")]
     public void TwiSlaveAnswersAMaster()
     {
         Boot(TwiSlaveHex);

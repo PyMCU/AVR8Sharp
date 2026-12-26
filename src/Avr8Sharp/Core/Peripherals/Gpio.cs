@@ -262,7 +262,22 @@ public class GpioPort
 	// MCUCR, home of PUD, is at this data address on every supported chip
 	private const ushort Mcucr = 0x55;
 
-	public byte OpenCollector { get; set; } = 0;
+	// Alternate functions of the USART and the SPI: DDOE/DDOV and PVOE/PVOV of the port override tables
+	private byte _altDdrMask;
+	private byte _altDdrValue;
+	private byte _altValueMask;
+	private byte _altValue;
+
+	private byte _openCollector;
+
+	/// <summary>Output pins with an open-drain driver: a high output releases the line, and the pin reads what the bus holds.</summary>
+	public byte OpenCollector {
+		get => _openCollector;
+		set {
+			_openCollector = value;
+			UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR]);
+		}
+	}
 
 	public Action<bool>?[] ExternalClockListeners { get; } = new Action<bool>?[8];
 	
@@ -375,6 +390,7 @@ public class GpioPort
 	{
 		_overrideMask = 0xff;
 		_overrideValue = 0;
+		_altDdrMask = _altDdrValue = _altValueMask = _altValue = 0;
 		foreach (var external in _externalInts) {
 			if (external != null) external.Constant = false;
 		}
@@ -443,7 +459,10 @@ public class GpioPort
 	private bool DelegateWriteMcucr (byte value, byte oldValue, ushort address, byte mask)
 	{
 		var newValue = (byte)((oldValue & ~mask) | (value & mask));
-		_cpu.Mmio.Data[address] = newValue;
+		// Only PUD: other bits of MCUCR (IVSEL, IVCE) have owners of their own, or the default write
+		var pud = 0;
+		foreach (var gpio in _cpu.GpioPorts) pud |= gpio._portConfig.PullUpDisable;
+		_cpu.Mmio.Data[address] = (byte)((_cpu.Mmio.Data[address] & ~pud) | (newValue & pud));
 		foreach (var gpio in _cpu.GpioPorts) {
 			if (((newValue ^ oldValue) & gpio._portConfig.PullUpDisable) != 0) {
 				gpio.UpdatePinRegister (_cpu.Mmio.Data[gpio._portConfig.DDR]);
@@ -482,6 +501,44 @@ public class GpioPort
 		UpdatePinRegister (ddrMask);
 	}
 	
+	internal bool HasListeners => OnGpioChange != null;
+
+	/// <summary>
+	/// Hands the <paramref name="pins"/> to an alternate function: in <paramref name="direction"/> the function sets the
+	/// direction (an output where <paramref name="output"/> has the bit), in <paramref name="value"/> it drives the level
+	/// of an output with <see cref="SetAlternateValue"/>. Pins left out of both follow DDR and PORT again.
+	/// </summary>
+	internal void OverridePins (byte pins, byte direction, byte output, byte value)
+	{
+		_altDdrMask = (byte)((_altDdrMask & ~pins) | (direction & pins));
+		_altDdrValue = (byte)((_altDdrValue & ~pins) | (direction & output & pins));
+		_altValueMask = (byte)((_altValueMask & ~pins) | (value & pins));
+		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
+		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
+		UpdatePinRegister (ddr);
+	}
+
+	internal void SetAlternateValue (byte pin, bool high)
+	{
+		var bitMask = 1 << pin;
+		var value = (byte)(high ? _altValue | bitMask : _altValue & ~bitMask);
+		if (value == _altValue) return;
+		_altValue = value;
+		if ((_altValueMask & bitMask) == 0) return;
+		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
+		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
+		UpdatePinRegister (ddr);
+	}
+
+	internal bool ReadPin (byte pin) => (_cpu.Mmio.Data[_portConfig.PIN] & (1 << pin)) != 0;
+
+	internal bool IsDdrOutput (byte pin) => (_cpu.Mmio.Data[_portConfig.DDR] & (1 << pin)) != 0;
+
+	// Held low by SetPinValue: something outside drives the pin, a floating input does not count
+	internal bool IsDrivenLow (byte pin) => (_driven & ~_pinValue & (1 << pin)) != 0;
+
+	private byte EffectiveDdr (byte ddr) => (byte)((ddr & ~_altDdrMask) | _altDdrValue);
+
 	public void AddListener (Action<byte, byte> listener) => OnGpioChange += listener;
 	
 	public void RemoveListener (Action<byte, byte> listener) => OnGpioChange -= listener;
@@ -503,12 +560,13 @@ public class GpioPort
 	/// been enabled.</returns>
 	public PinState GetPinState (byte index)
 	{
-		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
+		var ddr = EffectiveDdr (_cpu.Mmio.Data[_portConfig.DDR]);
 		var port = _cpu.Mmio.Data[_portConfig.PORT];
 		var bitMask = (byte)(1 << index);
 		var pullUp = (port & bitMask) != 0 && (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) == 0;
 		var openState = pullUp ? PinState.InputPullup : PinState.Input;
-		var highValue = (OpenCollector & bitMask) != 0 ? openState : PinState.High;
+		// A released open-drain output does not pull up: the bus does
+		var highValue = (OpenCollector & bitMask) != 0 ? PinState.Input : PinState.High;
 		if ((ddr & bitMask) != 0) {
 			return (_lastValue & bitMask) != 0 ? highValue : PinState.Low;
 		}
@@ -548,9 +606,13 @@ public class GpioPort
 	
 	private void UpdatePinRegister (byte ddr)
 	{
+		ddr = EffectiveDdr (ddr);
 		var pullUps = (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) != 0 ? 0 : _cpu.Mmio.Data[_portConfig.PORT];
 		var pulled = pullUps & ~_driven;
-		var newPin = (byte)(((((_pinValue & _driven) | pulled) & ~ddr) | (_lastValue & ddr)) & ~DisabledInputs ());
+		// An open-drain output that is not pulling low reads the line: the outside drive, or high from the bus pull-up
+		var released = OpenCollector & ddr & _lastValue;
+		var outside = (_pinValue & _driven) | ~_driven;
+		var newPin = (byte)(((((_pinValue & _driven) | pulled) & ~ddr) | (_lastValue & ddr & ~released) | (outside & released)) & ~DisabledInputs ());
 		_cpu.Mmio.Data[_portConfig.PIN] = newPin;
 		var lastPin = _lastPin;
 		if (lastPin == newPin) return;
@@ -699,7 +761,9 @@ public class GpioPort
 	
 	private void WriteGpio (byte value, byte ddr)
 	{
-		var newValue = (byte)((((value & _overrideMask) | _overrideValue) & ddr) | (value & ~ddr));
+		ddr = EffectiveDdr (ddr);
+		var output = (byte)((((value & _overrideMask) | _overrideValue) & ~_altValueMask) | (_altValue & _altValueMask));
+		var newValue = (byte)((output & ddr) | (value & ~ddr));
 		var prevValue = _lastValue;
 		if (newValue == prevValue && ddr == _lastDdr) return;
 		_lastValue = newValue;

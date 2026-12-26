@@ -48,6 +48,10 @@ public class UsartPeripheral
         UBRRL = 0xc4,
         UBRRH = 0xc5,
         UDR = 0xc6,
+        RxdPort = 0x2b, // PORTD
+        RxdPin = 0,
+        TxdPort = 0x2b,
+        TxdPin = 1,
     };
 
     // ── ATmega2560 ──────────────────────────────────────────────────────────
@@ -65,6 +69,10 @@ public class UsartPeripheral
         UBRRL = 0xc4,
         UBRRH = 0xc5,
         UDR = 0xc6,
+        RxdPort = 0x2e, // PORTE
+        RxdPin = 0,
+        TxdPort = 0x2e,
+        TxdPin = 1,
     };
 
     /// <summary>ATmega2560 USART1: registers 0xC8-0xCE; RX 0x48, UDRE 0x4A, TX 0x4C.</summary>
@@ -79,6 +87,10 @@ public class UsartPeripheral
         UBRRL = 0xcc,
         UBRRH = 0xcd,
         UDR = 0xce,
+        RxdPort = 0x2b, // PORTD
+        RxdPin = 2,
+        TxdPort = 0x2b,
+        TxdPin = 3,
     };
 
     /// <summary>ATmega2560 USART2: registers 0xD0-0xD6; RX 0x66, UDRE 0x68, TX 0x6A.</summary>
@@ -93,6 +105,10 @@ public class UsartPeripheral
         UBRRL = 0xd4,
         UBRRH = 0xd5,
         UDR = 0xd6,
+        RxdPort = 0x102, // PORTH
+        RxdPin = 0,
+        TxdPort = 0x102,
+        TxdPin = 1,
     };
 
     /// <summary>ATmega2560 USART3: registers 0x130-0x136; RX 0x6C, UDRE 0x6E, TX 0x70.</summary>
@@ -107,6 +123,10 @@ public class UsartPeripheral
         UBRRL = 0x134,
         UBRRH = 0x135,
         UDR = 0x136,
+        RxdPort = 0x105, // PORTJ
+        RxdPin = 0,
+        TxdPort = 0x105,
+        TxdPin = 1,
     };
 
     public static Dictionary<int, int> RxMasks { get; } = new Dictionary<int, int>
@@ -119,6 +139,11 @@ public class UsartPeripheral
     };
 
     private readonly Cpu _cpu;
+    // Frames take their time on this clock, which the sleep modes that stop clkI/O hold
+    private readonly ClockGate _clock;
+
+    /// <summary>The USART's clock, for the power reduction register (PRUSARTn).</summary>
+    public ClockGate ClockGate => _clock;
     private readonly UsartConfig _config;
     private readonly uint _freqHz;
 
@@ -155,6 +180,27 @@ public class UsartPeripheral
     private ushort _incomingRxBuffer;
     private bool _incomingFrameError;
     private bool _incomingParityError;
+
+    private int _cachedBitCycles;
+    private GpioPort? _txdPort;
+    private GpioPort? _rxdPort;
+    private bool _txdDriven;
+    private readonly Action _txEdgeAction;
+    private ClockEventHandle _txEdgeEvent;
+    private ulong _txFrameStart;
+    // The wire from the start bit on, one bit per frame bit; the ones above the stop bits are the idle line
+    private int _txFrame;
+    private int _txBit;
+    private readonly Action<bool> _rxdEdgeAction;
+    private readonly Action _rxSampleAction;
+    private ClockEventHandle _rxSampleEvent;
+    private bool _rxPinFrame;
+    private ulong _rxFrameStart;
+    private int _rxBit;
+    private int _rxSample;
+    private int _rxHighSamples;
+    private int _rxPinData;
+    private bool _rxParityBit;
 
     public Action<byte>? OnByteTransmit { get; set; } = null;
     public Action<string>? OnLineTransmit { get; set; } = null;
@@ -294,6 +340,7 @@ public class UsartPeripheral
         _cpu = cpu;
         _config = config;
         _freqHz = freqHz;
+        _clock = cpu.CreateClockGate(ClockKind.Io);
 
         _rxc = new InterruptConfig(
             address: _config.RxCompleteInterrupt,
@@ -323,6 +370,9 @@ public class UsartPeripheral
         );
         
         _txCompleteAction = TxFrameEnd;
+        _txEdgeAction = TxEdge;
+        _rxdEdgeAction = RxdEdge;
+        _rxSampleAction = RxSample;
 
         _rxCompleteAction = () =>
         {
@@ -379,10 +429,15 @@ public class UsartPeripheral
                 FlushReceiver();
             }
 
+            if (((value ^ oldValue) & (UCSRB_RXEN | UCSRB_TXEN)) != 0)
+            {
+                UpdatePins();
+            }
+
             if ((value & UCSRB_TXEN) != 0 && (oldValue & UCSRB_TXEN) == 0)
             {
                 // A byte written while the transmitter was off goes out now (datasheet, UDRn)
-                if (_txBufferFull && !_txShiftBusy) StartShift(_cpu.Cycles);
+                if (_txBufferFull && !_txShiftBusy) StartShift(_clock.Cycles);
                 if (!_txBufferFull) _cpu.SetInterruptFlag(_udre);
             }
 
@@ -429,7 +484,7 @@ public class UsartPeripheral
                 return false;
             }
 
-            StartShift(_cpu.Cycles);
+            StartShift(_clock.Cycles);
             return false;
         });
 
@@ -459,6 +514,8 @@ public class UsartPeripheral
         {
             _txShiftBusy = false;
             _cpu.SetInterruptFlag(_txc);
+            // A transmitter disabled during the frame lets go of TXD now (datasheet, Disabling the Transmitter)
+            if (_txdDriven && !TxEnable) UpdatePins();
             return;
         }
 
@@ -472,7 +529,8 @@ public class UsartPeripheral
         _txShiftBusy = true;
         _txBufferFull = false;
         _txFrameEnd = start + (ulong)_cachedCyclesPerChar;
-        _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, (int)((long)_txFrameEnd - (long)_cpu.Cycles));
+        _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, (int)((long)_txFrameEnd - (long)_clock.Cycles), _clock);
+        if (_txdDriven && !MasterSpiMode && _txdPort!.HasListeners) StartTxdFrame(start, _txBuffer);
         StartFrame(_txBuffer);
     }
 
@@ -504,6 +562,147 @@ public class UsartPeripheral
     {
         _cachedRxMask = RxMasks.GetValueOrDefault(BitsPerChar, 0xff);
         _cachedCyclesPerChar = CyclesPerChar;
+        _cachedBitCycles = (UBRR + 1) * Multiplier;
+    }
+
+    // TXD is an output driven by the transmitter while it is enabled or still sending; RXD an input while the
+    // receiver is enabled (datasheet, Alternate Functions of Port D)
+    private void UpdatePins()
+    {
+        if (_config.TxdPort != 0)
+        {
+            _txdPort ??= _cpu.GpioByPort.GetValueOrDefault(_config.TxdPort);
+            var drive = TxEnable || _txShiftBusy;
+            if (_txdPort != null && drive != _txdDriven)
+            {
+                _txdDriven = drive;
+                var pin = (byte)(1 << _config.TxdPin);
+                _cpu.CancelClockEvent(_txEdgeEvent);
+                _txdPort.SetAlternateValue(_config.TxdPin, true);
+                var driven = drive ? pin : (byte)0;
+                _txdPort.OverridePins(pin, driven, driven, driven);
+            }
+        }
+
+        if (_config.RxdPort != 0)
+        {
+            if (_rxdPort == null)
+            {
+                _rxdPort = _cpu.GpioByPort.GetValueOrDefault(_config.RxdPort);
+                _rxdPort?.AddPinInputListener(_config.RxdPin, _rxdEdgeAction);
+            }
+            if (_rxdPort != null)
+            {
+                var pin = (byte)(1 << _config.RxdPin);
+                _rxdPort.OverridePins(pin, RxEnable ? pin : (byte)0, 0, 0);
+            }
+        }
+    }
+
+    private void StartTxdFrame(ulong start, ushort value)
+    {
+        var bits = BitsPerChar;
+        var data = value & ((1 << bits) - 1);
+        var frame = data << 1;
+        var length = 1 + bits;
+        if (ParityEnabled)
+        {
+            var parity = (System.Numerics.BitOperations.PopCount((uint)data) & 1) ^ (ParityOdd ? 1 : 0);
+            frame |= parity << length;
+            length++;
+        }
+        _txFrame = frame | -1 << length;
+        _txBit = 0;
+        _txFrameStart = start;
+        _cpu.CancelClockEvent(_txEdgeEvent);
+        TxEdge();
+    }
+
+    private void TxEdge()
+    {
+        var level = (_txFrame >> _txBit) & 1;
+        _txdPort!.SetAlternateValue(_config.TxdPin, level != 0);
+        if (_txFrame >> _txBit == -1) return;
+        var next = _txBit + 1;
+        while (((_txFrame >> next) & 1) == level) next++;
+        _txBit = next;
+        var due = _txFrameStart + (ulong)(next * _cachedBitCycles);
+        _txEdgeEvent = _cpu.ScheduleClockEvent(_txEdgeAction, (int)((long)due - (long)_clock.Cycles), _clock);
+    }
+
+    // A falling edge on RXD starts a frame: that moment is sample 1 of the start bit (datasheet, Asynchronous Clock Recovery)
+    private void RxdEdge(bool level)
+    {
+        if (level || _rxPinFrame || _rxBusyValue || !RxEnable || !_clock.Running || SyncMode || MasterSpiMode) return;
+        _rxPinFrame = true;
+        _rxBusyValue = true;
+        _rxFrameStart = _clock.Cycles;
+        _rxBit = 0;
+        _rxSample = 0;
+        _rxHighSamples = 0;
+        _rxPinData = 0;
+        ScheduleRxSample();
+    }
+
+    // Samples 8, 9 and 10 of 16 (4, 5 and 6 of 8 with U2X) of each bit decide its level by majority (datasheet, Asynchronous Data Recovery)
+    private void ScheduleRxSample()
+    {
+        var samplesPerBit = Multiplier;
+        var sample = _rxBit * samplesPerBit + samplesPerBit / 2 - 1 + _rxSample;
+        var due = _rxFrameStart + (ulong)(sample * (UBRR + 1));
+        _rxSampleEvent = _cpu.ScheduleClockEvent(_rxSampleAction, (int)((long)due - (long)_clock.Cycles), _clock);
+    }
+
+    private void RxSample()
+    {
+        if (_rxdPort!.ReadPin(_config.RxdPin)) _rxHighSamples++;
+        if (++_rxSample < 3)
+        {
+            ScheduleRxSample();
+            return;
+        }
+
+        var bit = _rxHighSamples >= 2;
+        _rxSample = 0;
+        _rxHighSamples = 0;
+        var bits = BitsPerChar;
+        if (_rxBit == 0)
+        {
+            // A start bit that reads high is a noise spike: wait for the next falling edge
+            if (bit)
+            {
+                StopRxdFrame();
+                return;
+            }
+            RxStartBit();
+        }
+        else if (_rxBit <= bits)
+        {
+            if (bit) _rxPinData |= 1 << (_rxBit - 1);
+        }
+        else if (ParityEnabled && _rxBit == bits + 1)
+        {
+            _rxParityBit = bit;
+        }
+        else
+        {
+            // Only the first stop bit is sampled, and a low one is a frame error
+            var parity = ((System.Numerics.BitOperations.PopCount((uint)_rxPinData) & 1) ^ (ParityOdd ? 1 : 0)) != 0;
+            StopRxdFrame();
+            RxFrameEnd((ushort)_rxPinData, !bit, ParityEnabled && _rxParityBit != parity);
+            return;
+        }
+
+        _rxBit++;
+        ScheduleRxSample();
+    }
+
+    private void StopRxdFrame()
+    {
+        if (!_rxPinFrame) return;
+        _rxPinFrame = false;
+        _rxBusyValue = false;
+        _cpu.CancelClockEvent(_rxSampleEvent);
     }
 
     public void Reset()
@@ -515,6 +714,7 @@ public class UsartPeripheral
         _txShiftBusy = false;
         _txBufferFull = false;
         FlushReceiver();
+        UpdatePins();
         _incomingRxBuffer = 0;
         _incomingFrameError = false;
         _incomingParityError = false;
@@ -546,7 +746,7 @@ public class UsartPeripheral
             _incomingRxBuffer = value;
             _incomingFrameError = frameError;
             _incomingParityError = parityError;
-            _rxFrameEndEvent = _cpu.ScheduleClockEvent(_rxCompleteAction, _cachedCyclesPerChar);
+            _rxFrameEndEvent = _cpu.ScheduleClockEvent(_rxCompleteAction, _cachedCyclesPerChar, _clock);
         }
 
         return true;
@@ -624,6 +824,7 @@ public class UsartPeripheral
 
     private void FlushReceiver()
     {
+        StopRxdFrame();
         _cpu.CancelClockEvent(_rxFrameEndEvent);
         _rxBusyValue = false;
         _rxCount = 0;
@@ -645,4 +846,11 @@ public class UsartConfig
     public ushort UBRRL { get; set; }
     public ushort UBRRH { get; set; }
     public ushort UDR { get; set; }
+
+    /// <summary>PORTx address of the port that holds RXD, or 0 when the pin is not modelled.</summary>
+    public ushort RxdPort { get; set; }
+    public byte RxdPin { get; set; }
+    /// <summary>PORTx address of the port that holds TXD, or 0 when the pin is not modelled.</summary>
+    public ushort TxdPort { get; set; }
+    public byte TxdPin { get; set; }
 }
