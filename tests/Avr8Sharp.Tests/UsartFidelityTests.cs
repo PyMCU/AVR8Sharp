@@ -223,14 +223,20 @@ public class UsartFidelity
 		protected override void SetupPeripherals()
 		{
 			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
-			_usart.OnByteTransmit = b => _sent.Add((b, Cpu.Cycles));
+			_usart.OnByteTransmit = b => _sent.Add((b, Cpu.Cycles - T0));
 			_sent.Clear();
 			Cpu.WriteData(UBRR0L, 103);
+			Cpu.Cycles = T0;
 		}
+
+		// The tests start on the first tick of txclk after the UBRR0L write, where a byte written goes to the shift register
+		// at once ("A clock is generated each time the counter reaches zero", Internal Clock Generation); cycles are
+		// counted from there
+		const ulong T0 = 1664;
 
 		private void TickAt(ulong cycle)
 		{
-			Cpu.Cycles = cycle;
+			Cpu.Cycles = T0 + cycle;
 			Cpu.Tick();
 		}
 
@@ -357,6 +363,9 @@ public class UsartFidelity
 			_bytes.Clear();
 			_usart.OnFrameTransmit = f => _frames.Add(f);
 			_usart.OnByteTransmit = b => _bytes.Add(b);
+			// On the first tick of txclk (UBRR = 0: every 16 cycles from reset), where a byte written goes to the shift
+			// register at once ("A clock is generated each time the counter reaches zero", Internal Clock Generation)
+			Cpu.Cycles = 16;
 		}
 
 		[Test(Description = "OnFrameTransmit carries TXB8 as it was when UDR was written, also for a byte that waits in the buffer")]
@@ -400,11 +409,17 @@ public class UsartFidelity
 			Cpu.WriteData(UCSR0C, UMSEL_SPI);
 			Cpu.WriteData(UCSR0B, RXEN | TXEN);
 			Cpu.WriteData(UBRR0L, 3); // 16 MHz / (2 x 4) = 2 MHz, 8 bits in 64 cycles
+			Cpu.Cycles = T0;
 		}
+
+		// The tests start on the first tick of txclk after the UBRR0L write, where a byte written goes to the shift register
+		// at once ("A clock is generated each time the counter reaches zero", Internal Clock Generation); cycles are
+		// counted from there
+		const ulong T0 = 8;
 
 		private void TickAt(ulong cycle)
 		{
-			Cpu.Cycles = cycle;
+			Cpu.Cycles = T0 + cycle;
 			Cpu.Tick();
 		}
 

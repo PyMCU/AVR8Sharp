@@ -211,7 +211,9 @@ public class SerialPins : AvrTestBase
 		Cpu.WriteData (UBRR0L, 1);
 		Cpu.WriteData (UCSR0B, TXEN);
 		Cpu.WriteData (UDR0, 0x00);
-		Run (32);
+		// The frame starts on the first tick of txclk, 32 cycles after the UBRR0L write ("A clock is generated each time the
+		// counter reaches zero", Internal Clock Generation)
+		Run (32 + 32);
 		Assert.That (Cpu.Mmio.Data[PIND] & (1 << TXD), Is.Not.Zero, "no per-bit events without a listener");
 
 		Cpu.WriteData (UCSR0B, 0);

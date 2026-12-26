@@ -132,6 +132,10 @@ public class Reset : AvrTestBase
 		Cpu.WriteData(UCSR0B, TXEN);
 		Assert.That(Cpu.ReadData(UCSR0A) & UDRE, Is.EqualTo(UDRE));
 		Cpu.WriteData(UDR0, 0x42);
+		// It moves to the shift register on the first tick of txclk after the reset ("A clock is generated each time the
+		// counter reaches zero", Internal Clock Generation): 16 cycles at UBRR = 0
+		Cpu.Cycles += 16;
+		Cpu.Tick();
 
 		Assert.That(sent, Is.EqualTo(new byte[] { 0x42 }));
 

@@ -177,6 +177,10 @@ public class Allocations : AvrTestBase
 		var sent = 0;
 		_usart.OnByteTransmit = _ => sent++;
 		Cpu.WriteData (UCSR0B, TXEN);
+		// To the first tick of txclk (every 16 cycles at UBRR = 0), where a byte goes straight to the shift register ("A
+		// clock is generated each time the counter reaches zero", Internal Clock Generation); a frame is a whole number of ticks
+		Cpu.Cycles += 16;
+		Cpu.Tick ();
 
 		AssertNoAllocations (() => {
 			Cpu.WriteData (UDR0, 0x41); // straight to the shift register

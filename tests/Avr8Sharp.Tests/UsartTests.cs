@@ -123,7 +123,12 @@ public class Usart : AvrTestBase
 		
 		Cpu.WriteData (UCSR0B, TXEN);
 		Cpu.WriteData (UDR0, 0x61);
-		
+		// "A clock is generated each time the counter reaches zero" (Internal Clock Generation): the byte moves to the shift
+	// register on the first tick of txclk, 16 x (UBRR + 1) cycles after the count started at reset
+		Assert.That (byteTransmitCount, Is.Zero);
+		Cpu.Cycles += 16;
+		Cpu.Tick ();
+
 		Assert.That (byteTransmitCount, Is.EqualTo(0x61));
 	}
 
@@ -368,6 +373,10 @@ public class Usart : AvrTestBase
 			Cpu.WriteData (UCSR0B, TXCIE | TXEN);
 			Cpu.WriteData (UDR0, 0x61);
 			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I-------
+			// "A clock is generated each time the counter reaches zero" (Internal Clock Generation): the byte moves to the shift
+		// register on the first tick of txclk, 16 x (UBRR + 1) cycles after the count started at reset
+			Cpu.Cycles = 999_999;
+			Cpu.Tick();
 			Cpu.Cycles = 1_000_000;
 			Cpu.Tick();
             Assert.Multiple(() =>
@@ -397,6 +406,10 @@ public class Usart : AvrTestBase
 			Cpu.WriteData (UCSR0B, UDRIE | TXEN);
 			Cpu.WriteData (UDR0, 0x61);
 			Cpu.Mmio.Data[SREG] = 0; // SREG: 0 (disable interrupts)
+			// "A clock is generated each time the counter reaches zero" (Internal Clock Generation): the byte moves to the shift
+		// register on the first tick of txclk, 16 x (UBRR + 1) cycles after the count started at reset
+			Cpu.Cycles = 999_999;
+			Cpu.Tick();
 			Cpu.Cycles = 1_000_000;
 			Cpu.Tick();
 			Assert.Multiple(() =>
@@ -420,15 +433,21 @@ public class Usart : AvrTestBase
 		protected override void SetupPeripherals()
 		{
 			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
-			_usart.OnByteTransmit = b => _sent.Add((b, Cpu.Cycles));
+			_usart.OnByteTransmit = b => _sent.Add((b, Cpu.Cycles - T0));
 			_sent.Clear();
 			Cpu.WriteData(UBRR0L, 103);
 			Cpu.WriteData(UCSR0B, TXEN);
+			Cpu.Cycles = T0;
 		}
+
+		// The tests start on the first tick of txclk after the UBRR0L write, where a byte written goes to the shift register
+		// at once ("The Transmitter divides the baud rate generator clock output by 2, 8 or 16", Internal Clock Generation);
+		// cycles are counted from there
+		const ulong T0 = 1664;
 
 		private void TickAt(ulong cycle)
 		{
-			Cpu.Cycles = cycle;
+			Cpu.Cycles = T0 + cycle;
 			Cpu.Tick();
 		}
 
@@ -520,12 +539,13 @@ public class Usart : AvrTestBase
 			Cpu.WriteData(UBRR0L, 103);
 			Cpu.WriteData(UCSR0B, TXEN);
 			Cpu.WriteData(UDR0, 0x43);
-			Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.EqualTo(UDRE), "the new byte went straight to the idle shift register");
+			Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.Zero, "the new byte waits for the first tick of txclk after the UBRR0L write");
 
-			TickAt(Frame / 2 + Frame);
+			TickAt(Frame / 2 + 1664);
+			TickAt(Frame / 2 + 1664 + Frame);
 			Assert.Multiple(() =>
 			{
-				Assert.That(_sent, Is.EqualTo(new[] { ((byte)0x41, 0UL), ((byte)0x43, Frame / 2) }), "the buffered byte is gone");
+				Assert.That(_sent, Is.EqualTo(new[] { ((byte)0x41, 0UL), ((byte)0x43, Frame / 2 + 1664) }), "the buffered byte is gone");
 				Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo(TXC), "the frame started after the reset ends on time");
 			});
 		}
@@ -727,16 +747,18 @@ public class Usart : AvrTestBase
 			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
-		[Test(Description = "Should set the TXC bit after ~1.04mS when baud rate set to 9600")]
+		// The frame starts on the first tick of txclk, 1664 cycles after the UBRR0L write ("A clock is generated each time the
+		// counter reaches zero", Internal Clock Generation), and lasts 16,640 cycles
+		[Test(Description = "Should set the TXC bit one frame (~1.04 ms) after the first tick of txclk when baud rate set to 9600")]
 		public void TxComplete()
 		{
 			Cpu.WriteData (UCSR0B, TXEN);
 			Cpu.WriteData (UBRR0L, 103); // baud: 9600
 			Cpu.WriteData (UDR0, 0x48); // 'H'
-			Cpu.Cycles += 16_000; // 1ms
+			Cpu.Cycles += 18_303;
 			Cpu.Tick();
 			Assert.That ((Cpu.Mmio.Data[UCSR0A] & TXC), Is.EqualTo(0));
-			Cpu.Cycles += 800; // 0.05ms
+			Cpu.Cycles += 1;
 			Cpu.Tick();
 			Assert.That ((Cpu.Mmio.Data[UCSR0A] & TXC), Is.EqualTo(TXC));
 		}
@@ -860,9 +882,12 @@ public class Usart : AvrTestBase
 			byte? received = null;
 			_usart3.OnByteTransmit = b => received = b;
 
-			// Enable TX, then write a byte — OnByteTransmit fires immediately
+			// Enable TX, then write a byte: OnByteTransmit fires when it moves to the shift register, on the first tick of
+			// txclk ("A clock is generated each time the counter reaches zero", Internal Clock Generation)
 			Cpu.WriteData (UCSR3B, TXEN);
 			Cpu.WriteData (UDR3, 0x55);
+			Cpu.Cycles += 16;
+			Cpu.Tick ();
 
 			Assert.That (received, Is.EqualTo (0x55), "USART3 must invoke OnByteTransmit with the transmitted byte");
 		}

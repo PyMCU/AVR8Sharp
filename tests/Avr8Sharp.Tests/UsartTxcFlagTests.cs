@@ -32,7 +32,11 @@ public class UsartTxcFlag : AvrTestBase
 		Cpu.WriteData (UCSR0B, TXEN);
 		Cpu.WriteData (UBRR0L, 103);
 		Cpu.WriteData (UDR0, 0x41);
+		// the byte waits for the first tick of txclk after the UBRR0L write ("A clock is generated each time the counter
+		// reaches zero"), and the frame scheduled from it ends one step after a jump
 		Cpu.Cycles += 20_000; // one frame is 16,640 cycles
+		Cpu.Tick ();
+		Cpu.Cycles += 1;
 		Cpu.Tick ();
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC), "the first frame is out");
 
@@ -54,7 +58,11 @@ public class UsartTxcFlag : AvrTestBase
 		Cpu.WriteData (UCSR0B, TXEN);
 		Cpu.WriteData (UBRR0L, 1);
 		Cpu.WriteData (UDR0, 0x41);
+		// the byte waits for the first tick of txclk after the UBRR0L write ("A clock is generated each time the counter
+		// reaches zero"), and the frame scheduled from it ends one step after a jump
 		Cpu.Cycles += 100;
+		Cpu.Tick ();
+		Cpu.Cycles += 1;
 		Cpu.Tick ();
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC));
 		Cpu.WriteData (UDR0, 0x42);
@@ -67,7 +75,11 @@ public class UsartTxcFlag : AvrTestBase
 		Cpu.WriteData (UCSR0B, TXEN);
 		Cpu.WriteData (UBRR0L, 0);
 		Cpu.WriteData (UDR0, 0x41);
+		// the byte waits for the first tick of txclk after the UBRR0L write ("A clock is generated each time the counter
+		// reaches zero"), and the frame scheduled from it ends one step after a jump
 		Cpu.Cycles += 200;
+		Cpu.Tick ();
+		Cpu.Cycles += 1;
 		Cpu.Tick ();
 		Cpu.WriteData (UDR0, 0x42);
 		Cpu.WriteData (UCSR0B, TXEN | TXCIE);

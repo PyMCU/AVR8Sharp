@@ -178,7 +178,9 @@ public class UsartClockPins : AvrTestBase
 		RecordPins ();
 
 		Cpu.WriteData (UDR0, 0x00);
-		Run (32);
+		// The byte waits for the first tick of txclk, 4 cycles after the UBRR0L write ("A clock is generated each time the
+		// counter reaches zero", Internal Clock Generation)
+		Run (4 + 32);
 
 		Assert.That (_xck, Has.Count.EqualTo (16));
 		Assert.That (Cpu.ReadData (UDR0), Is.EqualTo (0x42));
@@ -194,6 +196,9 @@ public class UsartClockPins : AvrTestBase
 		_usart.OnSpiTransfer = _ => 0x42;
 
 		Cpu.WriteData (UDR0, 0x11);
+		// The byte waits for the first tick of txclk, 4 cycles after the UBRR0L write ("A clock is generated each time the
+		// counter reaches zero", Internal Clock Generation)
+		Run (4);
 		var xckHigh = 0;
 		for (var i = 0; i < 31; i++) {
 			Run (1);
@@ -240,6 +245,9 @@ public class UsartClockPins : AvrTestBase
 		Cpu.WriteData (UBRR0L, 1);
 
 		Cpu.WriteData (UDR0, 0x5A);
+		// The byte waits for the first tick of txclk, 4 cycles after the UBRR0L write ("A clock is generated each time the
+		// counter reaches zero", Internal Clock Generation)
+		Run (4);
 		var xckHigh = 0;
 		for (var i = 0; i < 31; i++) {
 			Run (1);

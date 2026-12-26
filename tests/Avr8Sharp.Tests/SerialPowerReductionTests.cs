@@ -80,7 +80,9 @@ public class SerialPowerReduction : AvrTestBase
 		var sent = new List<byte> ();
 		_usart.OnByteTransmit = sent.Add;
 		Cpu.WriteData (UDR0, 0x41);
-		Run (_usart.CyclesPerChar);
+		// The frame starts on the first tick of txclk, 16 x 10 = 160 cycles after the UBRR0L write ("A clock is generated
+		// each time the counter reaches zero", Internal Clock Generation)
+		Run (160 + _usart.CyclesPerChar);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC));
 		Cpu.WriteData (UDR0, 0x42); // a frame in flight
 		Run (100);

@@ -631,10 +631,11 @@ public class UsartPeripheral
         }
         // A choice, as the datasheet does not say how the divider is phased: it counts from the last UBRRnL write, which
         // also reloads the down-counter, so txclk ticks every Multiplier (UBRR + 1) cycles from it. A byte written on
-        // the cycle of a tick goes with that tick.
+        // the cycle of a tick goes with that tick; the cycle of the UBRRnL write is none: "A clock is generated each
+        // time the counter reaches zero", and the write only loads it (Internal Clock Generation).
         var period = (ulong)(Multiplier * (UBRR + 1));
         var now = _clock.Cycles;
-        var wait = (period - (now - _baudPhase) % period) % period;
+        var wait = now == _baudPhase ? period : (period - (now - _baudPhase) % period) % period;
         _txLoadDue = now + wait;
         if (wait == 0)
         {
@@ -839,7 +840,9 @@ public class UsartPeripheral
         _rxPinFrame = true;
         _rxBusyValue = true;
         var period = (ulong)(UBRR + 1);
-        _rxFrameStart = _clock.Cycles + (period - (_clock.Cycles - _baudPhase) % period) % period;
+        // The cycle of a UBRRnL write is no tick: the write loads the down-counter and generates no clock
+        _rxFrameStart = _clock.Cycles == _baudPhase ? _baudPhase + period
+            : _clock.Cycles + (period - (_clock.Cycles - _baudPhase) % period) % period;
         _rxBit = 0;
         _rxSample = 0;
         _rxHighSamples = 0;
