@@ -413,7 +413,8 @@ public static class ReservedBits
 		(0x26, "ADCSRA", 0b1111_1111),
 		(0x25, "ADCH",   0b1111_1111),
 		(0x24, "ADCL",   0b1111_1111),
-		(0x23, "ADCSRB", 0b1101_0111),
+		// 16.13.4 marks bits 5 and 3 R/W, and bit 3 "will always read as what was wrote there"; 15.2.2 and the summary show them as "-"
+		(0x23, "ADCSRB", 0b1111_1111),
 		(0x21, "DIDR0",  0b1111_1111),
 		(0x20, "PRR",    0b0000_1111),
 	];

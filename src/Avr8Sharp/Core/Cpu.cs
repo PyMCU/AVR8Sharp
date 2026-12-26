@@ -55,6 +55,12 @@ public unsafe partial class Cpu
 
 	#region Public Properties
 	public Action OnWatchdogReset { get; set; } = () => { };
+	/// <summary>
+	/// Raised by <see cref="Reset"/> for every peripheral to return to its reset state. With a reset time-out
+	/// (<see cref="ResetDelayCycles"/>) it is raised twice for one reset, when the reset is asserted and again when
+	/// it is released, so that every time base starts at the release: a handler has to give the same state both
+	/// times. <see cref="InReset"/> is true during the first call and false during the second.
+	/// </summary>
 	public event Action? OnPeripheralReset;
 	/// <summary>
 	/// Raised when this CPU dispatches an interrupt. Arguments: vector address, PC that was
@@ -146,8 +152,10 @@ public unsafe partial class Cpu
 		get => _sleepLimit;
 		set {
 			_sleepLimit = value;
-			if (_resetHoldUntil != 0) PassResetHold ();
-			else if (_sleeping || _haltedUntil != 0) LeaveStopIfMoved ();
+			// A loop sets 0 when its run is over: a hold the run did not finish waits for the next one
+			if (_resetHoldUntil != 0) {
+				if (value != 0) PassResetHold ();
+			} else if (_sleeping || _haltedUntil != 0) LeaveStopIfMoved ();
 		}
 	}
 
@@ -544,6 +552,7 @@ public unsafe partial class Cpu
 	
 	public void LoadProgram (ushort[] program)
 	{
+		_selfProgramming?.HostWritesFlash ();
 		Array.Copy(program, ProgramMemory, program.Length);
 	}
 	public void LoadProgram (byte[] program)

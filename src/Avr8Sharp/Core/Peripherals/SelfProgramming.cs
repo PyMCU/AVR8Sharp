@@ -817,6 +817,8 @@ public class SelfProgrammingPeripheral
     // A host that writes the flash acts as a programmer does: the section is readable again, with its contents
     internal void HostWritesFlash()
     {
+        // A page operation in flight lands before the host's write, not over it
+        Complete();
         if (!_rwwBlocked) return;
         UnblockRww();
         UpdateRedirect();
