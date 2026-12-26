@@ -332,19 +332,11 @@ public class UsiPeripheral
         if ((long)_cpu.EventCycle > _usidrWriteEdge) Shift(input);
     }
 
-    // The edge a write lands on, as the port dates it (WrittenFrom): the end of the cycle Cpu.Cycles holds, for every
-    // instruction that writes a register (OUT in its only cycle, SBI, CBI, ST, STD and STS in their second, which they
-    // have counted by then: Figure 8-4). A write by the host between two instructions lands at once, before any edge
-    // that comes after it, so no edge falls within it (-1). The opcode is looked at only to tell an instruction from
-    // the host, as the port does. An edge from outside is dated by the cycle it reaches the pin, a clock event by the
-    // cycle it was due on (Cpu.EventCycle).
-    private long WriteEdge()
-    {
-        var pc = _cpu.Pc;
-        var opcode = pc < _cpu.ProgramMemory.Length ? _cpu.ProgramMemory[pc] : (ushort)0;
-        if ((opcode & 0xf800) == 0xb800 || (opcode & 0xfd00) == 0x9800 || (opcode & 0xfe00) == 0x9200 || (opcode & 0xd200) == 0x8200) return (long)_cpu.Cycles + 1;
-        return -1;
-    }
+    // The edge a write lands on: the end of the cycle that writes, for an instruction (OUT in its only cycle, SBI,
+    // CBI, ST, STD and STS in their second: Figure 8-4). A write by the host between two instructions lands at once,
+    // before any edge that comes after it, so no edge falls within it (-1). An edge from outside is dated by the
+    // cycle it reaches the pin, a clock event by the cycle it was due on (Cpu.EventCycle).
+    private long WriteEdge() => _cpu.InInstructionWrite ? (long)_cpu.Cycles + 1 : -1;
 
     private void Shift(bool input)
     {

@@ -138,14 +138,22 @@ public unsafe partial class Cpu
 	private ulong _eventCycle = ulong.MaxValue;
 
 	/// <summary>
-	/// The cycle on which what is happening now happens. In the callback of a clock event, and in what it
-	/// calls (a pin listener, a flag notification), that is the cycle the event was due on: the cycle
-	/// counter may be past it by up to an instruction, because events are served between instructions
-	/// (and, inside a load, a store, SBI or CBI, before the register access of its second cycle).
+	/// The cycle from whose start what is happening now is in effect. In the callback of a clock event, and
+	/// in what it calls (a pin listener, a flag notification), that is the cycle the event was due on: the
+	/// cycle counter may be past it by up to an instruction, because events are served between instructions
+	/// (and, inside a load, a store, SBI or CBI, before the register access of its second cycle). In a
+	/// register write made by an instruction, and in what its hooks call, it is the cycle after the one the
+	/// instruction writes in: a write lands at the end of its cycle, which is the start of the next.
 	/// Anywhere else it is <see cref="Cycles"/>. A host that measures or forwards pin edges dates them
 	/// with this.
 	/// </summary>
-	public ulong EventCycle => _eventCycle != ulong.MaxValue ? _eventCycle : Cycles;
+	public ulong EventCycle => _eventCycle != ulong.MaxValue ? _eventCycle : _instructionWrite ? Cycles + 1 : Cycles;
+
+	/// <summary>True in the hooks of a register write made by an instruction, false in those of a write by the host or by a clock event.</summary>
+	internal bool InInstructionWrite => _instructionWrite;
+
+	// A bool of its own and not a date in _eventCycle: two byte stores around every register write of an instruction
+	private bool _instructionWrite;
 
 	/// <summary>
 	/// True from a SLEEP instruction until the CPU runs again: an enabled interrupt starts the wake-up,
@@ -506,12 +514,25 @@ public unsafe partial class Cpu
 	internal void WriteDataSreg (ushort address, byte value)
 	{
 		if (address != 95) {
+			// In effect from the end of this cycle: see EventCycle
+			_instructionWrite = true;
 			Mmio.WriteData (address, value);
+			_instructionWrite = false;
 			return;
 		}
 		var wasEnabled = (_ram[95] & 0x80) != 0;
 		Mmio.WriteData (address, value);
 		if (!wasEnabled && (value & 0x80) != 0) HoldInterrupts ();
+	}
+
+	/// <summary>The write of SBI and CBI, made in their second cycle, which the handler has counted.</summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal void WriteBit (ushort address, byte value, byte mask)
+	{
+		if (EventsCutBeforeAccess ()) return;
+		_instructionWrite = true;
+		Mmio.WriteData (address, value, mask);
+		_instructionWrite = false;
 	}
 
 	/// <summary>
@@ -548,7 +569,9 @@ public unsafe partial class Cpu
 		}
 		if (EventsCutBeforeAccess ()) return;
 		if (address != 95) {
+			_instructionWrite = true;
 			mmio.WriteHooked (address, value, 0xff);
+			_instructionWrite = false;
 			return;
 		}
 		StoreSreg (value);
@@ -569,6 +592,16 @@ public unsafe partial class Cpu
 	// Counts the resets, for ServeEventsBeforeAccess to see one
 	private uint _resets;
 
+	/// <summary>
+	/// True in a clock event that is served inside a load, a store, SBI or CBI, before its register access: the
+	/// instruction at the program counter makes that access in the cycle the counter is on.
+	/// </summary>
+	internal bool ServingBeforeAccess { get; private set; }
+
+	// For the external memory: its bus cycle follows figures of its own, not the landing of a register write, and
+	// its write hook dates what it does by the cycle counter, which it moves along the figure
+	internal void DateByCycleCounter () => _instructionWrite = false;
+
 	// Clock events are served between instructions, with one exception, which is here: an event due by the second
 	// cycle of an instruction comes before the register access the instruction makes in that cycle, as it comes
 	// before an instruction of one cycle (IN, OUT) that runs in that cycle. Returns -1, or, when an event moved the
@@ -580,7 +613,9 @@ public unsafe partial class Cpu
 		if (_clockEventCount == 0 || _clockEvents[_clockHead].Cycles > Cycles) return -1;
 		var pc = Pc;
 		var resets = _resets;
+		ServingBeforeAccess = true;
 		RunDueClockEvents ();
+		ServingBeforeAccess = false;
 		if (!_interruptHold) _nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
 		if (Pc == pc && _resets == resets) return -1;
 		var opcode = pc < _flashWords ? _flash[pc] : (ushort)0;
@@ -656,6 +691,7 @@ public unsafe partial class Cpu
 		_sregArith = 0;
 		Pc = 0;
 		_resets++;
+		_instructionWrite = false;
 		for (var i = 0; i < _pendingInterrupts.Length; i++) {
 			_pendingInterrupts[i] = null;
 		}

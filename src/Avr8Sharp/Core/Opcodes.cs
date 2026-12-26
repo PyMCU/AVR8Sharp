@@ -159,8 +159,7 @@ public static unsafe class Opcodes
         // 2 cycles on the classic AVR core (AVRe/AVRe+), like its sibling SBI: read in the first, written in the
         // second. The single-cycle timing belongs to the reduced core (AVRrc) and AVRxt.
         cpu.Cycles++;
-        if (cpu.EventsCutBeforeAccess()) return;
-        cpu.WriteData((ushort)((A >> 3) + 32), (byte)(R & ~mask), mask);
+        cpu.WriteBit((ushort)((A >> 3) + 32), (byte)(R & ~mask), mask);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -790,8 +789,7 @@ public static unsafe class Opcodes
         // Read in the first cycle, written in the second
         var value = cpu.ReadData((ushort)target);
         cpu.Cycles++;
-        if (cpu.EventsCutBeforeAccess()) return;
-        cpu.WriteData((ushort)target, (byte)(value | mask), (byte)mask);
+        cpu.WriteBit((ushort)target, (byte)(value | mask), (byte)mask);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

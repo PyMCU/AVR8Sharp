@@ -237,6 +237,7 @@ public sealed class ExternalMemoryPeripheral
     {
         var portA = _portA;
         var keeper = portA != null && portA.Keeper != 0;
+        _cpu.DateByCycleCounter();
         var now = _cpu.Cycles;
         // T1 is the first cycle of the instruction; the loads and stores access in their second, after counting it
         var pc = _cpu.Pc;

@@ -222,6 +222,38 @@ public class GpioSynchroniser : AvrTestBase
 			Is.EqualTo (new[] { 0, 1, 1, 1 }));
 	}
 
+	[Test (Description = "A register written by the host just before an instruction that writes a register is still the host's write: it reads from the next cycle, where the instruction's own write would read one later")]
+	public void HostRegisterWriteBeforeAWritingInstruction ()
+	{
+		Run (Output + @"
+			out DDRD, r16
+			in r17, PINB
+			in r18, PINB
+		", 4);
+		Cpu.WriteData (PORTB, 0x01);
+		runner.RunInstructions (3);
+		Assert.That (new[] { Cpu.Mmio.Data[17], Cpu.Mmio.Data[18] }.Select (v => v & 1), Is.EqualTo (new[] { 1, 1 }));
+	}
+
+	[Test (Description = "A level dated on cycle t reads from t + 1 whichever instruction reads: IN in its only cycle, a load in its second, " +
+	                     "also when the clock event that brings the level is served inside the load, before its read")]
+	public void DatedLevelReadsOneCycleAfterItsCycle_ByInAndByLoads (
+		[Values ("in r17, PINB", "lds r17, 0x23", "ld r17, X", "ldd r17, Y+1")] string read,
+		[Values (-2, -1, 0, 1)] int offset)
+	{
+		// The read is made in cycle 10
+		var cycleOfTheRead = read.StartsWith ("in") ? 0 : 1;
+		portB.SetPinValue (0, true, atCycle: (ulong)(10 + offset));
+		Run ($@"
+			ldi r26, {PINB}
+			ldi r27, 0
+			ldi r28, {PINB - 1}
+			ldi r29, 0
+			{string.Concat (Enumerable.Repeat ("nop\n", 6 - cycleOfTheRead))}
+			{read}", 4 + 6 - cycleOfTheRead + 1);
+		Assert.That (Cpu.Mmio.Data[17] & 1, Is.EqualTo (offset < 0 ? 1 : 0));
+	}
+
 	[Test (Description = "A level dated with a cycle reaches PINx one cycle after that cycle")]
 	public void DatedHostLevelReadsOneCycleAfterItsCycle ()
 	{
@@ -278,10 +310,11 @@ public class GpioSynchroniser : AvrTestBase
 		Assert.That (Cpu.Mmio.Data[17] & 1, Is.Zero, "while IN reads the synchroniser");
 	}
 
-	// Data Memory Access Times (Figure 8-4): a store writes in its second cycle, as SBI and CBI do. The edge at the pin
-	// carries the cycle of the write, whichever instruction makes it, and PINx shows it to IN from the same cycle on.
+	// Data Memory Access Times (Figure 8-4): a store writes in its second cycle, as SBI and CBI do. The write lands at
+	// the end of its cycle, whichever instruction makes it: the edge at the pin is dated with the cycle after
+	// (Cpu.EventCycle), and PINx shows it to IN one cycle later still.
 	[Test]
-	public void EdgeCarriesTheCycleOfTheWrite (
+	public void EdgeIsDatedByTheEndOfTheCycleOfTheWrite (
 		[Values ("out PORTB, r16", "sbi PORTB, 0", "sts 0x25, r16", "st X, r16", "st X+, r16", "st -X, r16", "std Y+1, r16", "out PINB, r16")] string write,
 		[Values (0, 1)] int k,
 		[Values (0, 1, 2)] int gap)
@@ -304,7 +337,7 @@ public class GpioSynchroniser : AvrTestBase
 			{string.Concat (Enumerable.Repeat ("nop\n", gap))}
 			in r17, PINB", 6 + before + 1 + gap + 1);
 		Assert.Multiple (() => {
-			Assert.That (edges, Is.EqualTo (new[] { (ulong)(10 + k) }), "the cycle of the edge");
+			Assert.That (edges, Is.EqualTo (new[] { (ulong)(11 + k) }), "the edge, at the end of the cycle of the write");
 			Assert.That (Cpu.Mmio.Data[17] & 1, Is.EqualTo (gap == 0 ? 0 : 1), $"IN {gap + 1} cycles after the write");
 		});
 	}

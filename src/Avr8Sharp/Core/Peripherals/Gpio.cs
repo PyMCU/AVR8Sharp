@@ -381,7 +381,7 @@ public class GpioPort
 	/// In an <see cref="ExternalClockListeners"/> callback: the cycle from which the pin synchroniser shows the
 	/// change, the cycle PINx reads it from. The timers' Tn and ICPn inputs go through the same sampling.
 	/// </summary>
-	internal ulong ListenerSyncedCycle => _listenerFrom == Written ? WrittenFrom : _listenerFrom;
+	internal ulong ListenerSyncedCycle => _listenerFrom == Written ? NextCycle : _listenerFrom;
 	
 	public Action<byte, PinOverrideMode> TimerOverridePin { get; set; }
 
@@ -1037,57 +1037,17 @@ public class GpioPort
 	private readonly ushort _inPinOpcode = 0xffff;
 	private readonly ushort _skipPinOpcode = 0xffff;
 
-	// The change comes from a write to a register, by the instruction at the program counter (a write by the host
-	// between two instructions counts as one by the instruction about to run)
+	// The change comes from a write to a register, which is being made: its date is NextCycle, worked out only where
+	// it is needed (this is the path of every pin a firmware moves)
 	private const ulong Written = 0;
 
 	// "A single signal transition on the pin will be delayed between ½ and 1½ system clock period": a level that
-	// reaches the pin now, or on the cycle of the clock event being served, reads from the next cycle
-	private ulong NextCycle => _cpu.EventCycle + 1;
-
-	// The cycle from which PINx shows a change written by the instruction at the program counter: "The out
+	// reaches the pin on the cycle of the clock event being served, or now, between two instructions, reads from the
+	// next cycle. A register written by an instruction is in effect from the end of the cycle that writes it, the
+	// only one of OUT, the second of SBI, CBI, ST, STD and STS (Cpu.EventCycle is the cycle after): "The out
 	// instruction sets the SYNC LATCH signal at the positive edge of the clock. In this case, the delay tpd through
-	// the synchronizer is 1 system clock period" (Figure 14-4). A write in cycle c reads back from c + 2: the only
-	// cycle of OUT, the second of SBI, CBI, ST, STD and STS, which have counted their first by then.
-	private ulong WrittenFrom
-	{
-		get {
-			var pc = _cpu.Pc;
-			var flash = _cpu.ProgramMemory;
-			return _cpu.Cycles + (pc < flash.Length ? WriteDelay (flash[pc]) : 1UL);
-		}
-	}
-
-	// The cycles from the cycle of a write until PINx shows it: 2 for an instruction that writes a register (OUT,
-	// SBI and CBI, ST and STD, STS). Any other instruction writes no register: the write came from the host, between
-	// two instructions, and reads from the next cycle like a level from outside. OUT, the commonest writer, by a
-	// test of its own, and the rest by the high byte of the opcode, which tells them apart: as one chain of
-	// conditions, OUT paid four compares.
-	[MethodImpl (MethodImplOptions.AggressiveInlining)]
-	private static ulong WriteDelay (ushort opcode)
-	{
-		if ((opcode & 0xf800) == 0xb800) return 2;
-		return WriteDelays[(byte)(opcode >> 8)];
-	}
-
-	private static ReadOnlySpan<byte> WriteDelays => [
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, // STD (and ST through Y or Z): 10q0 qq1r
-		1, 1, 2, 2, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, // ST and STS 0x92 and 0x93, CBI 0x98, SBI 0x9A
-		1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, // STD
-		1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, // OUT 0xB8 to 0xBF
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-	];
+	// the synchronizer is 1 system clock period" (Figure 14-4), so a write in cycle c reads back from c + 2.
+	private ulong NextCycle => _cpu.EventCycle + 1;
 
 	private byte ReadPinRegister (ushort address)
 	{
@@ -1105,19 +1065,29 @@ public class GpioPort
 		var words = _cpu._flashWords;
 		var pc = _cpu.Pc;
 		var next = pc;
+		// In the hooks of a write by the instruction at pc, in cycle c, the next instruction is the reader, in c + 1
+		var written = _cpu.InInstructionWrite;
 		if (from == Written) {
-			// Written by the instruction at pc, so the next one is the reader; a write by the host comes
-			// before the instruction at pc, which is then the reader itself
-			if (pc < words && WriteDelay (flash[pc]) != 1) next++;
+			if (written) next++;
+		}
+		else if (written) {
+			if (from != _cpu.Cycles + 2) return;
+			next++;
 		}
 		// Dated in the past: every read sees it already
 		else if (from != _cpu.Cycles + 1) return;
+		// Otherwise the change comes before the instruction at pc, which is then the reader itself; or, from a clock
+		// event served inside a load, before that load's read in this cycle
+		if (!written && _cpu.ServingBeforeAccess) {
+			Arm (oldPin, from);
+			return;
+		}
 		// The program counter wraps at the end of flash
 		if (next >= words) next = 0;
 		var opcode = flash[next];
 		// STS is the only two-word instruction that writes, and its second word is the address: of a register that
 		// moves a pin, below 0x100. Looked at only then, since this runs on every edge a firmware makes.
-		if (opcode < 0x100 && from == Written && (flash[pc] & 0xfe0f) == 0x9200) {
+		if (opcode < 0x100 && written && (flash[pc] & 0xfe0f) == 0x9200) {
 			if (++next >= words) return;
 			opcode = flash[next];
 		}
@@ -1142,7 +1112,7 @@ public class GpioPort
 		// Changes that arrive together: the read sees the value from before the first of them
 		if (_syncHooked && _cpu.Cycles < _syncFrom) return;
 		_syncOld = oldPin;
-		_syncFrom = from == Written ? WrittenFrom : from;
+		_syncFrom = from == Written ? NextCycle : from;
 		if (_syncHooked) return;
 		_syncHooked = true;
 		_cpu.Mmio.RegisterRead (_portConfig.PIN, _readPinRegister);
@@ -1376,7 +1346,7 @@ public class GpioPort
 				if (_cpu.IsSleeping && SleepClamps (index)) return;
 				// Figure 13-1 "Timing of pin change interrupts": PCIF rises two clocks after pin_sync, the value
 				// PINx reads from cycle from
-				var due = (from == Written ? WrittenFrom : from) + 2;
+				var due = (from == Written ? NextCycle : from) + 2;
 				if (due <= _cpu.Cycles) {
 					_cpu.SetInterruptFlag (_pcint);
 					return;
