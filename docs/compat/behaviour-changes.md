@@ -33,6 +33,13 @@ and the other API changes are in `CHANGELOG.md`.
   only PSR1 and a CPU reset do. Its events move by the phase of the write.
 - **USART transmit buffer.** Back-to-back bytes leave exactly one frame time apart; Arduino
   serial output arrives about 75 cycles per byte earlier.
+- **The USART transmitter runs on txclk.** A byte written to an idle transmitter starts on the
+  next tick of the baud rate divider, up to one bit time after the write, and UDRE reads clear
+  until then. `OnByteTransmit`, `OnFrameTransmit` and `SerialProbe` report it at that tick; the
+  bytes are the same.
+- **A byte given by the host arrives at its first stop bit**, as on the pins: 15,912 cycles
+  after `InjectByte` or `WriteByte` for 8N1 at UBRR = 103, where it took the whole frame
+  (16,640, and 18,304 with two stop bits).
 - **ADC.** The input is read at the sample-and-hold moment, not when the conversion starts. An
   auto-triggered conversion takes 13.5 ADC clocks, not 13. The first conversion after the ADC
   is enabled takes 25.
@@ -43,7 +50,19 @@ and the other API changes are in `CHANGELOG.md`.
 - **Synchronous USART.** As a master XCK runs all the time, a frame starts on its next leading
   edge and TXC comes on the edge after the stop bit; as a slave the USART acts on an XCK edge
   two CPU clocks after it reaches the pin.
-- **Watchdog.** The timeout is exact; it was short by up to 10%.
+- **Watchdog.** The timeout is exact; it was short by up to 10%. A write of WDTCSR no longer
+  restarts the count: only WDR does, so a routine that sets WDIE again in its interrupt gets
+  its next time-out one period after the last, not one period after the write. A shorter
+  prescaler whose time has already passed times out at once.
+- **The timed sequences take the second write up to the fourth cycle** after the first (WDCE,
+  EEMPE, IVCE, BODSE and JTD stopped at the third, CLKPCE and SPMEN already took the fourth),
+  and the enable bit reads one through that cycle.
+- **A TCNTn write in a phase correct mode keeps the direction of the count**, except at BOTTOM
+  (it counts up from there) and at a fixed TOP (down). It used to turn the counter up.
+- **With TOP at zero a phase and frequency correct timer runs**: it stays at BOTTOM setting
+  TOVn on every timer clock and takes the OCRnA written next, where it used to stall.
+- **ATtiny85 Timer1.** TCNT1 written equal to OCR1C is no compare match: the counter runs on to
+  $FF instead of clearing on the next clock.
 - **EEPROM.** The write time scales with the CPU clock and, on the presets, follows CLKPR.
 - **Timed runs follow CLKPR.** `RunMilliseconds`, `RunMicroseconds` and the waits built on
   them run for simulated time at the effective clock. Firmware that halves its clock now runs
@@ -116,6 +135,14 @@ and the other API changes are in `CHANGELOG.md`.
 - **ICP1 is wired on the Uno**: an edge on PB0 (Arduino pin 8) now captures. In modes 8, 10, 12
   and 14, where ICRn is TOP, the capture input is ignored.
 - **FOCnx with COMnx = 0** no longer takes the pin from the port.
+- **The ATtiny85's OC1A and OC1B start low**, from the timer's own level, when COM1x connects
+  them; they took the PORTB bit.
+- **A pin change pin whose interrupt is off is clamped in power-down, power-save and standby**:
+  an edge during the sleep sets no PCIFn, and the flag is set on waking if the pin was high as
+  the sleep began or is high as it ends.
+- **The TWI holds SCL low after a lost arbitration (0x38) and after a bus error (0x00)** until
+  the firmware writes TWINT, as in every other state. With two chips on a bus the winner waits
+  for the loser's interrupt routine.
 
 ## Registers and flags
 
@@ -160,6 +187,16 @@ and the other API changes are in `CHANGELOG.md`.
   the programming time is over, and a new write has to wait for it, as firmware that polls
   EEPE does. EEAR and the EEPM bits cannot be changed during a write.
 - **SBI and CBI on EIFR, PCIFR and TIFRn** act on the addressed flag only.
+- **EEPROM and SPM.** An EEPROM write started during a page erase or page write programs
+  nothing and leaves EEPE at zero, and on every chip but the ATmega2560 the EE READY interrupt
+  waits for the page operation to end.
+- **Analog comparator under PRADC.** On the megas ACME no longer selects an ADC channel while
+  PRADC is set (the negative input is AIN1); on the ATtinies ACO and ACI stand still.
+- **Watchdog on the ATtinies.** The reserved prescaler values 1010 to 1111 of the ATtiny85 and
+  ATtiny24/44/84 select the longest valid time-out (8 s), not longer ones. With WDTON
+  programmed the ATtiny85 can still set WDIE, as its datasheet allows.
+- **ATtiny24/44/84 Timer1.** COM1A1:0 = 01 toggles OC1A in modes 8 and 10 as well, as its table
+  says.
 - **Reserved bits read as zero** on the presets, in every I/O register: a test that wrote 0xFF
   to SMCR, EIMSK or PORTC of an Uno and read it back gets the bits that exist.
 - **Watchdog.** With WDIE and WDE both set, WDIE stays set after the time-out on the megas and
@@ -188,6 +225,8 @@ and the other API changes are in `CHANGELOG.md`.
   loader writes RWWSRE (`boot_rww_enable()`). A boot loader that forgets it no longer reaches
   the application. An EEPROM write in the middle of a page load loses the loaded page,
   except on the ATmega2560, which keeps it.
+- **CPC keeps Z when its eight-bit result is zero**, as SBC does: with Z and C set,
+  `CPC` of 0x00 and 0xFF left Z clear.
 - **`MUL` and its five siblings do nothing on the ATtiny presets**, as measured on the chips,
   which have no multiplier. `Cpu.HasMultiplier` turns it on for a custom board.
 - **SPH has the bits of the chip**: SP9 and SP8 on the ATtiny25/45/85 and ATtiny24/44/84, none

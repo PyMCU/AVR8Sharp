@@ -208,6 +208,11 @@ side while something watches the port.
 general call), the ACK from TWEA, data in both directions, a repeated START and a STOP. While
 TWINT is set it holds SCL low. An address on the pins wakes the chip from every sleep mode.
 
+That hold applies in every state, the two that end a transfer included: after a lost
+arbitration (0x38) or a bus error (0x00) the TWI keeps SCL low from its next low period until
+the firmware writes TWINT (with TWSTO after a bus error), so the master that won waits for
+the loser's interrupt routine.
+
 ### Two chips on one bus
 
 A line of the bus is low while any chip pulls it low. `TwiPinBus` is that wiring:

@@ -769,6 +769,68 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **A USIDR write and a clock on the same cycle both took effect.** "If a serial clock occurs at
   the same cycle the register is written, the register will contain the value written and no
   shift is performed."
+- **CPC cleared Z when its eight-bit result was zero after a borrow.** The instruction set
+  manual gives Z of CPC as "Previous value remains unchanged when the result is zero; cleared
+  otherwise", the result being eight bits: 0x00 - 0xFF - 1 is 0x00 and keeps Z, as SBC already
+  did. The handler came that way from the parent emulator.
+- **The EEPROM could be programmed during a flash write.** "The EEPROM can not be programmed
+  during a CPU write to the Flash memory": EEPE set during a page erase or page write starts
+  nothing. And EE READY was served during it: "The interrupt will not be generated during
+  EEPROM write or SPM" (the ATmega2560's text has no such exception and keeps serving it).
+- **A write of WDTCSR restarted the watchdog counter.** "The system uses the WDR - Watchdog
+  Timer Reset - instruction to restart the counter", and "a change in the WDP bits can result
+  in a time-out when switching to a shorter time-out period": a write now starts the count only
+  when the watchdog was stopped, and a shorter prescaler whose time has passed times out at
+  once.
+- **The timed sequences counted their four cycles in two ways.** IVCE, WDCE, EEMPE, BODSE and
+  JTD refused a second write in the fourth cycle after the first, which CLKPCE and SPMEN took.
+  All take it now, and the enable bit reads one through that cycle ("cleared by hardware four
+  cycles after it is written").
+- **Reserved watchdog prescaler values gave time-outs of up to 512 s on the ATtiny85 and
+  ATtiny24/44/84.** "If selected, one of the valid settings below 0b1010 will be used": they
+  select the longest valid one. The megas and the ATtiny13A only call the values reserved and
+  are unchanged.
+- **WDTON locked WDIE at zero on every chip.** The megas, the ATtiny13A and the ATtiny24/44/84
+  say so; the ATtiny85's datasheet only has WDE read as one, so its WDIE stays writable
+  (`WatchdogConfig.WdtonLocksWdie`).
+- **The comparator kept using the ADC multiplexer under PRADC.** "The analog comparator cannot
+  use the ADC input MUX when the ADC is shut down": the megas' negative input is AIN1 then. On
+  the ATtinies the comparator "cannot be used when the ADC is shut down": ACO and ACI stand
+  still.
+- **The sleep clamp left the pin change pins out.** Their override rows read DIEOE = PCINTn •
+  PCIEx: in power-down, power-save and standby a pin in PCMSK whose group interrupt is off is
+  clamped like the masked INTn pins, an edge sets no PCIFn, and the clamp going on and off is
+  the change the logic sees.
+- **A listener of a port was not told when a fuse, AS2 or JTD changed the pull-up of a pin it
+  took.**
+- **The TWI let SCL go after a lost arbitration and after a bus error.** "As long as the TWINT
+  Flag is set, the SCL line is held low", in status 0x38 and 0x00 as in every other.
+- **The USART transmitter started a frame on the cycle UDR was written.** "The Transmitter
+  divides the baud rate generator clock output by 2, 8 or 16 depending on mode": a byte written
+  to an idle transmitter waits, UDRE clear, for the next tick of that clock. The datasheet does
+  not give the divider's phase; it counts from the last UBRRnL write here.
+- **A byte given by the host arrived a whole frame later, both stop bits included.** "The
+  Receiver ignores this setting" (USBS), and "when the first stop bit is received ... the
+  contents of the Shift Register will be moved into the receive buffer": it arrives at the
+  third sample of the first stop bit, as it already did on the pins.
+- **A phase and frequency correct timer started with TOP at zero never ran.** "The Timer/Counter
+  Overflow Flag (TOV1) is set at the same timer clock cycle as the OCR1x Registers are updated
+  with the double buffer value (at BOTTOM)": with TOP at zero the counter stays at BOTTOM, sets
+  TOVn each timer clock and loads the buffered OCRnx. A sketch that selects mode 9 and then
+  writes OCR1A blinks on a real Uno and now does here.
+- **A TCNTn write turned a down-counting phase correct counter round.** The datasheet's "do not
+  write the TCNT0 value equal to BOTTOM when the counter is downcounting" has the direction
+  survive a write. Two cases measured on an ATmega328P stay: a counter written to BOTTOM counts
+  up, and a write that lands on the update point loads the buffered OCRnx.
+- **The ATtiny24/44/84 did not toggle OC1A in modes 8 and 10.** Its table gives COM1A1:0 = 01
+  as "WGM13=1: Toggle OC1A on Compare Match" for the phase correct modes; the megas' tables
+  name modes 9 and 11 and are unchanged (`TimerConfig.Wgm13TogglesOcaInDualSlopeModes`).
+- **On the ATtiny85 a TCNT1 written equal to OCR1C cleared the counter.** "A software write
+  that sets TCNT1 and OCR1C to the same value does not generate a compare match": the counter
+  runs on to $FF, and in PWM mode sets TOV1 there.
+- **The ATtiny85's OC1x outputs took the PORTB bit when connected.** The timer keeps the level
+  of OC1A, OC1B and their inverted outputs, low after a reset and moved only by the actions
+  COM1x selects.
 
 ### New: fidelity additions
 

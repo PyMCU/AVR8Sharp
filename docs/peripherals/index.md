@@ -152,8 +152,9 @@ written twice within four cycles.
 
 Board presets attach a `SerialProbe` to every USART. It records what the firmware sends,
 and `InjectByte` delivers a byte to the receiver as if it arrived on RX. The byte arrives
-one frame time later. It is dropped if the firmware has not enabled the receiver or if the
-previous byte is still arriving. Two unread bytes wait in the receive buffer and a third in
+when its first stop bit has been sampled, as on the pins (about 0.96 of a frame for 8N1; a
+second stop bit does not count, since the receiver ignores USBS). It is dropped if the
+firmware has not enabled the receiver or if the previous byte is still arriving. Two unread bytes wait in the receive buffer and a third in
 the shift register, as on the chip; the next one is an overrun (DOR):
 
 ```csharp
@@ -176,6 +177,13 @@ usart.WriteByte(0x41);
 
 These byte-level calls work whether or not anything watches the pins. TXD and RXD are also
 driven and read on the port; see [Serial interfaces on the pins](serial-pins.md).
+
+The transmitter runs on txclk, the baud rate generator divided by 16, 8 or 2. A byte written
+to an idle transmitter waits in the buffer, with UDRE clear, until the next tick, and its
+start bit begins there; back-to-back bytes follow each other exactly one frame apart. The
+datasheet does not say how that divider is phased: here it counts from the last write of
+UBRRnL. A synchronous master's ticks are the leading edges of XCK. `OnByteTransmit`,
+`OnFrameTransmit` and the probe report a byte when its frame starts.
 
 ### Nine-bit frames and master SPI mode
 
@@ -229,6 +237,18 @@ pin, not the PORT bit, and a compare match with the output disconnected leaves i
 the high byte first, read the low byte first. ICRn can only be written in the modes that use
 it as TOP, so firmware selects the mode before it writes ICRn.
 
+A write of TCNTn in a phase correct mode leaves the direction of the count as it is. Two
+positions are special, both measured on an ATmega328P in mode 9: written to BOTTOM the counter
+counts up, and a double-buffered OCRnx is loaded when the write lands on the point where it is
+updated. Written equal to an OCRnA or ICRn that is TOP, the counter misses TOP and runs on to
+MAX, as the datasheet warns. With TOP at zero a phase correct counter stays at BOTTOM, sets
+TOVn on every timer clock and loads the buffered OCRnx, so firmware that selects mode 9 before
+it writes OCR1A starts as it does on the chip.
+
+With COMnA1:0 = 01 the megas toggle OCnA in modes 9 and 11 of the phase correct group, as
+their tables say. The table of the ATtiny24/44/84 says "WGM13=1", so on that chip OC1A toggles
+in modes 8, 9, 10 and 11.
+
 In phase correct PWM the 8-bit timers keep the output symmetric around BOTTOM: when OCRnx is
 changed from MAX, or the counter missed its up-counting match because it started above OCRnx,
 the output takes the level of the up-counting match at TOP without a compare match, as the
@@ -239,7 +259,14 @@ synchronisation registers the datasheet draws. On the system clock a write is in
 from the third cycle after the `OUT`, and TCNT1 and the flags read one cycle late: `OUT TCNT1`
 followed by `IN` sees the old count, three cycles between them see the written one, and an
 interrupt request comes two cycles after the counter clock. On the PLL clock a write takes
-effect a cycle later and reads have no whole-cycle delay.
+effect a cycle later and reads have no whole-cycle delay. A flag is cleared at once by
+writing a one to it: the datasheet has it "cleared, after synchronization clock cycle" and
+does not say what the interrupt request does meanwhile.
+
+A software write that leaves TCNT1 equal to OCR1C is no compare match: the counter is not
+cleared and TOV1 is not set, and it runs on to $FF and wraps there. OC1A, OC1B and their
+inverted outputs keep their own level, low after a reset and moved only by the actions COM1x
+selects: a pin handed to the timer shows that level, not the PORTB bit.
 
 With the low fuse of the ATtiny85 at CKSEL = 0011 the chip is in ATtiny15 compatibility mode.
 Timer/Counter1 then has the ATtiny15's clock select table (PCK, PCK/2, PCK/4, PCK/8, then CK
@@ -392,6 +419,11 @@ preset mounts it as `Comparator`. It models ACSR: ACD, ACBG (the band gap replac
 ACI with its interrupt on toggle, falling or rising edge, and ACIE. A new result reaches ACO,
 ACI and the input capture two CPU cycles after the inputs change, and a change undone within
 those two cycles is never seen.
+
+With the ADC shut down by PRADC the megas' comparator cannot use the ADC multiplexer: its
+negative input is AIN1 whatever ACME says (the datasheet excludes the multiplexer and names no
+other input, so AIN1 is this library's choice). On the ATtinies the comparator "cannot be
+used" then: ACO keeps its value and ACI is not set until PRADC is cleared.
 
 The comparator does not poll. It compares again when the host sets `Ain0Volts`, `Ain1Volts` or
 `BandgapVolts`, when the host calls `Update()`, and when the firmware writes ACSR, ADCSRA,

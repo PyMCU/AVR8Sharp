@@ -93,6 +93,13 @@ mode selects, when the pin is high in rising mode, when it was high as the sleep
 falling mode. Firmware that enables the interrupt after waking finds a flag it did not
 expect, as the datasheet warns.
 
+A pin change pin is clamped the same way while its interrupt is not enabled (its PCMSK bit
+set, the group's PCIE bit clear): an edge during the sleep sets no PCIFn, and the clamp
+itself is a change the pin change logic sees, so the flag is set if the pin was high as the
+sleep began or is high as it ends. The datasheets name the three modes where they define
+the clamp; another section implies extended standby as well, and this library keeps to the
+three.
+
 `Cpu.OscillatorStartUpCycles` is that start-up time, from the clock fuses, in cycles of the
 clock source as the datasheets give it: the Uno and Mega presets set 16,384 (their 16 MHz
 crystal), the ATtiny presets 6 (the internal RC oscillator). It is divided by the CLKPR
@@ -142,7 +149,9 @@ host that models the supply.
 
 BODS, the bit that switches the brown-out detector off for a sleep, can only be set by its
 timed sequence (BODS and BODSE together, then BODS alone within four cycles) and reads as one
-for three cycles after that. What the detector being off changes, the wake-up time, is not
+for three cycles after that. Every timed sequence counts the same way (CLKPCE, IVCE, WDCE,
+EEMPE, BODSE, JTD, SPMEN): the second write is taken up to the fourth cycle after the first,
+and the enable bit reads one until the end of that cycle. What the detector being off changes, the wake-up time, is not
 modelled: the datasheets give it as "approximately 60 µs".
 
 ## Clock gates and the power reduction register
