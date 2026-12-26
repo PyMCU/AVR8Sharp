@@ -173,6 +173,27 @@ public class Audit5AdcMegaTimingTests
         Assert.That(run.Sampled.Last(), Is.EqualTo((ulong)(start + 3 * n / 2)), "sample-and-hold 1.5 ADC clocks after the start edge");
     }
 
+    private static IEnumerable<TestCaseData> FirstLaterCases() => Around("First_Conversion_Adsc_After_Aden");
+
+    [TestCaseSource(nameof(FirstLaterCases), Category = "ATmega328P 24.9.2; ATmega2560 26.8.3")]
+    [Description("ATmega328P 24.9.2 / ATmega2560 26.8.3 ADSC: \"The first conversion after ADSC has been written after the ADC has been enabled, or if ADSC is written at the same time as the ADC is enabled, will take 25 ADC clock cycles instead of the normal 13\"")]
+    public void First_Conversion_Adsc_After_Aden(string chip, int offset)
+    {
+        // ADEN lands at 11 with clk/8 (edges at 15 + 8k); ADSC lands at 100: the conversion starts at 103 and, the first
+        // after ADEN, takes 25 ADC clocks, S/H at 13.5
+        const int n = 8, start = 103;
+        const int complete = start + 25 * n;
+        var run = Execute(chip, f =>
+        {
+            var mux = f.Reg(REFS0);
+            var on = f.Reg(ADEN | 3);
+            var go = f.Reg(ADEN | ADSC | 3);
+            f.Sts(5, ADMUX, mux).Sts(10, ADCSRA, on).Sts(99, ADCSRA, go).Lds(complete + offset, ADCSRA);
+        }, complete + offset + 4);
+        Assert.That(run.Value & (ADIF | ADSC), Is.EqualTo(offset < 0 ? ADSC : ADIF));
+        Assert.That(run.Sampled, Is.EqualTo(new[] { (ulong)(start + 27 * n / 2) }));
+    }
+
     // ---- The prescaler restarts with ADEN ----
 
     private static IEnumerable<TestCaseData> RestartCases() => Around("Aden_Restarts_The_Prescaler");
