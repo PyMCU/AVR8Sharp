@@ -13,7 +13,8 @@ public class Audit3UsiAttiny84Tests
     const int USICR = 0x2D, USISR = 0x2E, USIDR = 0x2F, USIBR = 0x30;
     const int DDRA = 0x3A, PORTA = 0x3B, PRR = 0x20;
     const int USISIF = 0x80, USIOIF = 0x40;
-    const int USIWM1 = 0x20, USIWM0 = 0x10, USICS1 = 0x08, USICLK = 0x02, USITC = 0x01;
+    const int USIPF = 0x20;
+    const int USIWM1 = 0x20, USIWM0 = 0x10, USICS1 = 0x08, USICS0 = 0x04, USICLK = 0x02, USITC = 0x01;
     const byte SDA = 6, DO = 5, SCL = 4;
 
     static int Counter(ATtinyX4Simulation tiny) => tiny.Data[USISR] & 0x0F;
@@ -279,5 +280,171 @@ public class Audit3UsiAttiny84Tests
             Assert.That(tiny.Data[USIDR], Is.Zero);
             Assert.That(Counter(tiny), Is.Zero);
         });
+    }
+
+    [TestCase(0, Description = "14.3.1 Figure 14-3, external clock mode 0 (USICS0 = 0) on PA4/PA5/PA6: DI sampled at positive edges, DO changed at negative edges, MSB first; 16 edges overflow the counter, USIBR takes the byte")]
+    [TestCase(1, Description = "14.3.1 Figure 14-3, external clock mode 1 (USICS0 = 1, inverted USCK): sampled at negative edges, output changed at positive edges")]
+    public void ThreeWireTimingDiagram(int mode)
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        var cpu = tiny.Cpu;
+        var idle = mode == 1;
+        tiny.PortA.SetPinValue(SCL, idle);
+        cpu.WriteData(DDRA, 1 << DO);
+        cpu.WriteData(USICR, (byte)(USIWM0 | USICS1 | (mode == 1 ? USICS0 : 0)));
+        cpu.WriteData(USISR, USISIF | USIOIF);
+        const byte sent = 0x96, received = 0xC3;
+        cpu.WriteData(USIDR, sent);
+        for (var bit = 7; bit >= 0; bit--)
+        {
+            var level = ((sent >> bit) & 1) != 0 ? PinState.High : PinState.Low;
+            Assert.That(tiny.PortA.GetPinState(DO), Is.EqualTo(level), $"bit {bit} before C");
+            tiny.PortA.SetPinValue(SDA, ((received >> bit) & 1) != 0);
+            tiny.PortA.SetPinValue(SCL, !idle);
+            Assert.That(tiny.PortA.GetPinState(DO), Is.EqualTo(level), $"bit {bit} held through C");
+            tiny.PortA.SetPinValue(SCL, idle);
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Data[USIDR], Is.EqualTo(received));
+            Assert.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(USIOIF));
+            Assert.That(tiny.Data[USIBR], Is.EqualTo(received));
+        });
+    }
+
+    [Test(Description = "Table 14-2 row 0 0 0 \"No Clock\", row 0 1 X (USICLK no strobe), row 0 0 1 (USICLK strobe shifts and counts), row 1 1 1 (negative edge shifts, USITC counts); 14.5.4 USICLK and USITC read as zero")]
+    public void ClockSourceRows()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        var cpu = tiny.Cpu;
+        tiny.PortA.SetPinValue(SCL, false);
+        tiny.PortA.SetPinValue(SDA, true);
+        cpu.WriteData(USIDR, 0x01);
+        cpu.WriteData(USICR, USIWM0);
+        tiny.PortA.SetPinValue(SCL, true);
+        tiny.PortA.SetPinValue(SCL, false);
+        Assert.That(tiny.Data[USIDR] | Counter(tiny), Is.EqualTo(0x01), "000: no clock");
+        cpu.WriteData(USICR, USICS0 | USICLK);
+        Assert.That(tiny.Data[USIDR] | Counter(tiny), Is.EqualTo(0x01), "01X: USICLK is no strobe");
+        tiny.RunCycles(2);
+        cpu.WriteData(USICR, USICLK);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Data[USIDR], Is.EqualTo(0x03), "001: the strobe shifts DI in");
+            Assert.That(Counter(tiny), Is.EqualTo(1));
+            Assert.That(tiny.Data[USICR], Is.Zero, "USICLK reads as zero");
+        });
+        cpu.WriteData(USICR, USICS1 | USICS0 | USICLK);
+        tiny.PortA.SetPinValue(SCL, true);
+        Assert.That(tiny.Data[USIDR], Is.EqualTo(0x03), "111: no shift on the positive edge");
+        tiny.PortA.SetPinValue(SCL, false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Data[USIDR], Is.EqualTo(0x07), "111: shift on the negative edge");
+            Assert.That(Counter(tiny), Is.EqualTo(1), "111: pin edges do not count");
+        });
+        cpu.WriteData(USICR, USICS1 | USICS0 | USICLK | USITC);
+        Assert.Multiple(() =>
+        {
+            Assert.That(Counter(tiny), Is.EqualTo(2), "111: USITC counts");
+            Assert.That(tiny.Data[USICR], Is.EqualTo(USICS1 | USICS0), "USITC reads as zero");
+        });
+    }
+
+    [Test(Description = "14.5.3 on PA4/PA6: USISIF set by a start condition in two-wire mode and by any USCK edge in three-wire mode, cleared only by writing a one; USIPF set by a stop in two-wire mode only and cleared by a one; 14.3.5 no start detector in three-wire mode")]
+    public void StatusFlags()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        var cpu = tiny.Cpu;
+        tiny.PortA.SetPinValue(SDA, true);
+        cpu.WriteData(USICR, USIWM0);
+        tiny.PortA.SetPinValue(SCL, true);
+        Assert.That(tiny.Data[USISR] & USISIF, Is.EqualTo(USISIF), "three-wire: a USCK edge");
+        cpu.WriteData(USISR, 0x00);
+        Assert.That(tiny.Data[USISR] & USISIF, Is.EqualTo(USISIF), "a zero does not clear it");
+        cpu.WriteData(USISR, USISIF);
+        tiny.PortA.SetPinValue(SDA, false);
+        tiny.PortA.SetPinValue(SDA, true);
+        Assert.That(tiny.Data[USISR] & (USISIF | USIPF), Is.Zero, "three-wire: no start, no stop");
+        cpu.WriteData(USICR, USIWM1);
+        tiny.PortA.SetPinValue(SDA, false);
+        Assert.That(tiny.Data[USISR] & USISIF, Is.EqualTo(USISIF), "two-wire: start");
+        tiny.PortA.SetPinValue(SDA, true);
+        Assert.That(tiny.Data[USISR] & USIPF, Is.EqualTo(USIPF), "two-wire: stop");
+        cpu.WriteData(USISR, USIPF | USISIF);
+        Assert.That(tiny.Data[USISR] & (USISIF | USIPF), Is.Zero);
+    }
+
+    [Test(Description = "14.5.3 USIDC: \"This bit is logical one when bit 7 in the USI Data Register differs from the physical pin value\" (PA6 in two-wire mode), read only")]
+    public void Usidc()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        var cpu = tiny.Cpu;
+        cpu.WriteData(USICR, USIWM1);
+        cpu.WriteData(USIDR, 0x80);
+        tiny.PortA.SetPinValue(SDA, false);
+        Assert.That(cpu.ReadData(USISR) & 0x10, Is.EqualTo(0x10));
+        tiny.PortA.SetPinValue(SDA, true);
+        Assert.That(cpu.ReadData(USISR) & 0x10, Is.Zero);
+    }
+
+    [Test(Description = "Table 14-1 USIWM = 11: \"the SCL line is also held low when a counter overflow occurs, and until the Counter Overflow Flag (USIOIF) is cleared\" (counter set to 14, 14.3.4 step 5)")]
+    public void OverflowHoldInMode11()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        var cpu = tiny.Cpu;
+        cpu.WriteData(USIDR, 0xFF);
+        cpu.WriteData(DDRA, 1 << SCL);
+        cpu.WriteData(PORTA, 1 << SCL);
+        cpu.WriteData(USICR, USIWM1 | USIWM0 | USICS1);
+        cpu.WriteData(USISR, 0xFE);
+        cpu.WriteData(PORTA, 0);
+        cpu.WriteData(PORTA, 1 << SCL);
+        Assert.That(tiny.PortA.GetPinState(SCL), Is.EqualTo(PinState.Low));
+        cpu.WriteData(USISR, USIOIF);
+        Assert.That(tiny.PortA.GetPinState(SCL), Is.EqualTo(PinState.Input));
+    }
+
+    [Test(Description = "14.5.4 USISIE: a pending start condition flag takes USI_STR (word 0x000F) as soon as USISIE is set; 14.4.4 the counter at F makes one USCK edge an external interrupt on USI_OVF")]
+    public void PendingStartAndEdgeTriggeredInterrupt()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        tiny.PortA.SetPinValue(SCL, false);
+        tiny.WithAsm(@"
+            rjmp main
+            .org 0x1E
+            rjmp str
+            inc r22                ; USI_OVF
+            ldi r17, 0x40
+            out 0x0E, r17
+            reti
+        str:
+            inc r21
+            ldi r17, 0x8F          ; clear USISIF, keep the counter at 15
+            out 0x0E, r17
+            ldi r17, 0x48          ; USIOIE | USICS1
+            out 0x0D, r17
+            reti
+        main:
+            ldi r16, 0x0F
+            out 0x0E, r16          ; counter 15
+            sei
+        wait:
+            sbis 0x0E, 7           ; USISIF from a host edge, output disable mode
+            rjmp wait
+            ldi r16, 0x80
+            out 0x0D, r16
+        loop:
+            rjmp loop
+        ");
+        tiny.RunCycles(50);
+        tiny.PortA.SetPinValue(SCL, true);    // USISIF, and the counter clock is still off
+        tiny.RunCycles(50);
+        Assert.That(tiny.Data[21], Is.EqualTo(1), "the start vector after the enable");
+        Assert.That(tiny.Data[22], Is.Zero);
+        tiny.PortA.SetPinValue(SCL, false);   // the counter at F overflows on one edge
+        tiny.RunCycles(50);
+        Assert.That(tiny.Data[22], Is.EqualTo(1));
     }
 }
