@@ -181,7 +181,8 @@ and the other API changes are in `CHANGELOG.md`.
 - **A blocked RWW section is not fetched.** After a page erase or write of the application
   section, code there reads as 0xFFFF, and `Cpu.ProgramMemory` shows it blank, until the boot
   loader writes RWWSRE (`boot_rww_enable()`). A boot loader that forgets it no longer reaches
-  the application. An EEPROM write in the middle of a page load loses the loaded page.
+  the application. An EEPROM write in the middle of a page load loses the loaded page,
+  except on the ATmega2560, which keeps it.
 - **`MUL` and its five siblings do nothing on the ATtiny presets**, as measured on the chips,
   which have no multiplier. `Cpu.HasMultiplier` turns it on for a custom board.
 - **SPH has the bits of the chip**: SP9 and SP8 on the ATtiny25/45/85 and ATtiny24/44/84, none

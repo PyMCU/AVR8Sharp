@@ -288,6 +288,8 @@ public class SelfProgrammingPeripheral
         Ocdr = 0x51,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
+        // "If the EEPROM is written in the middle of an SPM Page Load operation, all data loaded is still buffered"
+        EepromWriteClearsBuffer = false,
     };
 
     /// <summary>
@@ -977,8 +979,12 @@ public class SelfProgrammingPeripheral
                             (_cpu.Mmio.Data[_config.Spmcsr] & RWWSB) != 0 || LpmLocked;
     }
 
-    // "If the EEPROM is written in the middle of an SPM Page Load operation, all data loaded will be lost."
-    internal void EepromWriteStarted() => ClearBuffer();
+    // "If the EEPROM is written in the middle of an SPM Page Load operation, all data loaded will be lost", or on the
+    // ATmega2560 "is still buffered"
+    internal void EepromWriteStarted()
+    {
+        if (_config.EepromWriteClearsBuffer) ClearBuffer();
+    }
 
     private void ClearBuffer()
     {
@@ -1098,6 +1104,12 @@ public class SelfProgrammingConfig
     public ushort Osccal { get; set; }
     /// <summary>The SPMCSR bits the chip has; the others are reserved and read as zero.</summary>
     public byte SpmcsrBits { get; set; } = 0xff;
+    /// <summary>
+    /// An EEPROM write empties the page buffer: "If the EEPROM is written in the middle of an SPM Page Load operation,
+    /// all data loaded will be lost" (ATmega328P, ATtiny25/45/85, ATtiny24/44/84, ATtiny13A). False on the ATmega2560,
+    /// where "all data loaded is still buffered". True by default.
+    /// </summary>
+    public bool EepromWriteClearsBuffer { get; set; } = true;
     // Fuse bit positions in the fuse word: low fuse bits 0-7, high fuse 8-15, extended fuse 16-23
     /// <summary>Position of CKDIV8 in the fuse word (low fuse bit 7 on all but the ATtiny13).</summary>
     public int Ckdiv8Bit { get; set; } = 7;

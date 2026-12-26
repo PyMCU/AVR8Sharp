@@ -42,7 +42,8 @@ chip. The datasheet only says that such software "might end up in an unknown sta
 what the emulator gives. Until RWWSRE, a page load or a reset clears the bit,
 `Cpu.ProgramMemory` shows the section blank as well: read the flash after the boot loader has
 re-enabled it. An EEPROM write in the middle of a page load loses the loaded data, as the
-datasheet warns. No datasheet says what an LPM refused by a boot lock bit returns: 0xFF is
+datasheets of the ATmega328P and the ATtinies warn; on the ATmega2560 "all data loaded is still
+buffered" (`SelfProgrammingConfig.EepromWriteClearsBuffer`). No datasheet says what an LPM refused by a boot lock bit returns: 0xFF is
 the one report found.
 
 ## Fuses, lock bits and signature

@@ -262,6 +262,22 @@ public class SelfProgramming
 		Assert.That (_cpu.ProgramMemory[0x80], Is.EqualTo (expected));
 	}
 
+	[TestCase (false)]
+	[TestCase (true)]
+	[Description ("ATmega2560 29.6.2 Filling the Temporary Buffer (Page Loading): \"If the EEPROM is written in the middle of an SPM Page Load operation, all data loaded is still buffered.\"")]
+	public void Atmega2560_Eeprom_Write_Keeps_The_Loaded_Page (bool writeEeprom)
+	{
+		Build (SelfProgrammingPeripheral.Atmega2560Config, 0x20000);
+		_ = new EepromPeripheral (_cpu, new EepromMemoryBackend (4096), EepromPeripheral.Mega2560EepromConfig);
+		Load ((int)_spm.BootStart * 2, LoadThenWritePage);
+		_cpu.Pc = _spm.BootStart;
+		_cpu.Mmio.Data[25] = (byte)(writeEeprom ? 1 : 0);
+
+		RunToBreak (new SwitchDecoder ());
+
+		Assert.That (_cpu.ProgramMemory[0x80], Is.EqualTo (0x1234));
+	}
+
 	[Test (Description = "SPM executed from the application section changes nothing")]
 	public void Spm_Outside_The_Boot_Section_Changes_Nothing ()
 	{
