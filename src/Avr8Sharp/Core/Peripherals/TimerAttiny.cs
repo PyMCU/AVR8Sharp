@@ -283,8 +283,9 @@ public class AttinyTimer1Peripheral
                 var plle = (value & PLLE) != 0 || _pllSystemClock;
                 if (plle && (oldValue & PLLE) == 0)
                 {
-                    // "The steady state is obtained within 100 us" (PLLCSR, PLOCK)
-                    _pllLockCycle = _pllClock.Cycles + _clockFrequency / 10_000;
+                    // "The steady state is obtained within 100 us" (PLLCSR, PLOCK), counted from the landing of the
+                    // write: the text gives no cycle, so by the rule
+                    _pllLockCycle = _pllClock.Cycles + (_cpu.EventCycle - _cpu.Cycles) + _clockFrequency / 10_000;
                 }
 
                 // PCKE "can only be set, if the PLL has been enabled earlier"
