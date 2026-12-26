@@ -1176,12 +1176,14 @@ public class GpioPort
 		// A pin change pin keeps its input while its interrupt is enabled (DIEOE = PCINTn • PCIEx, DIEOV = 1); otherwise
 		// it was clamped, and the pin change logic, which takes that input ("PCINTn INPUT"), saw the clamp fall on a high
 		// pin and rise again under one: as the external interrupt pins, its flag is set when the sleep ends
-		var clamped = ClampedPinChangePins ();
+		var kept = KeptInputs ();
+		var clamped = ClampedPinChangePins (kept);
 		if (clamped != 0 && ((_lastPin | _highAtClamp) & clamped) != 0) _cpu.SetInterruptFlag (_pcint!);
 		for (byte index = 0; index < _externalInts.Count; index++) {
 			var externalConfig = GetExternalInterrupt (index);
 			if (externalConfig == null || externalConfig.EdgeNeedsIoClock) continue;
-			if ((_cpu.Mmio.Data[externalConfig.EIMSK] & (1 << externalConfig.Index)) != 0) continue;
+			// Kept by its own enable, or by another term of the pin's DIEOE: no clamp, no change
+			if ((kept & (1 << index)) != 0) continue;
 			var mask = 1 << index;
 			var edge = (InterruptMode)((_cpu.Mmio.Data[externalConfig.EICR] >> externalConfig.IscOffset) & 0x3) switch {
 				InterruptMode.RisingEdge => _lastPin & mask,
@@ -1205,7 +1207,7 @@ public class GpioPort
 			// "is halted in all sleep modes except Idle mode": such an edge is not seen at all
 			// A masked pin is clamped in the deeper sleep modes, and the edges in front of the clamp are not seen either
 			if (configuration != InterruptMode.LowLevel && _cpu.IsSleeping &&
-			    (externalConfig.EdgeNeedsIoClock ? _cpu.SleepMode != SleepMode.Idle : !enabled && ClampsInputs (_cpu.SleepMode))) {
+			    (externalConfig.EdgeNeedsIoClock ? _cpu.SleepMode != SleepMode.Idle : ClampsInputs (_cpu.SleepMode) && (KeptInputs () & (1 << index)) == 0)) {
 				// The pin change interrupt of the same pin needs no clock
 				TogglePinChangeInterrupt (index, from);
 				return;
@@ -1250,20 +1252,38 @@ public class GpioPort
 	/// interrupt enabled on the pin ("PCINTn • PCIEx" in DIEOE). A peripheral whose own enable also overrides SLEEP (the
 	/// USI's USISIE) adds that condition itself.
 	/// </summary>
-	internal bool SleepClamps (byte pin)
+	internal bool SleepClamps (byte pin) =>
+		_cpu.IsSleeping && ClampsInputs (_cpu.SleepMode) && (KeptInputs () & (1 << pin)) == 0;
+
+	/// <summary>
+	/// The pins whose digital input the sleep leaves on: one input per pin, enabled while any term of its DIEOE holds, and
+	/// every function behind it sees the same signal. The terms: "PCINTn • PCIEx" on every pin change pin, and the external
+	/// interrupt's enable on an INTn pin ("INT0 ENABLE" in the rows of the ATmega328P's PD2 and PD3 and the ATmega2560's
+	/// PD3:0 and PE7:4, "+ INT0" in the ATtiny24/44/84's PB2, and "SLEEP is overridden for port pins enabled as external
+	/// interrupt pins" for the ATtiny25/45/85's and the ATtiny13A's, whose rows leave the term out while INT0's level wakes
+	/// them from power-down). The USI adds USISIE itself (see <see cref="SleepClamps"/>).
+	/// </summary>
+	private int KeptInputs ()
 	{
-		if (!_cpu.IsSleeping || !ClampsInputs (_cpu.SleepMode)) return false;
+		var kept = 0;
 		var pinChange = _portConfig.PinChange;
-		if (pinChange == null || (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) == 0) return true;
-		return ((_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask & (1 << pin)) == 0;
+		if (pinChange != null && (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) != 0)
+			kept = (_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask;
+		var externals = _portConfig.ExternalInterrupts;
+		if (externals == null) return kept;
+		for (var pin = 0; pin < externals.Length; pin++) {
+			var external = externals[pin];
+			if (external != null && (_cpu.Mmio.Data[external.EIMSK] & (1 << external.Index)) != 0) kept |= 1 << pin;
+		}
+		return kept;
 	}
 
-	// The pins of this port in PCMSK whose group's PCIE is clear: clamped in the deeper sleep modes
-	private int ClampedPinChangePins ()
+	// The pins of this port in PCMSK whose input the sleep clamps
+	private int ClampedPinChangePins (int kept)
 	{
 		var pinChange = _portConfig.PinChange;
-		if (_pcint == null || pinChange == null || (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) != 0) return 0;
-		return (_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask;
+		if (_pcint == null || pinChange == null) return 0;
+		return (_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask & ~kept;
 	}
 
 	private void TogglePinChangeInterrupt (byte index, ulong from)
@@ -1271,9 +1291,8 @@ public class GpioPort
 		if (_pcint != null && _portConfig.PinChange != null && (_portConfig.PinChange.Mask & (1 << index)) != 0) {
 			var pcmsk = _portConfig.PinChange.PCMSK;
 			if ((_cpu.Mmio.Data[pcmsk] & (1 << (index + _portConfig.PinChange.Offset))) != 0) {
-				// Clamped while asleep with PCIEx clear: an edge in front of the clamp is not seen
-				if (_cpu.IsSleeping && ClampsInputs (_cpu.SleepMode) && (_cpu.Mmio.Data[_portConfig.PinChange.PCICR] & (1 << _portConfig.PinChange.PCIE)) == 0)
-					return;
+				// Clamped while asleep: an edge in front of the clamp is not seen
+				if (_cpu.IsSleeping && SleepClamps (index)) return;
 				// Figure 13-1 "Timing of pin change interrupts": PCIF rises two clocks after pin_sync, the value
 				// PINx reads from cycle from
 				var due = (from == Written ? WrittenFrom : from) + 2;
