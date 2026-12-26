@@ -721,8 +721,8 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   `ExternalMemory`. The bus cycle is on the pins as the timing figures draw it, at whole-cycle
   resolution: the address with ALE, then RD or WR with the data, one cycle longer per wait
   state, the bus keeper of XMBK, and the address with an ALE pulse for an access to the internal
-  SRAM. A read takes what a host drives on AD7:0 while RD is low, so a latch and a memory can
-  be modelled from the pins alone.
+  SRAM, the bytes of the stack included. A read takes what a host drives on AD7:0 while RD is
+  low, so a latch and a memory can be modelled from the pins alone.
 - `TwiPinBus` in the TestKit wires SDA and SCL of several chips as the bus does, low while any
   of them pulls a line low.
 - `UsartConfig.XckPort` and `XckPin`; `TwiConfig` names SDA and SCL. `TwiPeripheral.BusOnPins`

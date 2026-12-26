@@ -25,7 +25,7 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 | Sleep modes | ✅ | All six modes, with the clocks each one stops | |
 | Power reduction (PRR) | ✅ | Each bit stops one peripheral's clock and freezes its registers: a write changes nothing, a read changes nothing | |
 | Self-programming (SPM) | ✅ | SPM, SPMCSR, the boot section, BOOTRST, IVSEL, fuses, lock bits, signature, on all five chip families; the CKDIV8 and WDTON fuses act; the boot lock bits disable interrupts and refuse LPM across sections as the datasheet says; a blocked RWW section reads 0xFF to LPM and to the fetch; an EEPROM write loses a loaded page | |
-| External memory (ATmega2560) | ✅ | XMCRA and XMCRB: the two sectors and their wait states, XMM, the bus keeper; a 64 KB memory or two callbacks; the bus cycle on AD7:0, A15:8, ALE, RD and WR at whole-cycle resolution; a stack in external memory | Bus activity of stack instructions on the internal SRAM |
+| External memory (ATmega2560) | ✅ | XMCRA and XMCRB: the two sectors and their wait states, XMM, the bus keeper; a 64 KB memory or two callbacks; the bus cycle on AD7:0, A15:8, ALE, RD and WR at whole-cycle resolution; a stack in external memory; an ALE pulse with the address for every access to the internal SRAM, the stack included | |
 | USB | ❌ | | Not modelled |
 
 What each preset mounts:
@@ -436,8 +436,10 @@ mega.PortG.AddPinInputListener(1, high =>
 ```
 
 Loads and stores to the internal SRAM show the address and an ALE pulse without the strobes,
-as the datasheet says an internal access does. Stack instructions on the internal SRAM, and
-accesses to the registers and the I/O space, show nothing. With nobody listening on ports A,
+as the datasheet says an internal access does, and so does every byte that PUSH, POP, a call,
+a return or an interrupt entry moves on a stack there, one byte per cycle in the last cycles
+of the instruction (the datasheet does not place them; this placement is the emulator's).
+Accesses to the registers and the I/O space show nothing. With nobody listening on ports A,
 C and G only the final levels are set, which is all PINx can see. An `IN`, `SBIC` or `SBIS`
 on PINA, PINC or PING right after an access reads the bus as it was the cycle before, by the
 rule of the input synchroniser; the one after it reads the pins as the access left them,
