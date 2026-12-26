@@ -65,6 +65,8 @@ public class UsiPeripheral
     private ulong _usidrWriteEdge;
     // A USITC strobe is moving USCK
     private bool _strobing;
+    // Two-wire mode holds the pull-ups of SDA and SCL off
+    private bool _pullUpsTaken;
     // DI before its last change, and the cycle PINx shows that change from: it reached the pin the cycle before
     private bool _dataBefore;
     private ulong _dataChangeFrom;
@@ -163,6 +165,7 @@ public class UsiPeripheral
         _doMode = _sdaMode = _sclMode = PinOverrideMode.None;
         _port.OpenCollector &= (byte)~(_dataMask | _clockMask);
         _port.NoPullUp &= (byte)~(_dataMask | _clockMask);
+        _pullUpsTaken = false;
     }
 
     private bool DataInput => (_cpu.Mmio.Data[_pin] & _dataMask) != 0;
@@ -385,8 +388,12 @@ public class UsiPeripheral
         var pins = (byte)(_dataMask | _clockMask);
         _port.OpenCollector = (byte)(twoWire ? _port.OpenCollector | pins : _port.OpenCollector & ~pins);
         // "Pull-ups on the SDA and SCL port pin are disabled in Two-wire mode" (Table 15-1)
-        var noPullUp = (byte)(twoWire ? _port.NoPullUp | pins : _port.NoPullUp & ~pins);
-        if (noPullUp != _port.NoPullUp) _port.NoPullUp = noPullUp;
+        // Changed on a change of mode only: the ADC's AREF takes the pull-up of PB0 as well
+        if (twoWire != _pullUpsTaken)
+        {
+            _pullUpsTaken = twoWire;
+            _port.NoPullUp = (byte)(twoWire ? _port.NoPullUp | pins : _port.NoPullUp & ~pins);
+        }
 
         var dataOutput = mode == 1 ? (_latch ? PinOverrideMode.Set : PinOverrideMode.Clear) : PinOverrideMode.None;
         SetPin(_config.DataOutputPin, ref _doMode, dataOutput);

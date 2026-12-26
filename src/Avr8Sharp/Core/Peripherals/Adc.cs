@@ -182,6 +182,9 @@ public class AdcPeripheral
         TemperatureVoltage = AttinyTemperatureVoltage,
         RefsChangeExtendsConversion = true,
         AdcsrbMask = 0xe7,
+        // REFS2:0 = X01, the AREF pin, and 111, 2.56 V "with external bypass capacitor at PB0 (AREF) pin"
+        ArefPort = 0x38,
+        ArefReferences = 0b1010_0010,
         Didr0Mask = 0x3f,
     };
 
@@ -249,6 +252,9 @@ public class AdcPeripheral
         TemperatureVoltage = AttinyTemperatureVoltage,
         RefsChangeExtendsConversion = true,
         FreeRunningClocks = 14,
+        // REFS0 set: 01, the AREF pin, and the reserved 11 (Table 10-6: the override of PA0 is REFS0)
+        ArefPort = 0x3b,
+        ArefReferences = 0b1010,
     };
 
     public static ADCMuxConfiguration Attiny13Channels { get; } = new ADCMuxConfiguration
@@ -501,6 +507,7 @@ public class AdcPeripheral
             }
 
             SelectionWritten(config.ADMUX, oldValue, value);
+            if (_config.ArefPort != 0) TakeArefPin();
             return true;
         });
         
@@ -607,7 +614,24 @@ public class AdcPeripheral
             _shownResult = 0;
             _dataLocked = false;
             UpdateCaches();
+            // ADMUX is zero again: the port has the AREF pin back
+            if (_config.ArefPort != 0) TakeArefPin();
         };
+    }
+
+    // "Pullup and output driver are disabled on PB0 when the pin is used as an external reference or Internal Voltage
+    // Reference with external capacitor at the AREF pin" (ATtiny25/45/85 10.3.1; ATtiny24/44/84 10.2.1 for PA0)
+    private bool _arefTaken;
+
+    private void TakeArefPin()
+    {
+        var take = ((_config.ArefReferences >> ReferenceIndex()) & 1) != 0;
+        if (take == _arefTaken || !_cpu.GpioByPort.TryGetValue(_config.ArefPort, out var port)) return;
+        _arefTaken = take;
+        var pin = (byte)(1 << _config.ArefPin);
+        port.NoPullUp = (byte)(take ? port.NoPullUp | pin : port.NoPullUp & ~pin);
+        // DDOE with DDOV = 0 makes the pin an input; PVOE with PVOV = 0 has no effect on an input
+        port.OverridePins(pin, take ? pin : (byte)0, 0, 0);
     }
 
     private enum StartKind { User, Auto, FreeRunning }
@@ -998,6 +1022,15 @@ public class AdcConfig(
 
     /// <summary>The bits of DIDR0 the register table marks R/W; the others read as zero.</summary>
     public byte Didr0Mask { get; init; } = 0xff;
+
+    /// <summary>The PORTx address of the port that has the AREF pin, 0 where AREF is a pin of its own or absent.</summary>
+    public ushort ArefPort { get; init; }
+
+    /// <summary>The AREF pin's bit in that port.</summary>
+    public byte ArefPin { get; init; }
+
+    /// <summary>The reference selections (bit n for reference index n, see <see cref="AdcReferences"/>) that take the AREF pin from the port.</summary>
+    public byte ArefReferences { get; init; }
 }
 
 /// <summary>Where the interrupt flag of an auto trigger source is; a zero mask means the source has none.</summary>
