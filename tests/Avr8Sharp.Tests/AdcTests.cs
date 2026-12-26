@@ -23,6 +23,8 @@ public class Adc : AvrTestBase
 	const int ADCL = 0x78;
 
 	private AdcPeripheral _adc;
+	// A first conversion takes 25 ADC clocks from the first rising edge of the ADC clock, which comes up to one
+	// ADC clock after ADSC is written ("the conversion starts at the following rising edge"): these tests wait 26
 
 	protected override void SetupPeripherals()
 	{
@@ -68,7 +70,7 @@ public class Adc : AvrTestBase
 		// Setup
 		runner.RunInstructions (16);
 
-		Cpu.Cycles += 128 * 25; // Skip to the end of the conversion
+		Cpu.Cycles += 128 * 26; // Skip to the end of the conversion
 		Cpu.Tick ();
 		
 		// Now read the result
@@ -125,7 +127,7 @@ public class Adc : AvrTestBase
 		// Setup
 		runner.RunInstructions (18);
 
-		Cpu.Cycles += 128 * 25; // Skip to the end of the conversion
+		Cpu.Cycles += 128 * 26; // Skip to the end of the conversion
 		Cpu.Tick ();
 		
 		// Now read the result
@@ -157,7 +159,7 @@ public class Adc : AvrTestBase
 		_adc.OnADCRead(new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 0));
 
 		// Manually advance clock to complete conversion 1
-		Cpu.Cycles += 128 * 25;
+		Cpu.Cycles += 128 * 26;
 		Cpu.Tick();
 		completions++;
 
@@ -194,7 +196,7 @@ public class Adc : AvrTestBase
 		Cpu.Mmio.Data[ADCSRA] = ADEN | ADSC | ADPS0 | ADPS1 | ADPS2;
 
 		_adc.OnADCRead(new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 0));
-		Cpu.Cycles += 128 * 25;
+		Cpu.Cycles += 128 * 26;
 		Cpu.Tick();
 
 		Assert.That(Cpu.Mmio.Data[ADCSRA] & ADIF, Is.EqualTo(ADIF));
@@ -218,7 +220,7 @@ public class Adc : AvrTestBase
 		Cpu.WriteData (ADCSRA, ADEN | ADATE | ADPS0 | ADPS1 | ADPS2); // enabled, auto-trigger, NO ADSC
 
 		// Nothing converts until a trigger arrives.
-		Cpu.Cycles += 128 * 25;
+		Cpu.Cycles += 128 * 26;
 		Cpu.Tick();
 		Assert.That (Cpu.Mmio.Data[ADCSRA] & ADIF, Is.EqualTo(0), "no conversion before any trigger");
 
@@ -230,7 +232,7 @@ public class Adc : AvrTestBase
 		_adc.Trigger (AdcTriggerSource.Timer0CompareMatchA);
 		Assert.That (Cpu.Mmio.Data[ADCSRA] & ADSC, Is.EqualTo(ADSC), "matching source must start a conversion");
 
-		Cpu.Cycles += 128 * 25;
+		Cpu.Cycles += 128 * 26;
 		Cpu.Tick();
 		Assert.That (Cpu.Mmio.Data[ADCSRA] & ADIF, Is.EqualTo(ADIF), "ADIF set after the triggered conversion completes");
 	}
@@ -249,7 +251,7 @@ public class Adc : AvrTestBase
 		Cpu.Mmio.Data[ADCSRA] = ADEN | ADSC | ADPS0 | ADPS1 | ADPS2;
 		_adc.OnADCRead (new AdcMuxInput (type: AdcMuxInputType.Temperature));
 
-		Cpu.Cycles += 128 * 25;
+		Cpu.Cycles += 128 * 26;
 		Cpu.Tick ();
 
 		var low    = Cpu.Mmio.Data[ADCL];
@@ -301,7 +303,7 @@ public class Adc : AvrTestBase
 		_adc.ChannelValues[0] = 1.65; // half of AVCC: 512
 
 		runner.RunInstructions (16);
-		Cpu.Cycles += 128 * 25;
+		Cpu.Cycles += 128 * 26;
 		Cpu.Tick ();
 		runner.RunInstructions (5);
 
@@ -335,7 +337,7 @@ public class Adc : AvrTestBase
 		_adc.ChannelValues[0] = 0.55; // half of 1.1 V: 512
 
 		runner.RunInstructions (16);
-		Cpu.Cycles += 128 * 25;
+		Cpu.Cycles += 128 * 26;
 		Cpu.Tick ();
 		runner.RunInstructions (5);
 

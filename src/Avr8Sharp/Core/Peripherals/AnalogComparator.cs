@@ -181,7 +181,11 @@ public class AnalogComparatorPeripheral
     private bool WriteInputSelect(byte value, byte old, ushort address, byte mask)
     {
         _writeAddress = address;
-        _writeValue = (byte)((old & ~mask) | (value & mask));
+        var merged = (byte)((old & ~mask) | (value & mask));
+        // With PRADC set the ADC's registers keep their value, all but ACME in ADCSRB
+        if (_adc is { ClockGate.PowerReduced: true })
+            merged = address == _config.Adcsrb ? (byte)((old & ~_config.AcmeMask) | (merged & _config.AcmeMask)) : old;
+        _writeValue = merged;
         Update();
         _writeAddress = 0;
         return false;

@@ -105,6 +105,7 @@ public class AdcPeripheral
     )
     {
         TriggerFlags = MegaTriggerFlags,
+        DifferentialSynchronisation = true,
     };
 
     /// <summary>Alias of <see cref="Atmega2560AdcConfig"/> following the Mega2560&lt;Peripheral&gt;Config naming scheme.</summary>
@@ -178,6 +179,7 @@ public class AdcPeripheral
         TriggerSources = AttinyTriggerSources,
         TriggerFlags = Attiny85TriggerFlags,
         TemperatureVoltage = AttinyTemperatureVoltage,
+        RefsChangeExtendsConversion = true,
     };
 
     /// <summary>
@@ -242,6 +244,8 @@ public class AdcPeripheral
         BinMask = 0x80,
         TriggerFlags = AttinyX4TriggerFlags,
         TemperatureVoltage = AttinyTemperatureVoltage,
+        RefsChangeExtendsConversion = true,
+        FreeRunningClocks = 14,
     };
 
     public static ADCMuxConfiguration Attiny13Channels { get; } = new ADCMuxConfiguration
@@ -310,6 +314,8 @@ public class AdcPeripheral
     public const int ADSC = 0x40;
     public const int ADEN = 0x80;
     public const int ADTS_MASK = 0x7; // Auto Trigger Source bits in ADCSRB (000 = free-running)
+    // ADCSRB bit 6 on all five chips; it belongs to the analog comparator
+    private const int ACME = 0x40;
 
     public const int MUX_MASK = 0x1f;
     public const int ADLAR = 0x20;
@@ -354,6 +360,14 @@ public class AdcPeripheral
     private ClockEventHandle _sampleEvent;
     private ClockEventHandle _completeEvent;
     private bool _dataLocked;
+    // In cycles of _clock: the last reset of the ADC prescaler, the start and the end of the conversion in flight
+    private ulong _prescalerOrigin;
+    private ulong _startAt;
+    private ulong _completeAt;
+    // REFS changed during a conversion: the next one is extended (ATtiny25/45/85, ATtiny24/44/84)
+    private bool _longNext;
+    // The result ADCL and ADCH present, which ADLAR rearranges at once
+    private int _shownResult;
     // Conversions take their time on clkADC, which runs in idle and ADC noise reduction only
     private readonly ClockGate _clock;
 
@@ -458,17 +472,31 @@ public class AdcPeripheral
         _completeAdcAction = () => CompleteAdcRead(_pendingAdcResult);
         _sampleAction = () => _pendingAdcResult = Sample(_convertingInput, _convertingReference);
 
-        _cpu.Mmio.RegisterWrite(config.ADMUX, (value, _, _, _) => {
+        _cpu.Mmio.RegisterWrite(config.ADMUX, (value, oldValue, _, _) => {
+            // "The current state of the peripheral is frozen and the I/O registers can not be read or written" (Power Reduction Register)
+            if (_clock.PowerReduced) return true;
             _cpu.Mmio.Data[config.ADMUX] = value;
             UpdateCaches();
+            // "Whenever these bits are changed, the next conversion will take 25 ADC clock cycles" (ATtiny25/45/85 and ATtiny24/44/84, REFS)
+            var refs = (_config.RefsMask << REFS_SHIFT) | _config.Refs2Mask;
+            if (_config.RefsChangeExtendsConversion && ((value ^ oldValue) & refs) != 0)
+            {
+                if (_converting) _longNext = true;
+                else _conversionCycles = 25;
+            }
+
+            SelectionWritten(config.ADMUX, oldValue, value);
             return true;
         });
         
         _cpu.Mmio.RegisterWrite(config.ADCSRA, (value, oldValue, _, _) =>
         {
+            if (_clock.PowerReduced) return true;
             if ((value & ADEN) != 0 && (oldValue & ADEN) == 0)
             {
+                // "The prescaler starts counting from the moment the ADC is switched on by setting the ADEN bit"
                 _conversionCycles = 25;
+                _prescalerOrigin = Now;
             }
 
             if (_converting && (value & ADEN) == 0)
@@ -495,8 +523,7 @@ public class AdcPeripheral
 
             if (!_converting && (value & ADSC) != 0)
             {
-                StartConversion(3, 26);
-                return true;
+                StartConversion(StartKind.User);
             }
 
             return true;
@@ -507,31 +534,37 @@ public class AdcPeripheral
         // starts automatically when this mode is entered" (Sleep Modes). It wakes the CPU only with ADIE set.
         _cpu.OnSleep += _ =>
         {
-            if (_cpu.SleepMode is not (SleepMode.Idle or SleepMode.AdcNoiseReduction) || _converting) return;
-            if ((_cpu.Mmio.Data[_config.ADCSRA] & (ADEN | ADATE)) == ADEN) StartConversion(3, 26);
+            if (_cpu.SleepMode is not (SleepMode.Idle or SleepMode.AdcNoiseReduction) || _converting || _clock.PowerReduced) return;
+            if ((_cpu.Mmio.Data[_config.ADCSRA] & (ADEN | ADATE)) == ADEN) StartConversion(StartKind.User);
         };
 
-        if (config.TriggerFlags != null)
+        if (config.TriggerFlags != null) _cpu.InterruptFlagRaised += FlagRaised;
+        _cpu.Mmio.RegisterWrite(config.ADCSRB, (value, oldValue, address, mask) =>
         {
-            _cpu.InterruptFlagRaised += FlagRaised;
-            _cpu.Mmio.RegisterWrite(config.ADCSRB, (value, oldValue, address, mask) =>
+            var newValue = (byte)((oldValue & ~mask) | (value & mask));
+            if (_clock.PowerReduced)
             {
-                var newValue = (byte)((oldValue & ~mask) | (value & mask));
-                _cpu.Mmio.Data[address] = newValue;
-                // "Switching from a trigger source that is cleared to a trigger source that is set, will
-                // generate a positive edge on the trigger signal"
-                if (!TriggerLevel(oldValue & ADTS_MASK) && TriggerLevel(newValue & ADTS_MASK)) StartAutoTriggered();
+                // Only ACME, the comparator's bit, is written while the ADC is shut down
+                _cpu.Mmio.Data[address] = (byte)((oldValue & ~ACME) | (newValue & ACME));
                 return true;
-            });
-        }
+            }
 
+            _cpu.Mmio.Data[address] = newValue;
+            // "Switching from a trigger source that is cleared to a trigger source that is set, will
+            // generate a positive edge on the trigger signal"
+            if (config.TriggerFlags != null && !TriggerLevel(oldValue & ADTS_MASK) && TriggerLevel(newValue & ADTS_MASK)) StartAutoTriggered();
+            SelectionWritten(address, oldValue, newValue);
+            return true;
+        });
+
+        // A read of a shut down ADC moves nothing: the lock stays where it is
         _cpu.Mmio.RegisterRead(config.ADCL, _ => {
-            _dataLocked = true;
+            if (!_clock.PowerReduced) _dataLocked = true;
             return _cpu.Mmio.Data[config.ADCL];
         });
 
         _cpu.Mmio.RegisterRead(config.ADCH, _ => {
-            _dataLocked = false;
+            if (!_clock.PowerReduced) _dataLocked = false;
             return _cpu.Mmio.Data[config.ADCH];
         });
 
@@ -543,26 +576,38 @@ public class AdcPeripheral
             _converting = false;
             _pendingAdcResult = 0;
             _conversionCycles = 25;
+            _longNext = false;
+            _shownResult = 0;
             _dataLocked = false;
             UpdateCaches();
         };
     }
 
+    private enum StartKind { User, Auto, FreeRunning }
+
+    // The present moment on the ADC's clock; inside a clock event the cycle it was due on
+    private ulong Now => _clock.Cycles - (_cpu.Cycles - _cpu.EventCycle);
+
     /// <summary>
     /// Begins a conversion on the channel currently selected by ADMUX/MUX5, marking ADSC and
     /// the internal converting state. Shared by the firmware-initiated path, free-running
-    /// auto-restart, and external auto-triggers. The times are in half ADC clocks.
+    /// auto-restart, and external auto-triggers.
     /// </summary>
-    private void StartConversion(int sampleHalfClocks, int totalHalfClocks)
+    private void StartConversion(StartKind kind)
     {
         _cpu.Mmio.Data[_config.ADCSRA] |= ADSC;
+        BeginConversion(SelectedInput(), kind);
+    }
+
+    private AdcMuxInput SelectedInput()
+    {
         var channel = _cpu.Mmio.Data[_config.ADMUX] & _config.MuxInputMask;
         if ((_cpu.Mmio.Data[_config.ADCSRB] & _config.Mux5Mask) != 0)
         {
             channel |= 0x20;
         }
 
-        BeginConversion(_muxArray[channel & 0x3F], sampleHalfClocks, totalHalfClocks);
+        return _muxArray[channel & 0x3F];
     }
 
     /// <summary>
@@ -587,9 +632,9 @@ public class AdcPeripheral
     private void StartAutoTriggered()
     {
         var adcsra = _cpu.Mmio.Data[_config.ADCSRA];
-        if ((adcsra & ADEN) == 0 || (adcsra & ADATE) == 0 || _converting) return;
+        if ((adcsra & ADEN) == 0 || (adcsra & ADATE) == 0 || _converting || _clock.PowerReduced) return;
 
-        StartConversion(4, 27);
+        StartConversion(StartKind.Auto);
     }
 
     // "A conversion will be triggered by the rising edge of the selected Interrupt Flag" (ADC, Starting a Conversion)
@@ -605,24 +650,93 @@ public class AdcPeripheral
         return trigger.Mask != 0 && (_cpu.Mmio.Data[trigger.Register] & trigger.Mask) != 0;
     }
 
-    /// <summary>Converts <paramref name="input"/> as a conversion started by ADSC: sampled after 1.5 ADC clocks (13.5 on the first), done after 13 (25).</summary>
-    public void OnADCRead(AdcMuxInput input) => BeginConversion(input, 3, 26);
+    /// <summary>Converts <paramref name="input"/> as a conversion started by ADSC: from the next rising edge of the ADC clock, sampled after 1.5 ADC clocks (13.5 on the first), done after 13 (25).</summary>
+    public void OnADCRead(AdcMuxInput input) => BeginConversion(input, StartKind.User);
 
-    private void BeginConversion(AdcMuxInput input, int sampleHalfClocks, int totalHalfClocks)
+    // The ADC clock rises n/2 CPU cycles after the prescaler is reset and every n cycles after that. This places
+    // the auto-triggered conversion, which starts with a prescaler reset, half an ADC clock after it, as the
+    // table of conversion times has it: sample-and-hold at 2 ADC clocks and the end at 13.5, against 1.5 and 13.
+    private ulong NextEdge(ulong now, ulong n)
     {
-        if (_conversionCycles == 25)
+        var since = (long)now - (long)_prescalerOrigin - (long)(n / 2);
+        return since < 0 ? _prescalerOrigin + n / 2 : _prescalerOrigin + n / 2 + (ulong)(since / (long)n + 1) * n;
+    }
+
+    // CKADC2, half the ADC clock: low at the prescaler reset and toggled by each rising edge of the ADC clock
+    private bool CkAdc2High(ulong now, ulong n)
+    {
+        var since = (long)now - (long)_prescalerOrigin - (long)(n / 2);
+        return since >= 0 && (since / (long)n & 1) == 0;
+    }
+
+    private void BeginConversion(AdcMuxInput input, StartKind kind)
+    {
+        var n = (ulong)Prescaler;
+        var now = Now;
+        // In half ADC clocks from the start: sample-and-hold and end (Table "ADC Conversion Time")
+        var first = _conversionCycles == 25;
+        ulong sample = first ? 27UL : 3;
+        ulong total = first ? 50UL : 26;
+        var synchronised = _config.DifferentialSynchronisation && input.Type == AdcMuxInputType.Differential;
+        ulong start;
+        switch (kind)
         {
-            sampleHalfClocks = 27;
-            totalHalfClocks = 50;
+            case StartKind.Auto:
+                // "When Auto Triggering is used, the prescaler is reset when the trigger event occurs ... the
+                // sample-and-hold takes place two ADC clock cycles after the rising edge on the trigger source
+                // signal. Three additional CPU clock cycles are used for synchronization logic."
+                _prescalerOrigin = now + 3;
+                start = _prescalerOrigin + n / 2;
+                break;
+            case StartKind.FreeRunning:
+                // "In Free Running mode, a new conversion will be started immediately after the conversion completes"
+                start = _completeAt;
+                // The ATtiny24/44/84 table gives 2.5 and 14 for these; the ATmega2560 "all automatically started
+                // (that is, all but the first) Free Running conversions will take 14 ADC clock cycles" when differential
+                if (!first && (_config.FreeRunningClocks == 14 || synchronised))
+                {
+                    sample = 5;
+                    total = 28;
+                }
+                break;
+            default:
+                // "When initiating a single ended conversion by setting the ADSC bit in ADCSRA, the conversion starts
+                // at the following rising edge of the ADC clock cycle"
+                start = NextEdge(now, n);
+                // "A conversion initiated by the user when CKADC2 is high will take 14 ADC clock cycles" (ATmega2560)
+                if (synchronised && CkAdc2High(now, n))
+                {
+                    sample += 2;
+                    total += 2;
+                }
+                break;
         }
 
         // The channel and reference are latched when the conversion starts (datasheet 24.5)
         _converting = true;
         _convertingInput = input;
         _convertingReference = _cachedReferenceVoltage;
-        var prescaler = Prescaler;
-        _sampleEvent = _cpu.ScheduleClockEvent(_sampleAction, sampleHalfClocks * prescaler / 2, _clock);
-        _completeEvent = _cpu.ScheduleClockEvent(_completeAdcAction, totalHalfClocks * prescaler / 2, _clock);
+        _startAt = start;
+        _completeAt = start + total * n / 2;
+        _sampleEvent = ScheduleAt(_sampleAction, start + sample * n / 2);
+        _completeEvent = ScheduleAt(_completeAdcAction, _completeAt);
+    }
+
+    private ClockEventHandle ScheduleAt(Action action, ulong at) =>
+        _cpu.ScheduleClockEvent(action, (int)Math.Max(1, (long)(at - _clock.Cycles)), _clock);
+
+    // A write to ADMUX or ADCSRB after ADSC but before the conversion starts still selects its channel and
+    // reference: "the conversion starts on the following rising ADC clock edge after ADSC is written"; and
+    // "Changing the ADLAR bit will affect the ADC Data Register immediately, regardless of any ongoing conversions"
+    private void SelectionWritten(ushort address, byte oldValue, byte newValue)
+    {
+        if (_converting && Now < _startAt)
+        {
+            _convertingInput = SelectedInput();
+            _convertingReference = _cachedReferenceVoltage;
+        }
+
+        if (address == _config.AdlarRegister && ((oldValue ^ newValue) & _config.AdlarMask) != 0) Present();
     }
 
     private double Volts(int channel) => ReadChannelVolts != null ? ReadChannelVolts(channel) : ChannelValues[channel];
@@ -658,20 +772,14 @@ public class AdcPeripheral
     public void CompleteAdcRead(int result)
     {
         _converting = false;
-        _conversionCycles = 13;
-        var adcl = _config.ADCL;
-        var adch = _config.ADCH;
+        _conversionCycles = _longNext ? 25 : 13;
+        _longNext = false;
         var adcsra = _config.ADCSRA;
         // Once ADCL is read a result is lost until ADCH is read, but ADIF is still set (datasheet 24.2)
-        if (!_dataLocked && (_cpu.Mmio.Data[_config.AdlarRegister] & _config.AdlarMask) != 0)
+        if (!_dataLocked)
         {
-            _cpu.Mmio.Data[adcl] = (byte)((result << 6) & 0xff);
-            _cpu.Mmio.Data[adch] = (byte)(result >> 2);
-        }
-        else if (!_dataLocked)
-        {
-            _cpu.Mmio.Data[adcl] = (byte)(result & 0xff);
-            _cpu.Mmio.Data[adch] = (byte)((result >> 8) & 0x3);
+            _shownResult = result;
+            Present();
         }
 
         _cpu.Mmio.Data[adcsra] &= ~ADSC & 0xff;
@@ -683,7 +791,22 @@ public class AdcPeripheral
             (_cpu.Mmio.Data[adcsra] & ADATE) != 0 &&
             (_cpu.Mmio.Data[_config.ADCSRB] & ADTS_MASK) == 0)
         {
-            StartConversion(5, 26);
+            StartConversion(StartKind.FreeRunning);
+        }
+    }
+
+    private void Present()
+    {
+        var result = _shownResult;
+        if ((_cpu.Mmio.Data[_config.AdlarRegister] & _config.AdlarMask) != 0)
+        {
+            _cpu.Mmio.Data[_config.ADCL] = (byte)((result << 6) & 0xff);
+            _cpu.Mmio.Data[_config.ADCH] = (byte)(result >> 2);
+        }
+        else
+        {
+            _cpu.Mmio.Data[_config.ADCL] = (byte)(result & 0xff);
+            _cpu.Mmio.Data[_config.ADCH] = (byte)((result >> 8) & 0x3);
         }
     }
 
@@ -814,6 +937,21 @@ public class AdcConfig(
     /// reads something else.
     /// </summary>
     public double TemperatureVoltage { get; init; } = 0.314;
+
+    /// <summary>
+    /// ADC clocks of a free running conversion after the first: 13, or 14 on the ATtiny24/44/84, whose table of
+    /// conversion times gives "Free Running conversion 2.5 14" (sample-and-hold, conversion time).
+    /// </summary>
+    public byte FreeRunningClocks { get; init; } = 13;
+
+    /// <summary>
+    /// Differential conversions are synchronised to CKADC2, half the ADC clock, and take one ADC clock more when
+    /// started while it is high and when free running (ATmega2560, "Differential Channels").
+    /// </summary>
+    public bool DifferentialSynchronisation { get; init; }
+
+    /// <summary>A change of the REFS bits makes the next conversion an extended one of 25 ADC clocks (ATtiny25/45/85, ATtiny24/44/84).</summary>
+    public bool RefsChangeExtendsConversion { get; init; }
 }
 
 /// <summary>Where the interrupt flag of an auto trigger source is; a zero mask means the source has none.</summary>

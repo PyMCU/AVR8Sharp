@@ -45,11 +45,12 @@ public class AdcFidelity : AvrTestBase
 
 	private int Result => Cpu.Mmio.Data[_config.ADCL] | (Cpu.Mmio.Data[_config.ADCH] << 8);
 
+	// A first conversion ends 25 ADC clocks after the first rising edge of the ADC clock, which follows the write
 	private int Convert ()
 	{
 		var start = Cpu.Cycles;
 		Start ();
-		RunTo (start + 25 * Adck);
+		RunTo (start + 26 * Adck);
 		Cpu.WriteData (_config.ADCSRA, (byte)(ADEN | ADIF | ADPS_128));
 		return Result;
 	}
@@ -144,7 +145,8 @@ public class AdcFidelity : AvrTestBase
 		Start ();
 		RunTo (25 * Adck);
 		Assert.That (Done, Is.False, "the conversion is not cut short");
-		RunTo (100 + 25 * Adck);
+		// The prescaler starts with ADEN at 100; its clock first rises half an ADC clock later
+		RunTo (100 + Adck / 2 + 25 * Adck);
 		Assert.That (Done, Is.True);
 		Assert.That (Result, Is.EqualTo (512));
 	}
@@ -203,12 +205,12 @@ public class AdcFidelity : AvrTestBase
 
 	// The moment of the sample-and-hold
 
-	[Test (Description = "The first conversion samples 13.5 ADC clocks after it starts")]
+	[Test (Description = "The first conversion samples 13.5 ADC clocks after it starts, at the first rising edge of the ADC clock after ADEN")]
 	public void First_Conversion_Samples_At_13_5_Clocks ()
 	{
 		Use (AdcPeripheral.AdcConfig);
 		AskThroughHook ();
-		var start = Cpu.Cycles;
+		var start = Cpu.Cycles + Adck / 2;
 		Start ();
 		RunTo (start + 27 * Adck / 2 - 1);
 		Assert.That (_asked, Is.Empty);
@@ -222,7 +224,8 @@ public class AdcFidelity : AvrTestBase
 		Use (AdcPeripheral.AdcConfig);
 		Convert ();
 		AskThroughHook ();
-		var start = Cpu.Cycles;
+		// Convert left the clock at 26 ADC clocks from ADEN, half an ADC clock before a rising edge
+		var start = Cpu.Cycles + Adck / 2;
 		Start ();
 		RunTo (start + 3 * Adck / 2);
 		Assert.That (_asked, Is.EqualTo (new[] { (start + 3 * Adck / 2, 0) }));
@@ -241,7 +244,7 @@ public class AdcFidelity : AvrTestBase
 		Start ();
 		RunTo (start + 10 * Adck);
 		_adc.ChannelValues[0] = 2.5;
-		RunTo (start + 25 * Adck);
+		RunTo (start + 26 * Adck);
 		Assert.That (Result, Is.EqualTo (512));
 	}
 
@@ -255,18 +258,20 @@ public class AdcFidelity : AvrTestBase
 		Assert.That (_asked.Select (a => a.Channel), Is.EqualTo (new[] { 1, 0 }));
 	}
 
-	[Test (Description = "Free running conversions sample 2.5 ADC clocks after the previous one ends and take 13")]
-	public void Free_Running_Samples_At_2_5_Clocks ()
+	[Test (Description = "\"In Free Running mode, a new conversion will be started immediately after the conversion completes\": it samples 1.5 ADC clocks later and takes 13 (Free Running Conversion figure)")]
+	public void Free_Running_Samples_At_1_5_Clocks ()
 	{
 		Use (AdcPeripheral.AdcConfig);
 		Convert ();
 		AskThroughHook ();
-		var start = Cpu.Cycles;
+		var start = Cpu.Cycles + Adck / 2;
 		Start (ADATE); // ADTS = 000
 		RunTo (start + 13 * Adck);
 		_asked.Clear ();
-		RunTo (start + 13 * Adck + 5 * Adck / 2);
-		Assert.That (_asked, Is.EqualTo (new[] { (start + 13 * Adck + 5 * Adck / 2, 0) }));
+		RunTo (start + 13 * Adck + 3 * Adck / 2 - 1);
+		Assert.That (_asked, Is.Empty);
+		RunTo (start + 13 * Adck + 3 * Adck / 2);
+		Assert.That (_asked, Is.EqualTo (new[] { (start + 13 * Adck + 3 * Adck / 2, 0) }));
 		Cpu.WriteData (_config.ADCSRA, ADEN | ADATE | ADIF | ADPS_128);
 		RunTo (start + 26 * Adck - 1);
 		Assert.That (Done, Is.False);
@@ -276,7 +281,7 @@ public class AdcFidelity : AvrTestBase
 
 	// Auto trigger
 
-	[Test (Description = "An auto-triggered conversion samples after 2 ADC clocks, ends after 13.5 and holds ADSC meanwhile")]
+	[Test (Description = "An auto-triggered conversion samples after 2 ADC clocks, ends after 13.5 and holds ADSC meanwhile; \"Three additional CPU clock cycles are used for synchronization logic\"")]
 	public void Auto_Triggered_Conversion_Takes_13_5_Clocks ()
 	{
 		Use (AdcPeripheral.AdcConfig);
@@ -284,7 +289,7 @@ public class AdcFidelity : AvrTestBase
 		AskThroughHook ();
 		Cpu.WriteData (0x7b, 0x04); // Timer0 overflow
 		Cpu.WriteData (_config.ADCSRA, ADEN | ADATE | ADPS_128);
-		var start = Cpu.Cycles;
+		var start = Cpu.Cycles + 3;
 		_adc.Trigger (AdcTriggerSource.Timer0Overflow);
 		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.EqualTo (ADSC));
 		_adc.Trigger (AdcTriggerSource.Timer0Overflow); // ignored while converting
@@ -331,9 +336,9 @@ main:   LDI r16, 0x40   ; ADMUX: AVcc, ADC0
 		Assert.Multiple (() => {
 			Assert.That (Cpu.Mmio.Data[20], Is.EqualTo (1), "woken by the conversion complete interrupt");
 			Assert.That (Cpu.Mmio.Data[22] | Cpu.Mmio.Data[23] << 8, Is.EqualTo (512));
-			// the first conversion after ADEN takes 25 ADC clocks from the SLEEP
+			// the first conversion after ADEN takes 25 ADC clocks from the first rising edge of the ADC clock after the SLEEP
 			Assert.That (Cpu.Cycles, Is.GreaterThan (slept + 25 * Adck));
-			Assert.That (Cpu.Cycles, Is.LessThan (slept + 25 * Adck + 40));
+			Assert.That (Cpu.Cycles, Is.LessThan (slept + 26 * Adck + 40));
 		});
 	}
 
@@ -391,7 +396,10 @@ main:   LDI r16, 0x40   ; ADMUX: AVcc, ADC0
 		WaitFor (0x35, 0x01); // TOV0
 		var start = Cpu.Cycles;
 		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.EqualTo (ADSC), "started with the flag");
-		RunTo (start + 27 * Adck / 2);
+		// 13.5 ADC clocks and the three CPU cycles of the synchronisation logic
+		RunTo (start + 3 + 27 * Adck / 2 - 1);
+		Assert.That (Done, Is.False);
+		RunTo (start + 3 + 27 * Adck / 2);
 		Assert.That (Done, Is.True);
 	}
 
@@ -490,7 +498,7 @@ main:   LDI r16, 0x40   ; ADMUX: AVcc, ADC0
 		_adc.ChannelValues[0] = 1.25;
 		var start = Cpu.Cycles;
 		Start ();
-		RunTo (start + 13 * Adck);
+		RunTo (start + 14 * Adck);
 		Assert.That (Done, Is.True, "ADIF is set even though the result is lost");
 		Assert.That (Result, Is.EqualTo (512));
 
@@ -498,7 +506,7 @@ main:   LDI r16, 0x40   ; ADMUX: AVcc, ADC0
 		Cpu.WriteData (_config.ADCSRA, ADEN | ADIF | ADPS_128);
 		start = Cpu.Cycles;
 		Start ();
-		RunTo (start + 13 * Adck);
+		RunTo (start + 14 * Adck);
 		Assert.That (Result, Is.EqualTo (256));
 	}
 
