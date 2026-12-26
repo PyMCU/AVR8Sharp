@@ -157,6 +157,9 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         // CKSEL = 0011, the ATtiny15 compatibility mode, gives Timer/Counter1 the ATtiny15's prescaler
         Timer1.Attiny15Mode = SelfProgramming.Attiny15Mode;
         SelfProgramming.Attiny15ModeChanged += mode => Timer1.Attiny15Mode = mode;
+        // CKSEL = 0001, the PLL as system clock, keeps PLLE set
+        Timer1.PllSystemClock = SelfProgramming.PllSystemClock;
+        SelfProgramming.PllSystemClockChanged += pll => Timer1.PllSystemClock = pll;
         // PRR: PRADC, PRUSI, PRTIM0, PRTIM1
         _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Attiny85Prr,
             adc.ClockGate, Usi.ClockGate, t0.ClockGate, Timer1.ClockGate);

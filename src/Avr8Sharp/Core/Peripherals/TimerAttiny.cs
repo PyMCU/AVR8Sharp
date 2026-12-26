@@ -265,7 +265,7 @@ public class AttinyTimer1Peripheral
             {
                 // PCKE and PLLE always set, and "low speed mode is not implemented in ATtiny15 compatibility mode"
                 if (_attiny15) return true;
-                var plle = (value & PLLE) != 0;
+                var plle = (value & PLLE) != 0 || _pllSystemClock;
                 if (plle && (oldValue & PLLE) == 0)
                 {
                     // "The steady state is obtained within 100 us" (PLLCSR, PLOCK)
@@ -285,7 +285,7 @@ public class AttinyTimer1Peripheral
             cpu.Mmio.RegisterRead(_config.PLLCSR, _ =>
             {
                 var value = (byte)(_cpu.Mmio.Data[_config.PLLCSR] & ~PLOCK);
-                return (value & PLLE) != 0 && _pllClock!.Cycles >= _pllLockCycle ? (byte)(value | PLOCK) : value;
+                return (value & PLLE) != 0 && (_pllSystemClock || _pllClock!.Cycles >= _pllLockCycle) ? (byte)(value | PLOCK) : value;
             });
         }
 
@@ -365,6 +365,28 @@ public class AttinyTimer1Peripheral
             }
             UpdateDivider();
             UpdateCompConfig();
+        }
+    }
+
+    private bool _pllSystemClock;
+
+    /// <summary>
+    /// The PLL is the system clock (CKSEL = 0001): "If PLL is selected as a system clock source the value for this bit
+    /// [PLLE] is always 1". The PLL runs before the CPU does, so PLOCK reads one too: the start-up from reset with this
+    /// clock is 4 ms or more (Table 6-5), past the "steady state ... within 100 us". Set by
+    /// <see cref="SelfProgrammingPeripheral"/>, through the board.
+    /// </summary>
+    public bool PllSystemClock
+    {
+        get => _pllSystemClock;
+        set
+        {
+            if (value == _pllSystemClock) return;
+            Count(false);
+            _pllSystemClock = value;
+            // A new fuse setting: PLLCSR at its reset value, PLLE one with the PLL as the system clock
+            if (_config.PLLCSR != 0 && !_attiny15) _cpu.Mmio.Data[_config.PLLCSR] = value ? (byte)PLLE : (byte)0;
+            UpdateDivider();
         }
     }
 
@@ -727,7 +749,8 @@ public class AttinyTimer1Peripheral
         _cpu.Mmio.Data[_config.OCR1A] = 0;
         _cpu.Mmio.Data[_config.OCR1B] = 0;
         _cpu.Mmio.Data[_config.OCR1C] = 0xff;
-        if (_config.PLLCSR != 0) _cpu.Mmio.Data[_config.PLLCSR] = _attiny15 ? (byte)(PCKE | PLLE) : (byte)0;
+        // "Initial value ... 0/1": PLLE resets to one with the PLL as the system clock
+        if (_config.PLLCSR != 0) _cpu.Mmio.Data[_config.PLLCSR] = _attiny15 ? (byte)(PCKE | PLLE) : _pllSystemClock ? (byte)PLLE : (byte)0;
     }
 
     public void Count(bool reschedule)

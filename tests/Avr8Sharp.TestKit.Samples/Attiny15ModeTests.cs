@@ -106,7 +106,9 @@ public class Attiny15ModeTests
         tiny.RunCycles(16 * 64);
         Assert.Multiple(() =>
         {
-            Assert.That(tiny.Cpu.ReadData(PLLCSR), Is.Zero, "PLLCSR");
+            // "If PLL is selected as a system clock source the value for this bit [PLLE] is always 1", and the PLL is
+            // locked once the CPU runs (PLOCK)
+            Assert.That(tiny.Cpu.ReadData(PLLCSR), Is.EqualTo(cksel == 1 ? PLLE | PLOCK : 0), "PLLCSR");
             Assert.That((Tcnt1(tiny) - before) & 0xff, Is.EqualTo(64), "CK/16");
         });
     }

@@ -336,6 +336,8 @@ public class SelfProgrammingPeripheral
         CalibratedOscillator = low => (low & 0x0f) is 1 or 2 or 3,
         // "The ATtiny15 compatibility mode is selected by writing the code "0011" to the CKSEL fuses"
         Attiny15Mode = low => (low & 0x0f) == 3,
+        // "When selected as a system clock source, by programming the CKSEL fuses to '0001'"
+        PllSystemClock = low => (low & 0x0f) == 1,
         Osccal = 0x51,
     };
 
@@ -875,10 +877,22 @@ public class SelfProgrammingPeripheral
             _cpu._clock.InternalOscillator = _config.CalibratedOscillator(_lowFuse);
         var attiny15 = _config.Attiny15Mode?.Invoke(_lowFuse) ?? false;
         if (_cpu._clock != null && _config.Attiny15Mode != null) _cpu._clock.PrescalerDisabled = attiny15;
+        var pll = _config.PllSystemClock?.Invoke(_lowFuse) ?? false;
+        if (pll != PllSystemClock)
+        {
+            PllSystemClock = pll;
+            PllSystemClockChanged?.Invoke(pll);
+        }
         if (attiny15 == Attiny15Mode) return;
         Attiny15Mode = attiny15;
         Attiny15ModeChanged?.Invoke(attiny15);
     }
+
+    /// <summary>The ATtiny85's low fuse selects the PLL as the system clock (CKSEL = 0001), which PLLCSR shows.</summary>
+    public bool PllSystemClock { get; private set; }
+
+    /// <summary>Raised when the low fuse selects the PLL as the system clock or another clock source.</summary>
+    public event Action<bool>? PllSystemClockChanged;
 
     /// <summary>
     /// The ATtiny85's low fuse selects the ATtiny15 compatibility mode (CKSEL = 0011): the clock prescaler is
@@ -1188,6 +1202,8 @@ public class SelfProgrammingConfig
     public Func<byte, bool>? CalibratedOscillator { get; set; }
     /// <summary>Whether the low fuse selects the ATtiny15 compatibility mode of the ATtiny25/45/85; null on other chips.</summary>
     public Func<byte, bool>? Attiny15Mode { get; set; }
+    /// <summary>Whether the low fuse selects the PLL as the system clock of the ATtiny25/45/85; null on other chips.</summary>
+    public Func<byte, bool>? PllSystemClock { get; set; }
     /// <summary>Position of WDTON in the fuse word (high fuse bit 4 on all but the ATtiny13).</summary>
     public int WdtonBit { get; set; } = 8 + 4;
     /// <summary>Position of SELFPRGEN in the fuse word, used on parts without a boot section (extended fuse bit 0 on the ATtiny85).</summary>
