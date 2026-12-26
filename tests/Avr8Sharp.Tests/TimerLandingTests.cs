@@ -79,19 +79,61 @@ public class TimerLanding
 		});
 	}
 
-	[Test (Description = "PSRSYNC written in cycle C with Timer/Counter0 at clk/8: the prescaler restarts there, and its next " +
-	                     "tick, the next count, is the clock of C + 8")]
-	public void PsrsyncRestartsThePrescaler ([Values] bool sts)
+	// Timer/Counter0 at clk/N (CS0 = 2 or 3) counting from 0, PSRSYNC written in cycle C, then INs of TCNT0 in cycles
+	// C + N, C + 1 + N and C + 2 + N
+	private static byte[] AfterPrescalerReset (bool sts, int cs, int n, string reset)
 	{
-		var body = "        ldi r16, 2\n        out 0x25, r16\n        ldi r16, 0\n        out 0x26, r16\n        ldi r16, 1\n" +
-		           Write (sts, 0x23, "r16") + "        nop\n        nop\n        nop\n        nop\n        nop\n        nop\n" +
+		var body = $"        ldi r16, {cs}\n        out 0x25, r16\n        ldi r16, 0\n        out 0x26, r16\n        ldi r16, {reset}\n" +
+		           Write (sts, 0x23, "r16") + string.Concat (Enumerable.Repeat ("        nop\n", n - 1)) +
 		           "        in r20, 0x26\n        in r21, 0x26\n        in r22, 0x26\n";
-		var r = Run (body);
-		// IN in C + 7, C + 8 and C + 9
+		return Run (body);
+	}
+
+	[TestCase (false, 2, 8)]
+	[TestCase (true, 2, 8)]
+	[TestCase (false, 3, 64)]
+	[TestCase (true, 3, 64)]
+	[Description ("PSRSYNC written in cycle C: the prescaler is a counter on the system clock, and as with TCNTn (\"A CPU write " +
+	              "overrides (has priority over) all counter clear or count operations\", the measured 1, 3, 5, 3) the write " +
+	              "wins at the clock edge that lands it: the prescaler holds zero through C + 1 and its tap for clk/N goes over N " +
+	              "clocks after the landing. The next count belongs to the clock of C + 1 + N: the IN in C + N does not read it, " +
+	              "the IN in C + 1 + N does. So the upper bound comes out: \"The number of system clock cycles from when the " +
+	              "timer is enabled to the first count occurs can be from 1 to N+1 system clock cycles\"")]
+	public void PsrsyncRestartsThePrescalerAtTheLanding (bool sts, int cs, int n)
+	{
+		var r = AfterPrescalerReset (sts, cs, n, "1");
 		Assert.Multiple (() => {
-			Assert.That (r[1], Is.EqualTo (r[0] + 1), "the tick on C + 8");
-			Assert.That (r[2], Is.EqualTo (r[1]), "none on C + 9");
+			Assert.That (r[1], Is.EqualTo (r[0] + 1), "the count on C + 1 + N");
+			Assert.That (r[2], Is.EqualTo (r[1]), "none on C + 2 + N");
 		});
+	}
+
+	[TestCase (false, 2, 8)]
+	[TestCase (true, 2, 8)]
+	[TestCase (false, 3, 64)]
+	[TestCase (true, 3, 64)]
+	[Description ("Timer/Counter0 and Timer/Counter1 started under TSM (\"This ensures that the corresponding Timer/Counters are " +
+	              "halted\") and released together by a GTCCR write in cycle C (\"When the TSM bit is written to zero, the PSRASY " +
+	              "and PSRSYNC bits are cleared by hardware, and the Timer/Counters start counting simultaneously\"): both count " +
+	              "first on the clock of C + 1 + N, N clocks after the release lands")]
+	public void TimersReleasedFromTsmCountFirstTogetherNClocksAfterTheLanding (bool sts, int cs, int n)
+	{
+		var source = "        rjmp main\n.org 0x68\nmain:\n" +
+		             "        ldi r16, 0x81\n        out 0x23, r16\n" +          // TSM, PSRSYNC
+		             $"        ldi r16, {cs}\n        out 0x25, r16\n        sts 0x81, r16\n        nop\n        ldi r16, 0\n" +
+		             Write (sts, 0x23, "r16") + string.Concat (Enumerable.Repeat ("        nop\n", n - 1)) +
+		             "        in r20, 0x26\n        lds r21, 0x84\n        in r22, 0x26\n        lds r23, 0x84\n" +
+		             "hang:   rjmp hang\n";
+		var cpu = new AvrCpu (new AsmProgram (source).Compile ().Program, 2048);
+		_ = new GpioPort (cpu, GpioPort.PortBConfig);
+		_ = new GpioPort (cpu, GpioPort.PortDConfig);
+		_ = new TimerPeripheral (cpu, TimerPeripheral.Timer0Config);
+		_ = new TimerPeripheral (cpu, TimerPeripheral.Timer1Config);
+		var decoder = new NativeLutDecoder ();
+		for (var i = 0; i < 200; i++) { decoder.Decode (cpu); cpu.Tick (); }
+		var r = cpu.Mmio.Data[20..24];
+		// IN TCNT0 in C + N, LDS TCNT1L in C + 1 + N (its second cycle), IN TCNT0 in C + 2 + N, LDS TCNT1L in C + 4 + N
+		Assert.That (r, Is.EqualTo (new byte[] { 0, 1, 1, 1 }));
 	}
 
 	[Test (Description = "A firmware's own PORTD write that raises T0 in cycle C: the pin changes at the landing, C + 1, and \"The " +

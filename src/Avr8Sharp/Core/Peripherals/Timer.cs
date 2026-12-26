@@ -995,7 +995,13 @@ public class TimerPeripheral
         _cpu.Mmio.Data[_config.Gtccr] &= ~PSRASY & 0xff;
     }
 
-    private void ResetPrescaler(bool hold) => ResetPrescaler(hold, Now);
+    // PSRSYNC, PSR10 or PSRASY on the system clock, or the release of TSM. The prescaler is a counter on the system clock,
+    // and a write wins over its count at the clock edge that lands it, as "A CPU write overrides (has priority over) all
+    // counter clear or count operations" has it for TCNTn: it holds zero through the cycle after the write and its tap
+    // for clk/N goes over N clocks after the landing, so that "The number of system clock cycles from when the timer is
+    // enabled to the first count occurs can be from 1 to N+1 system clock cycles". The landing is EventCycle: the cycle
+    // after an instruction's write, the cycle itself for a host's
+    private void ResetPrescaler(bool hold) => ResetPrescaler(hold, Now + (_cpu.EventCycle - _cpu.Cycles) * _timeScale);
 
     private void ResetPrescaler(bool hold, ulong epoch)
     {
@@ -1004,6 +1010,13 @@ public class TimerPeripheral
         _prescalerEpoch = epoch;
         _prescalerHeld = hold;
         _updateDivider = true;
+        if (epoch > Now)
+        {
+            // An instruction's write: the clock of the landing is the write's, not a count of the old prescaler phase.
+            // The new phase applies now, from the landing
+            Count(false);
+            return;
+        }
         _cpu.CancelClockEvent(_countEvent);
         _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
     }
@@ -1488,7 +1501,8 @@ public class TimerPeripheral
             var newDivider = _prescalerHeld ? 0 : (ulong)(_config.Dividers?[CS] ?? 0) * _prescalerTick;
             // The first count comes on the next tick of the free-running prescaler
             var now = Now;
-            _lastCycle = newDivider != 0 ? now - (now - _prescalerEpoch) % newDivider : 0;
+            // A prescaler reset that lands after now (an instruction's write) starts its phase there
+            _lastCycle = newDivider == 0 ? 0 : now >= _prescalerEpoch ? now - (now - _prescalerEpoch) % newDivider : _prescalerEpoch;
             _updateDivider = false;
             _divider = newDivider;
             TryAttachTn();
