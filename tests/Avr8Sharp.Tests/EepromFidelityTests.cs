@@ -10,8 +10,11 @@ public class EepromFidelity : AvrTestBase
 	const int EECR = 0x3f;
 	const int EEDR = 0x40;
 	const int EEARL = 0x41;
+	const int EEARH = 0x42;
 	const int EEPE = 2;
 	const int EEMPE = 4;
+	const int EEPM0 = 16;
+	const int EEPM1 = 32;
 
 	const int CLKPR = 0x61;
 	const int CLKPCE = 0x80;
@@ -89,5 +92,29 @@ public class EepromFidelity : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[EECR] & EEPE, Is.Zero);
 			Assert.That (eeprom.Backend.ReadMemory (0), Is.EqualTo (0x42));
 		});
+	}
+
+	private void StartWrite (EepromPeripheral eeprom, byte address, byte data)
+	{
+		Cpu.WriteData (EEARL, address);
+		Cpu.WriteData (EEDR, data);
+		Cpu.WriteData (EECR, EEMPE);
+		Cpu.WriteData (EECR, EEPE);
+	}
+
+	// "While EEPE is set, any write to EEPMn will be ignored" (ATmega328P, 8.6.3 EECR)
+	[Test (Description = "EEPM1:0 keep their value while EEPE is set and take a write once it has cleared")]
+	public void EepmWritesIgnoredWhileEepeIsSet ()
+	{
+		var eeprom = new EepromPeripheral (Cpu, new EepromMemoryBackend (1024));
+		StartWrite (eeprom, 3, 0x12);
+		Cpu.WriteData (EECR, EEPM1);
+		Assert.That (Cpu.Mmio.Data[EECR] & (EEPM1 | EEPM0), Is.Zero, "EEPM1:0 written during the write");
+
+		Cpu.Cycles += 54_400;
+		Cpu.Tick ();
+		Assert.That (Cpu.Mmio.Data[EECR] & EEPE, Is.Zero, "EEPE once the write is done");
+		Cpu.WriteData (EECR, EEPM1);
+		Assert.That (Cpu.Mmio.Data[EECR] & (EEPM1 | EEPM0), Is.EqualTo (EEPM1), "EEPM1:0 written after the write");
 	}
 }

@@ -106,7 +106,9 @@ public class EepromPeripheral
             // EEPE is set only by the write sequence below and cleared by hardware when the
             // programming finishes; writing zero to it (e.g. toggling EERIE) must not clear it.
             var keepEepe = (eecr & EEPE) == 0 ? cpu.Mmio.Data[_config.EECR] & EEPE : 0;
-            cpu.Mmio.Data[_config.EECR] = (byte)((cpu.Mmio.Data[_config.EECR] & ~EECR_WRITE_MASK) | (eecr & EECR_WRITE_MASK) | keepEepe);
+            // "While EEPE is set, any write to EEPMn will be ignored"
+            var kept = cpu.Cycles < _writeCompleteCycles ? EEPM0 | EEPM1 : 0;
+            cpu.Mmio.Data[_config.EECR] = (byte)((cpu.Mmio.Data[_config.EECR] & ~(EECR_WRITE_MASK & ~kept)) | (eecr & EECR_WRITE_MASK & ~kept) | keepEepe);
             cpu.UpdateInterruptEnable(_eer, eecr);
 
             if ((eecr & EEMPE) != 0)
