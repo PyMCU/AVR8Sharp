@@ -2386,8 +2386,6 @@ public class TimerPeripheral
         {
             case TimerMode.Normal:
             case TimerMode.CTC:
-            // A reserved mode counts as normal mode, for the outputs too: the non-PWM rows of the COM tables and FOCnx
-            case TimerMode.Reserved:
                 newValue = CompToOverride(compValue);
                 break;
             case TimerMode.FastPWM:

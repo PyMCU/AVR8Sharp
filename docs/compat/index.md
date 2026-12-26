@@ -138,7 +138,8 @@ gets the same answer.
   0xFF; the divider behind txclk counts from the last UBRRnL write; with TOP at zero a phase
   correct counter sets TOVn on every timer clock; a pin change flag is set by the sleep clamp
   going on or off under a high pin, as the figure's wiring gives; a reserved timer mode counts
-  as normal mode, a reserved ADC channel converts 0 V and a reserved reference selects AVCC;
+  as normal mode, its compare matches move no OCnx and the COM bits still give the pin OCnx; a
+  reserved ADC channel converts 0 V and a reserved reference selects AVCC;
   and registers whose reset value the datasheet calls undefined start at zero.
 
 ## The model of time
