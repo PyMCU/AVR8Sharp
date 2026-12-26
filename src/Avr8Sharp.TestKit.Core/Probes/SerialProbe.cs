@@ -69,6 +69,8 @@ public class SerialProbe
     /// <summary>
     /// Injects a byte into the USART receiver, simulating an incoming character
     /// from the outside world (e.g. a host sending a command to the firmware).
+    /// Returns false when the byte is lost, as it would be on the wire: the receiver is disabled,
+    /// the frame before it is still arriving (a frame takes ten bit times), or the USART has no clock.
     /// </summary>
-    public void InjectByte(byte value) => _usart.WriteByte(value);
+    public bool InjectByte(byte value) => _usart.WriteByte(value);
 }
