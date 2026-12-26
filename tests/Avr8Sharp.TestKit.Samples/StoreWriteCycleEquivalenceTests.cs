@@ -74,23 +74,15 @@ public class StoreWriteCycleEquivalenceTests
     static IEnumerable<TestCaseData> AdmuxPhases() => Phases(60, 10);
     static IEnumerable<TestCaseData> AcsrPhases() => Phases(8, 4);
 
-    // The phase of one external edge against the write in cycle c: before it, in it (an edge served after the store
-    // that came before it lands), on it, after it. The port serves its dated levels one clock event at a time, so at
-    // most one of them falls in the two cycles of a store
+    // The phase of the external clock against the write in cycle c: an edge before it, in the store's first cycle, in
+    // the write's cycle, on its landing, after it. The clock events due by a store's second cycle are served before its
+    // access, and the port serves each dated level on its own cycle
     static IEnumerable<TestCaseData> UsiPhases()
     {
         foreach (var chip in new[] { "t85", "t84" })
             for (var phase = -2; phase <= 2; phase++)
                 yield return new TestCaseData(chip, phase);
     }
-
-    // Without the phase 0, an edge dated in the cycle the store writes in. It comes before the write (it reaches the pin
-    // at the start of that cycle, the write lands at its end), and after OUT's write it is served before it, as it should
-    // be; but the clock events due in a store's cycles are served after the whole instruction, as the emulator serves
-    // every event between instructions, so the store's write is applied first. USIDR alone undoes that (the value
-    // written wins over an edge in its instruction); USISR, USICR and the USITC strobe would count or shift the edge
-    // after the write. A core matter, reported, not settled here.
-    static IEnumerable<TestCaseData> UsiPhasesClearOfTheStore() => UsiPhases().Where(data => (int)data.Arguments[1]! != 0);
 
     const int UsiWrite = 10;
 
@@ -128,7 +120,7 @@ public class StoreWriteCycleEquivalenceTests
         }, 8, "sts", "st", "std");
     }
 
-    // USCK and DI: a rising USCK edge in cycle c + phase, others well clear of the write, DI changing between them
+    // USCK toggling every cycle, rising in cycle c + phase, and DI changing every third cycle
     static void UsiClock(AvrTestSimulation sim, int c, int phase, int usicr)
     {
         var port = UsiPort(sim);
@@ -136,13 +128,11 @@ public class StoreWriteCycleEquivalenceTests
         sim.Cpu.WriteData(0x2D, (byte)usicr);
         port.SetPinValue(usck, false);
         port.SetPinValue(di, true);
-        port.SetPinValue(usck, true, (ulong)(c - 6));
-        port.SetPinValue(usck, false, (ulong)(c - 5));
-        port.SetPinValue(di, false, (ulong)(c - 4));
-        port.SetPinValue(usck, true, (ulong)(c + phase));
-        port.SetPinValue(usck, false, (ulong)(c + 4));
-        port.SetPinValue(di, true, (ulong)(c + 5));
-        port.SetPinValue(usck, true, (ulong)(c + 6));
+        for (var k = -6; k <= 6; k++)
+        {
+            port.SetPinValue(usck, (k & 1) == 0, (ulong)(c + phase + k));
+            if (k % 3 == 0) port.SetPinValue(di, (k & 1) != 0, (ulong)(c + phase + k));
+        }
     }
 
     [TestCaseSource(nameof(UsiPhases))]
@@ -152,7 +142,7 @@ public class StoreWriteCycleEquivalenceTests
         Same(chip, 0x0F, 0xA5, UsiWrite, sim => UsiClock(sim, UsiWrite, phase, 0x18), 12, "sts", "st", "std");
     }
 
-    [TestCaseSource(nameof(UsiPhasesClearOfTheStore))]
+    [TestCaseSource(nameof(UsiPhases))]
     [Description("USISR: the counter (and a flag cleared by its one) written in cycle c amid external clock edges")]
     public void Usisr(string chip, int phase)
     {
@@ -163,7 +153,7 @@ public class StoreWriteCycleEquivalenceTests
         }, 12, "sts", "st", "std");
     }
 
-    [TestCaseSource(nameof(UsiPhasesClearOfTheStore))]
+    [TestCaseSource(nameof(UsiPhases))]
     [Description("USICR: three-wire mode with the external clock taken in cycle c amid the edges")]
     public void Usicr(string chip, int phase)
     {
@@ -179,7 +169,7 @@ public class StoreWriteCycleEquivalenceTests
         Assert.That(bySbi, Is.EqualTo(reference));
     }
 
-    [TestCaseSource(nameof(UsiPhasesClearOfTheStore))]
+    [TestCaseSource(nameof(UsiPhases))]
     [Description("USITC strobe with the external clock and USICLK selecting it as the counter's clock: SBI USICR, USITC against OUT")]
     public void UsitcStrobe(string chip, int phase)
     {
@@ -188,7 +178,7 @@ public class StoreWriteCycleEquivalenceTests
         Assert.That(bySbi, Is.EqualTo(reference));
     }
 
-    // DI rising in cycle c + phase
+    // DI toggling every cycle, rising in cycle c + phase
     static void Strobe(AvrTestSimulation sim, int c, int phase, int usicr)
     {
         var port = UsiPort(sim);
@@ -197,7 +187,7 @@ public class StoreWriteCycleEquivalenceTests
         sim.Cpu.WriteData(0x2D, (byte)usicr);
         sim.Cpu.WriteData(0x2F, 0x5A);
         port.SetPinValue(di, false);
-        port.SetPinValue(di, true, (ulong)(c + phase));
+        for (var k = -3; k <= 3; k++) port.SetPinValue(di, (k & 1) == 0, (ulong)(c + phase + k));
     }
 
     static void SetVolts(AvrTestSimulation sim, params double[] volts)
