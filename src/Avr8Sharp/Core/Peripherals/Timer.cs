@@ -793,6 +793,8 @@ public class TimerPeripheral
             _asyncLatchActions = [() => Latch(AsyncTcnt), () => Latch(AsyncOcra), () => Latch(AsyncOcrb), () => Latch(AsyncTccra), () => Latch(AsyncTccrb)];
             _flagActions = [() => RaiseFlag(_ovf, TimerEvent.Overflow), () => RaiseFlag(_ocfa, TimerEvent.CompareA), () => RaiseFlag(_ocfb, TimerEvent.CompareB), () => { }, () => { }];
             _asyncPrescalerResetAction = AsyncPrescalerReset;
+            _ioClock = cpu.CreateClockGate(ClockKind.Io);
+            cpu.OnSleep += _ => EnteringSleep();
             // Reading OCR2x and TCCR2x returns the temporary register, TCNT2 the counter
             cpu.Mmio.RegisterRead(config.OCRA, ReadAsyncTemp);
             cpu.Mmio.RegisterRead(config.OCRB, ReadAsyncTemp);
@@ -1013,6 +1015,9 @@ public class TimerPeripheral
         // Cpu.Reset() dropped the events that served them
         _tnLine.Clear();
         _captureLine.Clear();
+        _readHeld = false;
+        _wakeEvents = 0;
+        _wakeWindowEnd = 0;
         _prescalerHeld = false;
         _highByteTemp = 0;
         _compA = 0;
@@ -1126,6 +1131,7 @@ public class TimerPeripheral
 
     private byte ReadTcnt(ushort addr)
     {
+        if (_readHeld && ReadStillHeld()) return _readAtSleep;
         Count(false);
         // Frozen: the count of the moment PRTIMn stopped it, and the high byte latch stays as it is
         if (Frozen) return (byte)_tcnt;
@@ -1643,6 +1649,7 @@ public class TimerPeripheral
     {
         if (_async)
         {
+            if (name == TimerEvent.CompareA && CompareDisabled('A') || name == TimerEvent.CompareB && CompareDisabled('B')) return;
             DeferFlag(name);
             return;
         }
@@ -1671,6 +1678,81 @@ public class TimerPeripheral
     {
         _cpu.SetInterruptFlag(flag);
         OnTimerEvent?.Invoke(name);
+        if (_async) RememberWake(name);
+    }
+
+    // "The Output Compare function is disabled during writing to OCR2x or TCNT2. If the write cycle is not
+    // finished, and the MCU enters sleep mode before the corresponding OCR2xUB bit returns to zero, the device will
+    // never receive a compare match interrupt": while TCN2UB or the channel's own OCR2xUB is set, a match sets no
+    // flag and moves no pin. "Corresponding" ties a channel to its own OCR2xUB, so an OCR2A write leaves compare B
+    private bool CompareDisabled(char channel) =>
+        _async && !_forcing &&
+        (_cpu.Mmio.Data[_config.Assr] & (UpdateBusy[AsyncTcnt] | UpdateBusy[channel == 'A' ? AsyncOcra : AsyncOcrb])) != 0;
+
+    // FOC2x is a strobe of its own, not a compare match
+    private bool _forcing;
+
+    // The flags raised on the clock of TOSC1 in progress and the timer time at which one TOSC1 cycle from the first of
+    // them is over: "If re-entering sleep mode within the TOSC1 cycle, the interrupt will immediately occur and the
+    // device wake up again. The result is multiple interrupts and wake-ups within one TOSC1 cycle from the first
+    // interrupt"
+    private int _wakeEvents;
+    private ulong _wakeWindowEnd;
+
+    private void RememberWake(TimerEvent name)
+    {
+        var now = Now;
+        if (now >= _wakeWindowEnd)
+        {
+            _wakeEvents = 0;
+            _wakeWindowEnd = now + _prescalerTick;
+        }
+        _wakeEvents |= 1 << (int)name;
+    }
+
+    // Timer/Counter2 sees a SLEEP: the interrupts of the TOSC1 cycle come again, and TCNT2 as read stands still
+    private void EnteringSleep()
+    {
+        if (!_async) return;
+        var mode = _cpu.SleepMode;
+        if ((mode is SleepMode.PowerSave or SleepMode.AdcNoiseReduction) && Now < _wakeWindowEnd)
+        {
+            if ((_wakeEvents & 1 << (int)TimerEvent.Overflow) != 0) _cpu.SetInterruptFlag(_ovf);
+            if ((_wakeEvents & 1 << (int)TimerEvent.CompareA) != 0) _cpu.SetInterruptFlag(_ocfa);
+            if ((_wakeEvents & 1 << (int)TimerEvent.CompareB) != 0) _cpu.SetInterruptFlag(_ocfb);
+        }
+
+        // "TCNT2 is clocked on the asynchronous TOSC clock, reading TCNT2 must be done through a register
+        // synchronized to the internal I/O clock domain. Synchronization takes place for every rising TOSC1 edge.
+        // When waking up from Power-save mode, and the I/O clock (clkI/O) again becomes active, TCNT2 will read as the
+        // previous value (before entering sleep) until the next rising TOSC1 edge"
+        Count(false);
+        _readAtSleep = (byte)_tcnt;
+        _sleepCycle = _cpu.Cycles;
+        _ioCyclesAtSleep = _ioClock!.Cycles;
+        _readHeld = true;
+    }
+
+    private bool _readHeld;
+    private byte _readAtSleep;
+    private ulong _sleepCycle;
+    private ulong _ioCyclesAtSleep;
+    // Only looked at, to tell when clkI/O stopped and started again
+    private readonly ClockGate? _ioClock;
+
+    // TCNT2 as read while the synchronisation register still holds the value from before the sleep
+    private bool ReadStillHeld()
+    {
+        var ioRan = _ioClock!.Cycles - _ioCyclesAtSleep;
+        var elapsed = _cpu.Cycles - _sleepCycle;
+        if (ioRan < elapsed && _async)
+        {
+            // clkI/O came back ioRan cycles ago; the crystal ran all along
+            var wake = Now - Math.Min(ioRan * _timeScale, Now);
+            if (Now < (wake / _prescalerTick + 1) * _prescalerTick) return true;
+        }
+        _readHeld = false;
+        return false;
     }
 
     // "The synchronization and edge detector logic introduces a delay of 2.5 to 3.5 system clock cycles from an edge
@@ -1974,6 +2056,12 @@ public class TimerPeripheral
 
     private void CheckForceCompare(int value)
     {
+        _forcing = true;
+        try { ForceCompare(value); } finally { _forcing = false; }
+    }
+
+    private void ForceCompare(int value)
+    {
         if (_timerMode == TimerMode.FastPWM || _timerMode == TimerMode.PWMPhaseCorrect ||
             _timerMode == TimerMode.PWMPhaseFrequencyCorrect)
         {
@@ -2000,6 +2088,7 @@ public class TimerPeripheral
 
     private void UpdateCompPin(byte compValue, char pinName, bool bottom = false)
     {
+        if (!bottom && CompareDisabled(pinName)) return;
         var newValue = PinOverrideMode.None;
         var invertingMode = compValue == 3;
         var isSet = _countingUp == invertingMode;

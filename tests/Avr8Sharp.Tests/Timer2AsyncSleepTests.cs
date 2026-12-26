@@ -1,0 +1,161 @@
+using AVR8Sharp.Core.Decoders;
+using AVR8Sharp.Core.Peripherals;
+using AVR8Sharp.Core.Utils;
+using Avr8Sharp.Tests.Utils;
+
+namespace Avr8Sharp.Tests;
+
+/// <summary>
+/// Timer/Counter2 on its crystal against the rest of "Asynchronous Operation of Timer/Counter2" (ATmega328P
+/// datasheet 18.9): the compare function disabled while a write is in transfer, TCNT2 as read after a wake-up, and
+/// the interrupt that comes again when the chip sleeps again within the TOSC1 cycle. At 16 MHz TOSC1 edge k comes on
+/// the first CPU cycle at or after k * 488.28125.
+/// </summary>
+[TestFixture]
+public class Timer2AsyncSleep : AvrTestBase
+{
+	const int TIFR2 = 0x37;
+	const int TCCR2B = 0xb1;
+	const int TCNT2 = 0xb2;
+	const int OCR2A = 0xb3;
+	const int OCR2B = 0xb4;
+	const int ASSR = 0xb6;
+	const int AS2 = 1 << 5;
+	const int OCF2A = 2;
+	const int CS20 = 1;
+
+	private TimerPeripheral _timer2 = null!;
+
+	protected override void SetupPeripherals ()
+	{
+		_timer2 = new TimerPeripheral (Cpu, TimerPeripheral.Timer2Config);
+	}
+
+	private void RunTo (ulong cycle)
+	{
+		while (Cpu.Cycles < cycle) {
+			Cpu.Cycles = Math.Min (cycle, Math.Max (Cpu.Cycles + 1, Cpu._nextEventCycle));
+			Cpu.Tick ();
+		}
+	}
+
+	private static ulong ToscEdge (ulong k) => (k * 15625 + 31) / 32;
+
+	// OCR2A = 10, counting from TOSC1 edge 3: TCNT2 leaves 10 on edge 13, and OCF2A follows 3 cycles later
+	private void StartWithCompareOn13 ()
+	{
+		Cpu.WriteData (ASSR, AS2);
+		Cpu.WriteData (OCR2A, 10);
+		Cpu.WriteData (TCCR2B, CS20);
+	}
+
+	// The next match: a period of 256 clocks later, or with TCNT2 = 11 latched on edge 14, when it leaves 10 on 270
+	[TestCase (OCR2A, 10, 269UL, TestName = "AnOcr2aWriteInTransferDisablesCompareA")]
+	[TestCase (TCNT2, 11, 270UL, TestName = "ATcnt2WriteInTransferDisablesCompareA")]
+	public void AWriteInTransferDisablesTheCompare (int register, int value, ulong nextMatch)
+	{
+		StartWithCompareOn13 ();
+		// Written after edge 12, latched on edge 14: in transfer on edge 13
+		RunTo (ToscEdge (12) + 1);
+		Cpu.WriteData ((ushort)register, (byte)value);
+		RunTo (ToscEdge (13) + 3);
+		Assert.That (Cpu.Mmio.Data[TIFR2] & OCF2A, Is.Zero, "the match on edge 13");
+		// The next one comes as usual
+		RunTo (ToscEdge (nextMatch) + 2);
+		Assert.That (Cpu.Mmio.Data[TIFR2] & OCF2A, Is.Zero, "before the next match");
+		RunTo (ToscEdge (nextMatch) + 3);
+		Assert.That (Cpu.Mmio.Data[TIFR2] & OCF2A, Is.EqualTo (OCF2A), "the next match");
+	}
+
+	[Test (Description = "An OCR2B write in transfer leaves compare A alone: the text ties each channel to its own OCR2xUB")]
+	public void AnOcr2bWriteLeavesCompareA ()
+	{
+		StartWithCompareOn13 ();
+		RunTo (ToscEdge (12) + 1);
+		Cpu.WriteData (OCR2B, 50);
+		RunTo (ToscEdge (13) + 2);
+		Assert.That (Cpu.Mmio.Data[TIFR2] & OCF2A, Is.Zero);
+		RunTo (ToscEdge (13) + 3);
+		Assert.That (Cpu.Mmio.Data[TIFR2] & OCF2A, Is.EqualTo (OCF2A));
+	}
+
+	// avr-gcc 8.5 -Os for the ATmega328P:
+	//   ISR(TIMER2_COMPA_vect) { WAKES++; }
+	//   ASSR = _BV(AS2); OCR2A = 20; TCCR2B = _BV(CS20); while (ASSR & 0x1f); TIFR2 = 0xff; TIMSK2 = _BV(OCIE2A);
+	//   set_sleep_mode(SLEEP_MODE_PWR_SAVE); sei();
+	//   BEFORE = TCNT2; sleep_mode(); AFTER = TCNT2; for (i = 0; i < 250; i++) nop; LATER = TCNT2; for (;;) {}
+	//   with WAKES, BEFORE, AFTER, LATER the bytes at 0x0700 to 0x0703
+	private const string HeldRead =
+		":100000000C9434000C943E000C943E000C943E0082\n" +
+		":100010000C943E000C943E000C943E000C94400066\n" +
+		":100020000C943E000C943E000C943E000C943E0058\n" +
+		":100030000C943E000C943E000C943E000C943E0048\n" +
+		":100040000C943E000C943E000C943E000C943E0038\n" +
+		":100050000C943E000C943E000C943E000C943E0028\n" +
+		":100060000C943E000C943E0011241FBECFEFD8E04C\n" +
+		":10007000DEBFCDBF0E9450000C947F000C940000A6\n" +
+		":100080008F938FB78F93EF93FF93E0E0F7E080813A\n" +
+		":100090008F5F8083FF91EF918F918FBF8F91189524\n" +
+		":1000A00080E28093B60084E18093B30081E0809386\n" +
+		":1000B000B1008091B6008F71E1F78FEF87BB82E0CE\n" +
+		":1000C0008093700083B7817F866083BF789480912E\n" +
+		":1000D000B2008093010783B7816083BF889583B79F\n" +
+		":1000E0008E7F83BF8091B200809302078AEF000069\n" +
+		":1000F0008150E9F78091B20080930307FFCFF89415\n" +
+		":02010000FFCF2F\n" +
+		":00000001FF\n";
+
+	// As above, the main line only: for (;;) sleep_mode();
+	private const string SleepAgain =
+		":100000000C9434000C943E000C943E000C943E0082\n" +
+		":100010000C943E000C943E000C943E000C94400066\n" +
+		":100020000C943E000C943E000C943E000C943E0058\n" +
+		":100030000C943E000C943E000C943E000C943E0048\n" +
+		":100040000C943E000C943E000C943E000C943E0038\n" +
+		":100050000C943E000C943E000C943E000C943E0028\n" +
+		":100060000C943E000C943E0011241FBECFEFD8E04C\n" +
+		":10007000DEBFCDBF0E9450000C946F000C940000B6\n" +
+		":100080008F938FB78F93EF93FF93E0E0F7E080813A\n" +
+		":100090008F5F8083FF91EF918F918FBF8F91189524\n" +
+		":1000A00080E28093B60084E18093B30081E0809386\n" +
+		":1000B000B1008091B6008F71E1F78FEF87BB82E0CE\n" +
+		":1000C0008093700083B7817F866083BF789483B705\n" +
+		":1000D000816083BF889583B78E7F83BFF8CFF89404\n" +
+		":0200E000FFCF50\n" +
+		":00000001FF\n";
+
+	private NativeLutDecoder Load (string hex)
+	{
+		var flash = new byte[Cpu.ProgBytes.Length];
+		IntelHex.Parse (hex, flash);
+		Cpu.LoadProgram (flash);
+		return new NativeLutDecoder ();
+	}
+
+	[Test (Description = "After a wake-up from power-save TCNT2 reads as before the sleep until the next TOSC1 edge")]
+	public void Tcnt2ReadsTheValueFromBeforeTheSleepUntilTheNextToscEdge ()
+	{
+		var decoder = Load (HeldRead);
+		decoder.RunUntil (Cpu, 40_000);
+		var before = Cpu.Mmio.Data[0x701];
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[0x700], Is.EqualTo (1), "woken once");
+			Assert.That (Cpu.Mmio.Data[0x702], Is.EqualTo (before), "TCNT2 right after the wake-up");
+			// The match took TCNT2 from 20 to 21; two TOSC1 edges go by in the 1,000 cycles of the loop
+			Assert.That (Cpu.Mmio.Data[0x703], Is.EqualTo (23), "TCNT2 a thousand cycles later");
+		});
+	}
+
+	[Test (Description = "Sleeping again within the TOSC1 cycle of the interrupt wakes the chip again, and only within it")]
+	public void SleepingAgainWithinTheToscCycleWakesAgain ()
+	{
+		var decoder = Load (SleepAgain);
+		decoder.RunUntil (Cpu, 40_000);
+		var wakes = Cpu.Mmio.Data[0x700];
+		decoder.RunUntil (Cpu, 60_000);
+		Assert.Multiple (() => {
+			Assert.That (wakes, Is.GreaterThan (1), "wake-ups from one compare match");
+			Assert.That (Cpu.Mmio.Data[0x700], Is.EqualTo (wakes), "none once the TOSC1 cycle is over");
+		});
+	}
+}

@@ -612,6 +612,12 @@ main:   LDI r16, 0x20   ; ASSR = AS2
         SEI
 loop:   SLEEP
         INC r20
+        ; If re-entering sleep mode within the TOSC1 cycle, the interrupt will immediately occur and the device
+        ; wake up again (18.9): the datasheet's way out, a write and its update busy flag, lets one TOSC1 cycle go by
+        STS 0xb4, r16   ; OCR2B
+wait:   LDS r17, 0xb6
+        ANDI r17, 0x04  ; OCR2BUB
+        BRNE wait
         RJMP loop
 ";
 		var cpu = new AvrCpu (new AsmProgram (firmware).Compile ().Program, 8192);
@@ -624,7 +630,8 @@ loop:   SLEEP
 			Assert.That (cpu.Mmio.Data[R21], Is.EqualTo (8), "eight overflows of Timer2 in a million cycles");
 			Assert.That (cpu.Mmio.Data[R20], Is.EqualTo (8));
 			Assert.That (cpu.SleepMode, Is.EqualTo (SleepMode.PowerSave));
-			Assert.That (timer0.ClockGate.Cycles, Is.LessThan (400), "clkI/O ran only while the CPU was awake");
+			// Awake for the wait of two TOSC1 edges (under 977 cycles) after each wake-up
+			Assert.That (timer0.ClockGate.Cycles, Is.LessThan (8 * 1000), "clkI/O ran only while the CPU was awake");
 		});
 	}
 
