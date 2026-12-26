@@ -856,6 +856,24 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   "the OCnx value at MAX must correspond to the result of an up-counting Compare Match".
 - **An EEPROM write in progress did not stop an SPM that came after it.** "An EEPROM write
   operation will block all software programming to Flash".
+- **The ATtiny85 and ATtiny24/44/84 needed the timed sequence to change the watchdog
+  time-out.** Their Table 8-1 gives, with WDTON unprogrammed, "How to Change Time-out: No
+  limitations", and "a timed sequence is needed when disabling an enabled Watchdog Timer":
+  `WDTCR = _BV(WDIE) | _BV(WDP2) | _BV(WDP1)` left the time-out at 16 ms and now sets one
+  second. The megas and the ATtiny13A ask for the sequence whatever the fuse and are unchanged
+  (`WatchdogConfig.TimeoutFreeAtSafetyLevel1`).
+- **EEPE stayed set for good after EECR was written with EERE and EEPE together.** "If EEMPE is
+  zero, setting EEPE will have no effect": firmware that polled EEPE hung. EEPE now reads one
+  only while a write is in progress.
+- **OSCCAL did not move the megas' EEPROM and flash write times.** "This oscillator is used to
+  time EEPROM and Flash write accesses, and these write times will be affected accordingly",
+  whatever clocks the CPU: the ATmega328P and ATmega2560 follow the typical curve of their
+  datasheets, as the ATtinies already did. The system clock stays on the crystal.
+- **Fuse and lock bits that do not exist read as stored.** They read one, as the tables'
+  default values give: a lock byte of 0x0F set by the host reads 0xCF on the megas.
+- **On the ATtinies the data space went on for 160 bytes past RAMEND.** Their SRAM starts at
+  0x60, so the array that holds the registers and the RAM ends at RAMEND now, and an address
+  past it stops the run as it does on the megas.
 
 ### New: fidelity additions
 
