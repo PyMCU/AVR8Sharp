@@ -510,7 +510,9 @@ public class AdcPeripheral
             if ((value & ADEN) != 0 && (oldValue & ADEN) == 0)
             {
                 // "The prescaler starts counting from the moment the ADC is switched on by setting the ADEN bit"
+                // The first conversion after ADEN is the extended one, so an extension still owed is paid by it
                 _conversionCycles = 25;
+                _longNext = false;
                 _prescalerOrigin = Now;
             }
 
