@@ -14,7 +14,7 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 | Timer 0/2 (8-bit) | ✅ | Normal, CTC, fast PWM, phase-correct PWM; compare outputs drive their pins; one free-running prescaler shared by the timers, GTCCR (PSRSYNC, PSRASY, TSM); Timer/Counter2 on a watch crystal (ASSR), with no compare while a write is in transfer and TCNT2 held after a wake-up | On the crystal, what the datasheet leaves open: the start-up time of the crystal ("might take as long as one second"), a write while its busy flag is set, a switch of AS2 ("might be corrupted") |
 | Timer 1/3/4/5 (16-bit) | ✅ | As above, plus input capture from the ICPn pin (Uno and Mega) or from the analog comparator (ACIC), the noise canceller (ICNCn), and ICRn as TOP | |
 | ATtiny85 TC1 (8-bit) | ✅ | Normal, CTC1, PWM1A/PWM1B with OCR1C as TOP, prescalers /1 to /16384 on a free-running prescaler; the PLL (PLLCSR, PCK at 64 or 32 MHz); the inverted outputs with dead time; the synchronisation registers between the I/O registers and the counter; the ATtiny15 compatibility mode (`AttinyTimer1Peripheral`) | |
-| SPI | ✅ | Master and slave; SCK, MOSI, MISO and SS on the port; mode fault; the byte-level calls | The delay of the first SCK edge after the SPDR write and MOSI keeping its last bit when idle are not taken from the datasheet |
+| SPI | ✅ | Master and slave; SCK, MOSI, MISO and SS on the port; mode fault; the byte-level calls; a transfer that starts where the SPDR write lands, as measured on a chip (17 cycles from one write to the next at fosc/2) | MOSI keeping its last bit when idle is not taken from the datasheet |
 | TWI (I²C) | ✅ | Master and slave, by bytes or on SDA and SCL: clock stretching, arbitration, the clock synchronisation of masters of different speeds, bus errors, the address match in every sleep mode; TWWC | |
 | ADC | ✅ | The ATmega328P, ATmega2560 (with the differential channels) and ATtiny layouts; single, free running and auto-triggered conversions on the grid of the ADC clock, which starts with ADEN; the sample-and-hold moment; CKADC2 for the differential channels of the ATmega2560; the ADCL/ADCH lock; inputs in volts | |
 | Analog comparator | ✅ | ACSR, the band gap input, the multiplexed negative input, the interrupt edges, ACIC | What the datasheet leaves open: the interrupt that changing ACD or ACIS "can" cause, and the output while the band gap starts up |
@@ -147,12 +147,19 @@ The RESET pin and the clock pins belong to the port only when the fuses say so. 
 ATmega328P, PB6 and PB7 with a crystal or an external clock, and PC6 while RSTDISBL is
 unprogrammed, read 0 in DDRx, PORTx and PINx whatever the firmware writes ("If PB7 is used as
 a clock pin, DDB7, PORTB7 and PINB7 will all read 0"): an Uno reads back 0x3F from port B and
-from port C after writing 0xFF. On the ATtinies the RESET pin (PB5; PB3 on the ATtiny24/44/84)
-and the pins of a crystal or an external clock are not driven and read 0 in PINx, while DDRx
-and PORTx keep what is written, which is all their datasheets say. With the CKOUT fuse
+from port C after writing 0xFF. On the ATtinies DDRx and PORTx keep what is written, and each
+taken pin follows its own row of the port's override table. The RESET pin (PB5; PB3 on the
+ATtiny24/44/84) is not driven and reads 0 in PINx. The clock pins of the ATtiny25/45/85 and
+the ATtiny13A lose their driver only ("When used as a clock pin, the pin can not be used as an
+I/O pin"): the pull-up and the input stay, and PINx reads the pin. On the ATtiny24/44/84 a
+crystal takes PB0 and PB1 whole (no driver, no pull-up, the input off, 0 in PINx), and an
+external clock takes PB0's driver and pull-up and leaves its input on in every mode but
+power-down. With the CKOUT fuse
 programmed the clock output pin (PB0 on the ATmega328P, PE7 on the ATmega2560, PB4 on the
-ATtiny85, PB2 on the ATtiny24/44/84) is an output the port does not control; the emulator
-cannot show the clock's two edges per cycle, so the pin reads low. A RESET pin, and TDI, TMS
+ATtiny85, PB2 on the ATtiny24/44/84) is an output the port does not control, through a reset
+too. The clock on it has two edges in every CPU cycle, which is below the cycle the emulator
+counts in: the pin reads low and reports no edge, and the frequency on it is
+`ClockPeripheral.Frequency`, the system clock after CLKPR. A RESET pin, and TDI, TMS
 and TCK with JTAGEN programmed, report an input with pull-up to `GetPinState` and to
 listeners, as their override tables say, while PINx reads 0. On the ATtinies the pin of the
 external reference (PA0 on the ATtiny24/44/84, PB0 on the ATtiny85) loses its driver and its
@@ -161,9 +168,12 @@ pull-up while ADMUX selects it. A host that changes a fuse
 `SetPinValue` on a taken pin, or on one the chip does not have, is not seen.
 
 Two more take-overs need no fuse. Setting AS2 in ASSR hands the oscillator pins of
-Timer/Counter2 to its crystal: PB6, and PB7 unless EXCLK is set, on the ATmega328P (they read 0
-in DDRB, PORTB and PINB), PG4, and PG3 unless EXCLK is set, on the ATmega2560 (disconnected,
-0 in PING); clearing AS2 or a reset gives them back. And with the JTAGEN fuse programmed, which
+Timer/Counter2 to its crystal: PB6 and PB7 on the ATmega328P (they read 0 in DDRB, PORTB and
+PINB), PG4 and PG3 on the ATmega2560 (disconnected, 0 in PING); clearing AS2 or a reset gives
+them back. With EXCLK set as well, the one input pin takes an external clock and the other is
+not an oscillator pin: PB7 of the ATmega328P keeps what is written to its registers but has
+its driver, pull-up and input off (its row has AS2 alone), PG3 of the ATmega2560 is a port pin
+again, and PG4 has its driver and pull-up off and reads the clock on the pin. And with the JTAGEN fuse programmed, which
 the Arduino Mega's fuses do not, PF4 to PF7 of the ATmega2560 are the JTAG pins and read 0 in
 PINF until the firmware sets JTD in MCUCR, a bit that changes only when the same value is
 written twice within four cycles.

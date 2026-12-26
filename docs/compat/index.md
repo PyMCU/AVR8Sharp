@@ -173,6 +173,10 @@ Three things follow.
 - What a write starts is counted from C + 1: after `OUT SPDR` in cycle C at fosc/2 the
   transfer ends, and SPIF reads set, in cycle C + 17.
 
+Nothing happens between two cycle boundaries. The one signal of the chip that does, the
+system clock on the CLKO pin with its two edges in every CPU cycle, is given as a frequency
+(`ClockPeripheral.Frequency`) and not as edges.
+
 A host's own write to a register, between two instructions, lands at once. The timers, the
 clock prescaler and the timed sequences (WDCE, CLKPCE, EEMPE and the like) are the exception
 that hosts and tests rely on: they take a host's write as one made by the instruction about
