@@ -1049,8 +1049,11 @@ public class TwiPeripheral
     {
         get
         {
-            var late = _cpu.Cycles - _cpu.EventCycle;
-            return _clock.Running && late < _clock.Cycles ? _clock.Cycles - late : _clock.Cycles;
+            // Cpu.EventCycle is the cycle of the clock event being served, which Cycles may have passed, or the landing of an
+            // instruction's register write, one cycle after Cycles: signed, so that the landing is not taken for lateness
+            var shift = (long)_cpu.EventCycle - (long)_cpu.Cycles;
+            var now = (long)_clock.Cycles + shift;
+            return _clock.Running && now >= 0 ? (ulong)now : _clock.Cycles;
         }
     }
 
