@@ -278,6 +278,37 @@ public class GpioSynchroniser : AvrTestBase
 		Assert.That (Cpu.Mmio.Data[17] & 1, Is.Zero, "while IN reads the synchroniser");
 	}
 
+	// Data Memory Access Times (Figure 8-4): a store writes in its second cycle, as SBI and CBI do. The edge at the pin
+	// carries the cycle of the write, whichever instruction makes it, and PINx shows it to IN from the same cycle on.
+	[Test]
+	public void EdgeCarriesTheCycleOfTheWrite (
+		[Values ("out PORTB, r16", "sbi PORTB, 0", "sts 0x25, r16", "st X, r16", "st X+, r16", "st -X, r16", "std Y+1, r16", "out PINB, r16")] string write,
+		[Values (0, 1)] int k,
+		[Values (0, 1, 2)] int gap)
+	{
+		// OUT writes in its only cycle, the others in their second
+		var cycleOfTheWrite = write.StartsWith ("out") ? 0 : 1;
+		var before = 4 + k - cycleOfTheWrite;
+		var edges = new List<ulong> ();
+		portB.AddPinInputListener (0, _ => edges.Add (Cpu.EventCycle));
+		// Six cycles of set-up, then the write in cycle 10 + k and IN gap + 1 cycles after it
+		Run ($@"
+			ldi r16, 0x01
+			out DDRB, r16
+			ldi r26, {(write.Contains ("-X") ? PORTB + 1 : PORTB)}
+			ldi r27, 0
+			ldi r28, {PORTB - 1}
+			ldi r29, 0
+			{string.Concat (Enumerable.Repeat ("nop\n", before))}
+			{write}
+			{string.Concat (Enumerable.Repeat ("nop\n", gap))}
+			in r17, PINB", 6 + before + 1 + gap + 1);
+		Assert.Multiple (() => {
+			Assert.That (edges, Is.EqualTo (new[] { (ulong)(10 + k) }), "the cycle of the edge");
+			Assert.That (Cpu.Mmio.Data[17] & 1, Is.EqualTo (gap == 0 ? 0 : 1), $"IN {gap + 1} cycles after the write");
+		});
+	}
+
 	// "Timing of pin change interrupts" (Figure 13-1): PCIF rises two clocks after pin_sync, the value PINx reads
 
 	[Test (Description = "A pin change set by OUT raises PCIF0 two cycles after PINx shows it")]

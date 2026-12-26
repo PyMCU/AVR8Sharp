@@ -106,7 +106,7 @@ recv:   LDS r16, 0xc0
 		Assert.That (Link (363, dated: false), Is.Not.EqualTo (Sent));
 	}
 
-	[Test (Description = "A dated level in the past takes effect at once, and levels are applied in the order given")]
+	[Test (Description = "A dated level in the past takes effect at once, and levels are applied in the order of their cycles, whatever the order of the calls")]
 	public void DatedLevelsApplyInOrder ()
 	{
 		var cpu = new AvrCpu (new ushort[0x100], 512);
@@ -116,15 +116,37 @@ recv:   LDS r16, 0xc0
 		cpu.Cycles = 1000;
 
 		port.SetPinValue (2, true, 900);
-		port.SetPinValue (2, false, 1100);
-		port.SetPinValue (2, true, 1200);
-		port.SetPinValue (2, false, 1150);   // out of order: it follows the one before it
+		port.SetPinValue (2, false, 1200);
+		port.SetPinValue (2, true, 1300);
+		port.SetPinValue (2, false, 1100);   // given after the others and due before them, as a second chip's edges are
+		port.SetPinValue (2, true, 1150);
 		for (var i = 0; i < 400; i++) {
 			cpu.Cycles++;
 			cpu.Tick ();
 		}
 
-		Assert.That (seen, Is.EqualTo (new[] { (1000UL, true), (1100UL, false), (1200UL, true), (1201UL, false) }));
+		Assert.That (seen, Is.EqualTo (new[] { (1000UL, true), (1100UL, false), (1150UL, true), (1200UL, false), (1300UL, true) }));
+	}
+
+	[Test (Description = "Levels dated within one instruction, and levels of two pins dated on one cycle, each reach the pin on their own cycle")]
+	public void DatedLevelsWithinOneInstructionKeepTheirCycles ()
+	{
+		var cpu = new AvrCpu (new ushort[0x100], 512);
+		var port = new GpioPort (cpu, GpioPort.PortDConfig);
+		var seen = new List<(int Pin, ulong Cycle, bool Level)> ();
+		port.AddPinInputListener (2, level => seen.Add ((2, cpu.EventCycle, level)));
+		port.AddPinInputListener (3, level => seen.Add ((3, cpu.EventCycle, level)));
+		cpu.Cycles = 1000;
+
+		port.SetPinValue (2, true, 1001);
+		port.SetPinValue (3, true, 1001);
+		port.SetPinValue (2, false, 1002);
+		port.SetPinValue (2, true, 1003);
+		// An instruction of four cycles (a call), served when it is over
+		cpu.Cycles += 4;
+		cpu.Tick ();
+
+		Assert.That (seen, Is.EqualTo (new[] { (2, 1001UL, true), (3, 1001UL, true), (2, 1002UL, false), (2, 1003UL, true) }));
 	}
 
 	[Test (Description = "A listener that dates a level of its own while a dated level is applied (a delayed wire between two pins) gets one event, not two")]
@@ -143,8 +165,8 @@ recv:   LDS r16, 0xc0
 			cpu.Tick ();
 		}
 
-		// The second copy follows the level queued before it, a cycle after it
-		Assert.That (pin3, Is.EqualTo (new[] { (301UL, true), (350UL, false) }));
+		// Each copy 50 cycles after its original, though the second original was queued before the first copy
+		Assert.That (pin3, Is.EqualTo (new[] { (150UL, true), (350UL, false) }));
 	}
 
 	[Test (Description = "A listener that resets the chip while dated levels are queued leaves one event serving them")]

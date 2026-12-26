@@ -41,8 +41,8 @@ public class ClockSwitchTimeTests
         Assert.That(elapsed, Is.GreaterThanOrEqualTo(26_770u), $"three clocks after the write took {elapsed} ns");
     }
 
-    // The CLKPS write (an STS: its write in its first cycle, as the emulator places it) and three NOPs after it: their time,
-    // and the cycle the new frequency counts from against the write's
+    // The CLKPS write (an STS: its write in its second cycle, Data Memory Access Times) and three NOPs after it: their
+    // time, and the cycle the new frequency counts from against the first cycle of the STS
     private static (double Nanos, ulong ChangedAt, ulong WrittenAt) WriteAndThreeNops(AvrTestSimulation sim, byte first, byte second)
     {
         var cpu = sim.Cpu;
@@ -58,23 +58,24 @@ public class ClockSwitchTimeTests
         return (sim.Clock.TimeNanos - before, sim.Clock.FrequencyChangedAt, writtenAt);
     }
 
-    [Test(Description = "ATmega328P 9.11, from division by 256 to 1 at 16 MHz: the write's cycle and the cycle after it last T1 = 16 µs, then " +
-                        "T2 = 62.5 ns; the new frequency counts from two cycles after the write")]
+    [Test(Description = "ATmega328P 9.11, from division by 256 to 1 at 16 MHz: the two cycles of the STS, which writes in its second, and the " +
+                        "cycle after it last T1 = 16 µs, then T2 = 62.5 ns; the new frequency counts from two cycles after the write")]
     public void MegaFasterSwitch()
     {
         var (nanos, changedAt, writtenAt) = WriteAndThreeNops(new ArduinoUnoSimulation(), 0x08, 0x00);
         Assert.Multiple(() =>
         {
-            Assert.That(nanos, Is.EqualTo(2 * 16_000 + 3 * 62.5).Within(2), "two cycles at T1, then T2");
-            Assert.That(changedAt, Is.EqualTo(writtenAt + 2));
+            Assert.That(nanos, Is.EqualTo(3 * 16_000 + 2 * 62.5).Within(2), "three cycles at T1, then T2");
+            Assert.That(changedAt, Is.EqualTo(writtenAt + 3), "the write is in the cycle after the STS begins");
         });
     }
 
-    [Test(Description = "ATmega2560 10.12, from division by 1 to 256 at 16 MHz: the write's cycle and the cycle after it last T1 = 62.5 ns, then T2 = 16 µs")]
+    [Test(Description = "ATmega2560 10.12, from division by 1 to 256 at 16 MHz: the two cycles of the STS, which writes in its second, and the " +
+                        "cycle after it last T1 = 62.5 ns, then T2 = 16 µs")]
     public void MegaSlowerSwitch()
     {
         var (nanos, _, _) = WriteAndThreeNops(new ArduinoMegaSimulation(), 0x00, 0x08);
-        Assert.That(nanos, Is.EqualTo(2 * 62.5 + 3 * 16_000).Within(2));
+        Assert.That(nanos, Is.EqualTo(3 * 62.5 + 2 * 16_000).Within(2));
     }
 
     [Test(Description = "ATtiny25/45/85 6.5.2, from division by 1 to 8 at 8 MHz: the cycle after the write lasts T1 = 125 ns, the next two T2 = 1 µs")]

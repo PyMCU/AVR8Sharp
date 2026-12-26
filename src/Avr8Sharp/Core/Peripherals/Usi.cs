@@ -344,8 +344,7 @@ public class UsiPeripheral
     {
         var pc = _cpu.Pc;
         var opcode = pc < _cpu.ProgramMemory.Length ? _cpu.ProgramMemory[pc] : (ushort)0;
-        if ((opcode & 0xf800) == 0xb800) return _cpu.Cycles + 1;
-        if ((opcode & 0xfd00) == 0x9800 || (opcode & 0xfe00) == 0x9200 || (opcode & 0xd200) == 0x8200) return _cpu.Cycles + 2;
+        if ((opcode & 0xf800) == 0xb800 || (opcode & 0xfd00) == 0x9800 || (opcode & 0xfe00) == 0x9200 || (opcode & 0xd200) == 0x8200) return _cpu.Cycles + 1;
         return _cpu.Cycles;
     }
 

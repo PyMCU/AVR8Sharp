@@ -156,10 +156,11 @@ public static unsafe class Opcodes
         var b = opcode & 7;
         var R = cpu.ReadData((ushort)((A >> 3) + 32));
         var mask = (byte)(1 << b);
-        cpu.WriteData((ushort)((A >> 3) + 32), (byte)(R & ~mask), mask);
-        // 2 cycles on the classic AVR core (AVRe/AVRe+), like its sibling SBI.
-        // The single-cycle timing belongs to the reduced core (AVRrc) and AVRxt.
+        // 2 cycles on the classic AVR core (AVRe/AVRe+), like its sibling SBI: read in the first, written in the
+        // second. The single-cycle timing belongs to the reduced core (AVRrc) and AVRxt.
         cpu.Cycles++;
+        if (cpu.EventsCutBeforeAccess()) return;
+        cpu.WriteData((ushort)((A >> 3) + 32), (byte)(R & ~mask), mask);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -426,7 +427,7 @@ public static unsafe class Opcodes
     public static void LDS(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
-        var value = cpu.ReadData(cpu._flash[(cpu.Pc + 1) & (uint)((int)(cpu.Pc + 1 - cpu._flashWords) >> 31)]);
+        var value = cpu.LoadData(cpu._flash[(cpu.Pc + 1) & (uint)((int)(cpu.Pc + 1 - cpu._flashWords) >> 31)]);
         cpu._data[(opcode & 0x1f0) >> 4] = value;
         cpu.Pc++;
     }
@@ -435,7 +436,7 @@ public static unsafe class Opcodes
     public static void LDX(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(cpu.GetReg16(26));
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData(cpu.GetReg16(26));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -443,7 +444,7 @@ public static unsafe class Opcodes
     {
         var x = cpu.GetReg16(26);
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(x);
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData(x);
         cpu.SetReg16(26, (ushort)(x + 1));
     }
 
@@ -453,14 +454,14 @@ public static unsafe class Opcodes
         var x = cpu.GetReg16(26) - 1;
         cpu.SetReg16(26, (ushort)x);
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData((ushort)x);
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData((ushort)x);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LDY(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(cpu.GetReg16(28));
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData(cpu.GetReg16(28));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -468,7 +469,7 @@ public static unsafe class Opcodes
     {
         var y = cpu.GetReg16(28);
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(y);
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData(y);
         cpu.SetReg16(28, (ushort)(y + 1));
     }
 
@@ -478,14 +479,14 @@ public static unsafe class Opcodes
         var y = cpu.GetReg16(28) - 1;
         cpu.SetReg16(28, (ushort)y);
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData((ushort)y);
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData((ushort)y);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LDDY(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData(
             (ushort)(cpu.GetReg16(28) +
                      ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8)))
         );
@@ -495,7 +496,7 @@ public static unsafe class Opcodes
     public static void LDZ(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(cpu.GetReg16(30));
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData(cpu.GetReg16(30));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -503,7 +504,7 @@ public static unsafe class Opcodes
     {
         var z = cpu.GetReg16(30);
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(z);
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData(z);
         cpu.SetReg16(30, (ushort)(z + 1));
     }
 
@@ -512,14 +513,14 @@ public static unsafe class Opcodes
         var z = cpu.GetReg16(30) - 1;
         cpu.SetReg16(30, (ushort)z);
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData((ushort)z);
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData((ushort)z);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LDDZ(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadData(
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadData(
             (ushort)(cpu.GetReg16(30) +
                      ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8)))
         );
@@ -786,8 +787,11 @@ public static unsafe class Opcodes
     {
         var target = ((opcode & 0xf8) >> 3) + 32;
         var mask = 1 << (opcode & 7);
-        cpu.WriteData((ushort)target, (byte)(cpu.ReadData((ushort)target) | mask), (byte)mask);
+        // Read in the first cycle, written in the second
+        var value = cpu.ReadData((ushort)target);
         cpu.Cycles++;
+        if (cpu.EventsCutBeforeAccess()) return;
+        cpu.WriteData((ushort)target, (byte)(value | mask), (byte)mask);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -858,25 +862,25 @@ public static unsafe class Opcodes
     {
         var value = cpu._data[(opcode & 0x1f0) >> 4];
         var addr = cpu._flash[(cpu.Pc + 1) & (uint)((int)(cpu.Pc + 1 - cpu._flashWords) >> 31)];
-        cpu.WriteDataSreg(addr, value);
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData(addr, value);
         cpu.Pc++;
-        cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STX(Cpu cpu, ushort opcode)
     {
-        cpu.WriteDataSreg(cpu.GetReg16(26), cpu._data[(opcode & 0x1f0) >> 4]);
-        cpu.Cycles++;
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData(cpu.GetReg16(26), cpu._data[(opcode & 0x1f0) >> 4]);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STX_INC(Cpu cpu, ushort opcode)
     {
         var x = cpu.GetReg16(26);
-        cpu.WriteDataSreg(x, cpu._data[(opcode & 0x1f0) >> 4]);
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData(x, cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.SetReg16(26, (ushort)(x + 1));
-        cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -885,15 +889,15 @@ public static unsafe class Opcodes
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var x = cpu.GetReg16(26) - 1;
         cpu.SetReg16(26, (ushort)x);
-        cpu.WriteDataSreg((ushort)x, i);
-        cpu.Cycles++;
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData((ushort)x, i);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STY(Cpu cpu, ushort opcode)
     {
-        cpu.WriteDataSreg(cpu.GetReg16(28), cpu._data[(opcode & 0x1f0) >> 4]);
-        cpu.Cycles++;
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData(cpu.GetReg16(28), cpu._data[(opcode & 0x1f0) >> 4]);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -901,9 +905,9 @@ public static unsafe class Opcodes
     {
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var y = cpu.GetReg16(28);
-        cpu.WriteDataSreg(y, i);
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData(y, i);
         cpu.SetReg16(28, (ushort)(y + 1));
-        cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -912,35 +916,35 @@ public static unsafe class Opcodes
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var y = cpu.GetReg16(28) - 1;
         cpu.SetReg16(28, (ushort)y);
-        cpu.WriteDataSreg((ushort)y, i);
-        cpu.Cycles++;
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData((ushort)y, i);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STDY(Cpu cpu, ushort opcode)
     {
-        cpu.WriteDataSreg(
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData(
             (ushort)(cpu.GetReg16(28) +
                      ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8))),
             cpu._data[(opcode & 0x1f0) >> 4]
         );
-        cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STZ(Cpu cpu, ushort opcode)
     {
-        cpu.WriteDataSreg(cpu.GetReg16(30), cpu._data[(opcode & 0x1f0) >> 4]);
-        cpu.Cycles++;
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData(cpu.GetReg16(30), cpu._data[(opcode & 0x1f0) >> 4]);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STZ_INC(Cpu cpu, ushort opcode)
     {
         var z = cpu.GetReg16(30);
-        cpu.WriteDataSreg(z, cpu._data[(opcode & 0x1f0) >> 4]);
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData(z, cpu._data[(opcode & 0x1f0) >> 4]);
         cpu.SetReg16(30, (ushort)(z + 1));
-        cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -949,19 +953,19 @@ public static unsafe class Opcodes
         var i = cpu._data[(opcode & 0x1f0) >> 4];
         var z = cpu.GetReg16(30) - 1;
         cpu.SetReg16(30, (ushort)z);
-        cpu.WriteDataSreg((ushort)z, i);
-        cpu.Cycles++;
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData((ushort)z, i);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void STDZ(Cpu cpu, ushort opcode)
     {
-        cpu.WriteDataSreg(
+        cpu.Cycles++; // the store is done in the second cycle (Data Memory Access Times)
+        cpu.StoreData(
             (ushort)(cpu.GetReg16(30) +
                      ((opcode & 7) | ((opcode & 0xc00) >> 7) | ((opcode & 0x2000) >> 8))),
             cpu._data[(opcode & 0x1f0) >> 4]
         );
-        cpu.Cycles++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

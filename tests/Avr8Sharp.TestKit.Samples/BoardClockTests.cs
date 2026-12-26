@@ -127,7 +127,8 @@ public class BoardClockTests
             Assert.That(uno.Spi.SpiFrequency, Is.EqualTo(4_000_000));
         });
 
-        uno.RunInstructions(4);
+        // The new division is active a cycle after the write, which the STS makes in its second cycle
+        uno.RunInstructions(5);
         Assert.Multiple(() =>
         {
             Assert.That(uno.Serial.Usart.BaudRate, Is.EqualTo(2403));

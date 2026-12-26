@@ -512,6 +512,83 @@ public unsafe partial class Cpu
 		if (!wasEnabled && (value & 0x80) != 0) HoldInterrupts ();
 	}
 
+	/// <summary>
+	/// The read of a load (LD, LDD, LDS), made in the second cycle of the instruction, which the handler has
+	/// counted: "The internal data SRAM access is performed in two clkCPU cycles" (Data Memory Access Times).
+	/// Below the highest hooked address, the clock events due by that cycle come first.
+	/// </summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal byte LoadData (ushort address)
+	{
+		var mmio = Mmio;
+		if (address >= mmio.HookLimit) return mmio.Data[address];
+		if (Cycles >= _nextEventCycle) return LoadAfterEvents (address);
+		return mmio.ReadHooked (address);
+	}
+
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private byte LoadAfterEvents (ushort address)
+	{
+		var cut = ServeEventsBeforeAccess ();
+		// Cut short: the register the load names keeps its value
+		if (cut >= 0) return _data[(cut & 0x1f0) >> 4];
+		return Mmio.ReadData (address);
+	}
+
+	/// <summary>The write of a store (ST, STD, STS), made in the second cycle like the read of <see cref="LoadData"/>.</summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal void StoreData (ushort address, byte value)
+	{
+		var mmio = Mmio;
+		if (address >= mmio.HookLimit) {
+			mmio.Data[address] = value;
+			return;
+		}
+		if (EventsCutBeforeAccess ()) return;
+		if (address != 95) {
+			mmio.WriteHooked (address, value, 0xff);
+			return;
+		}
+		StoreSreg (value);
+	}
+
+	// A store to SREG, which compilers write with OUT: see WriteDataSreg
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private void StoreSreg (byte value) => WriteDataSreg (95, value);
+
+	/// <summary>
+	/// For a register access in the second cycle of an instruction, which the handler has counted: serves the
+	/// clock events due by that cycle, and says whether one of them cut the instruction short, which then does
+	/// not make its access.
+	/// </summary>
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal bool EventsCutBeforeAccess () => Cycles >= _nextEventCycle && ServeEventsBeforeAccess () >= 0;
+
+	// Counts the resets, for ServeEventsBeforeAccess to see one
+	private uint _resets;
+
+	// Clock events are served between instructions, with one exception, which is here: an event due by the second
+	// cycle of an instruction comes before the register access the instruction makes in that cycle, as it comes
+	// before an instruction of one cycle (IN, OUT) that runs in that cycle. Returns -1, or, when an event moved the
+	// program counter (a reset, the host), the opcode of the instruction, which ends there without its access.
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private int ServeEventsBeforeAccess ()
+	{
+		// Nothing is due while SEI, RETI or a write that sets I only hold the interrupts for the next Tick
+		if (_clockEventCount == 0 || _clockEvents[_clockHead].Cycles > Cycles) return -1;
+		var pc = Pc;
+		var resets = _resets;
+		RunDueClockEvents ();
+		if (!_interruptHold) _nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
+		if (Pc == pc && _resets == resets) return -1;
+		var opcode = pc < _flashWords ? _flash[pc] : (ushort)0;
+		// What is left of the instruction adds its words to the program counter (LDS and STS have two) and a cycle
+		// to the count: both are taken off here
+		Pc -= (opcode & 0xfc0f) == 0x9000 ? 2u : 1u;
+		Cycles--;
+		return opcode;
+	}
+
 	private readonly List<int> _preservedOnReset = [];
 
 	/// <summary>
@@ -576,6 +653,7 @@ public unsafe partial class Cpu
 		Mmio.Data[95] = 0;
 		_sregArith = 0;
 		Pc = 0;
+		_resets++;
 		for (var i = 0; i < _pendingInterrupts.Length; i++) {
 			_pendingInterrupts[i] = null;
 		}
@@ -764,6 +842,11 @@ public unsafe partial class Cpu
 	/// </summary>
 	public ClockEventHandle ScheduleClockEvent(Action callback, int cycles)
 		=> InsertClockEvent(callback, Cycles + (ulong)Math.Max(1, cycles), ++_lastClockEventId, null);
+
+	// At a cycle of its own, which may have passed: the occurrence is then served with the others that are due, in
+	// the order of their cycles, and Cpu.EventCycle is that cycle while it runs
+	internal ClockEventHandle ScheduleClockEventAt (Action callback, ulong cycle)
+		=> InsertClockEvent (callback, cycle, ++_lastClockEventId, null);
 
 	private ClockEventHandle InsertClockEvent(Action callback, ulong targetCycles, ulong id, ClockGate? clock)
 	{

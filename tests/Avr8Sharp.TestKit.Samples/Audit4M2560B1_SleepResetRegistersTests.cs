@@ -311,6 +311,7 @@ public class Audit4M2560B1_SleepResetRegistersTests
             ldi r17, 0x00
             sts 0x61, r16
             sts 0x61, r17      ; /1
+            nop                ; the cycle after the write keeps the old period
             break");
         mega.RunToBreak();
         Assert.That(seen, Is.EqualTo(new uint[] { 16_000_000 / 256, 16_000_000 }));

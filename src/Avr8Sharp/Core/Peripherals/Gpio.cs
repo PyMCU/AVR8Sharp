@@ -945,11 +945,13 @@ public class GpioPort
 		OutsideDriveChanged (index, drivenLow);
 	}
 
-	// Levels the host has dated ahead of this CPU, in the order it gave them
-	private Queue<(ulong Cycle, byte Pin, bool Value)>? _timedLevels;
+	// Levels the host has dated ahead of this CPU, by cycle, and in the order it gave them within one cycle
+	private PriorityQueue<(byte Pin, bool Value), (ulong Cycle, ulong Order)>? _timedLevels;
+	private ulong _timedLevelOrder;
 	private Action? _applyTimedLevel;
-	// One clock event at a time serves the queue, whoever asks for it
+	// One clock event at a time serves the queue, whoever asks for it: the one for its first level
 	private bool _timedLevelScheduled;
+	private ClockEventHandle _timedLevelEvent;
 
 	/// <summary>
 	/// Sets the input value of a pin at a given cycle of this CPU. It is for a host that steps two chips
@@ -962,7 +964,8 @@ public class GpioPort
 	/// <param name="value">The value to set</param>
 	/// <param name="atCycle">
 	/// The cycle of this CPU at which the pin takes the value. A cycle that has passed takes effect at once.
-	/// The dated values of a port are applied in the order of the calls: give them in time order. A call
+	/// The dated values of a port are applied in the order of their cycles, whatever the order of the calls
+	/// (several chips may drive pins of one port), and those of one cycle in the order of the calls. A call
 	/// without a cycle, and <see cref="ReleasePin"/>, act at once and do not wait for them.
 	/// </param>
 	public void SetPinValue (byte index, bool value, ulong atCycle)
@@ -973,7 +976,12 @@ public class GpioPort
 		}
 		_timedLevels ??= new ();
 		_applyTimedLevel ??= ApplyTimedLevel;
-		_timedLevels.Enqueue ((atCycle, index, value));
+		// Due before the level the pending event waits for: that event would come too late for this one
+		if (_timedLevelScheduled && _timedLevels.TryPeek (out _, out var first) && atCycle < first.Cycle) {
+			_cpu.CancelClockEvent (_timedLevelEvent);
+			_timedLevelScheduled = false;
+		}
+		_timedLevels.Enqueue ((index, value), (atCycle, _timedLevelOrder++));
 		ScheduleTimedLevel ();
 	}
 
@@ -981,22 +989,19 @@ public class GpioPort
 	{
 		if (_timedLevelScheduled || _timedLevels is not { Count: > 0 }) return;
 		_timedLevelScheduled = true;
-		var due = _timedLevels.Peek ().Cycle;
-		var ahead = due > _cpu.Cycles ? due - _cpu.Cycles : 0;
-		_cpu.ScheduleClockEvent (_applyTimedLevel!, (int)Math.Min (ahead, int.MaxValue));
+		_timedLevels.TryPeek (out _, out var first);
+		// On its own cycle even if that has passed (several levels fell within one instruction): each is served
+		// in turn, dated by its cycle
+		_timedLevelEvent = _cpu.ScheduleClockEventAt (_applyTimedLevel!, first.Cycle);
 	}
 
 	private void ApplyTimedLevel ()
 	{
 		_timedLevelScheduled = false;
 		if (_timedLevels!.Count == 0) return;
-		var (due, pin, value) = _timedLevels.Peek ();
-		// Further ahead than one event reaches: wait again
-		if (due <= _cpu.Cycles) {
-			_timedLevels.Dequeue ();
-			// A listener may date more levels, or reset the chip: both end in ScheduleTimedLevel, which serves once
-			SetPinValue (pin, value);
-		}
+		var (pin, value) = _timedLevels.Dequeue ();
+		// A listener may date more levels, or reset the chip: both end in ScheduleTimedLevel, which serves once
+		SetPinValue (pin, value);
 		ScheduleTimedLevel ();
 	}
 
@@ -1042,8 +1047,8 @@ public class GpioPort
 
 	// The cycle from which PINx shows a change written by the instruction at the program counter: "The out
 	// instruction sets the SYNC LATCH signal at the positive edge of the clock. In this case, the delay tpd through
-	// the synchronizer is 1 system clock period" (Figure 14-4). OUT in cycle c reads back from c + 2, the
-	// instructions that write in their second cycle from c + 3.
+	// the synchronizer is 1 system clock period" (Figure 14-4). A write in cycle c reads back from c + 2: the only
+	// cycle of OUT, the second of SBI, CBI, ST, STD and STS, which have counted their first by then.
 	private ulong WrittenFrom
 	{
 		get {
@@ -1053,15 +1058,36 @@ public class GpioPort
 		}
 	}
 
-	// The cycles from the start of an instruction until PINx shows what it wrote: 2 for OUT, 3 for the instructions
-	// that write in their second cycle (SBI and CBI, ST and STD, STS). Any other instruction writes no register:
-	// the write came from the host, between two instructions, and reads from the next cycle like a level from outside.
+	// The cycles from the cycle of a write until PINx shows it: 2 for an instruction that writes a register (OUT,
+	// SBI and CBI, ST and STD, STS). Any other instruction writes no register: the write came from the host, between
+	// two instructions, and reads from the next cycle like a level from outside. OUT, the commonest writer, by a
+	// test of its own, and the rest by the high byte of the opcode, which tells them apart: as one chain of
+	// conditions, OUT paid four compares.
+	[MethodImpl (MethodImplOptions.AggressiveInlining)]
 	private static ulong WriteDelay (ushort opcode)
 	{
 		if ((opcode & 0xf800) == 0xb800) return 2;
-		if ((opcode & 0xfd00) == 0x9800 || (opcode & 0xfe00) == 0x9200 || (opcode & 0xd200) == 0x8200) return 3;
-		return 1;
+		return WriteDelays[(byte)(opcode >> 8)];
 	}
+
+	private static ReadOnlySpan<byte> WriteDelays => [
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, // STD (and ST through Y or Z): 10q0 qq1r
+		1, 1, 2, 2, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, // ST and STS 0x92 and 0x93, CBI 0x98, SBI 0x9A
+		1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, // STD
+		1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, // OUT 0xB8 to 0xBF
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	];
 
 	private byte ReadPinRegister (ushort address)
 	{

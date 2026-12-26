@@ -26,6 +26,9 @@ public unsafe class MmioController
     // memory, so ReadData/WriteData skip the hook tables for them.
     private int _hookLimit;
 
+    // SREG has a hook from the start, so the limit is never below the end of the I/O registers
+    internal int HookLimit => _hookLimit;
+
     public MmioController(int memorySize)
     {
         Data = GC.AllocateArray<byte>(memorySize, pinned: true);
@@ -114,6 +117,14 @@ public unsafe class MmioController
         return hook == null ? Data[address] : hook(address);
     }
 
+    // For an address below HookLimit. Not what ReadData calls for one: nested there, it made every read slower.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal byte ReadHooked(ushort address)
+    {
+        var hook = _readHooks[address];
+        return hook == null ? Data[address] : hook(address);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteData(ushort address, byte value, byte mask = 0xff)
     {
@@ -125,8 +136,9 @@ public unsafe class MmioController
         WriteHooked(address, value, mask);
     }
 
+    // For an address below HookLimit
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void WriteHooked(ushort address, byte value, byte mask)
+    internal void WriteHooked(ushort address, byte value, byte mask)
     {
         ref var chain = ref _writeHookChains[address];
         // Bits the register does not have: neither the hooks nor the store below see them

@@ -238,13 +238,14 @@ public sealed class ExternalMemoryPeripheral
         var portA = _portA;
         var keeper = portA != null && portA.Keeper != 0;
         var now = _cpu.Cycles;
-        // T1 is the first cycle of the instruction; the loads read in their second, after counting it
+        // T1 is the first cycle of the instruction; the loads and stores access in their second, after counting it
         var pc = _cpu.Pc;
         var flash = _cpu._flash;
         var words = _cpu._flashWords;
         var opcode = pc < words ? flash[pc] : (ushort)0;
         var t1 = now;
-        if (access != Access.Write && IsLoad(opcode)) t1--;
+        // (PUSH, which IsStore takes in as well, writes before it counts)
+        if (IsLoad(opcode) || IsStore(opcode) && (opcode & 0xfe0f) != 0x920f) t1--;
         // The instruction after a load or store that reads PINA, PINC or PING in its first cycle, the cycle the
         // access ends on, sees the pins as they were in the cycle before: the edges from then on are armed for it
         // below, and need the full sequence to be told apart
