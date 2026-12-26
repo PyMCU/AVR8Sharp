@@ -818,6 +818,9 @@ public class AttinyTimer1Peripheral
             clockNow = true;
             _tcnt = _tcntNext;
             _tcntUpdated = false;
+            // A write of $00 is no wrap: Bottom does not run, so OC1x keeps its level. Tables 12-1 and 13-1 say "Set when
+            // TCNT1 = $00", which names the count, not how it got there, but no sentence says a write moves OC1x, and a
+            // write to a compare value "does not generate a compare match": the model leaves the output alone
             // Also a TCNT1 write of the count it stands at: the write, not a count, makes it equal to OCR1C
             _writtenToTop = _tcnt == _ocrC;
         }
@@ -967,7 +970,9 @@ public class AttinyTimer1Peripheral
 
         if (channelA ? PwmA : PwmB)
         {
-            // OCR1x = OCR1C holds the output at its BOTTOM level (Table 12-2)
+            // OCR1x = OCR1C holds the output at its BOTTOM level (Table 12-2). With OCR1x and OCR1C both $00 the table's
+            // $00 row and its OCR1C row both apply and disagree; nothing in the text chooses, and the model takes the $00
+            // row (here and in ApplyPwmLevel)
             var ocr = channelA ? _ocrA : _ocrB;
             if (ocr == Top && ocr != 0) return;
             // COM1x1:0 = 11 is the inverting mode

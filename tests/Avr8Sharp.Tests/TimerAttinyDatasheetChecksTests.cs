@@ -386,4 +386,21 @@ public class TimerAttinyDatasheetChecks : AvrTestBase
         Assert.That(wrapped, Is.GreaterThan(past), "wrapped at $FF");
         Assert.That(pins.Skip(wrapped).Take(40).Any(p => p[0] == '1'), Is.True, "OC1A set after BOTTOM");
     }
+
+    [TestCase(CTC1, Description = "13.3.1 CTC1 (ATtiny15 mode) says \"reset to $00 in the CPU clock cycle after a compare match with OCR1A register\", but 13.3.5 \"If the CTC1 bit in TCCR1 is set, a compare match will clear TCNT1\" (of OCR1C) and 13.2 \"OCR1C holds the Timer/Counter maximum value, i.e. the clear on compare match value\": the counter clears at OCR1C")]
+    [TestCase(PWM1A, Description = "13.3.1 PWM1A: \"the counter value is reset to $00 in the CPU clock cycle after a compare match with OCR1C register value\"")]
+    public void Attiny15ModeClearsAtOcr1cNotOcr1a(int mode)
+    {
+        _timer.Attiny15Mode = true;
+        Cpu.WriteData(OCR1C, 9);
+        Cpu.WriteData(0x4e, 5); // OCR1A
+        Cpu.WriteData(TCCR1, (byte)(mode | 7)); // CK/4 in the mode
+        var max = 0;
+        for (var i = 0; i < 400; i++)
+        {
+            Step(1);
+            max = Math.Max(max, Cpu.ReadData(TCNT1));
+        }
+        Assert.That(max, Is.EqualTo(9));
+    }
 }
