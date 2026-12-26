@@ -79,7 +79,16 @@ public unsafe partial class Cpu
 	/// </summary>
 	public event Action<byte>? OnSleep;
 	/// <summary>Where this chip keeps SE and the sleep mode bits. Boards for the ATtinies set it.</summary>
-	public SleepConfig SleepConfig { get; set; } = SleepConfig.Smcr;
+	public SleepConfig SleepConfig {
+		get => _sleepConfig;
+		set {
+			// SLEEP reads the register through the unchecked pointer: it must lie inside the data array
+			ArgumentNullException.ThrowIfNull (value);
+			ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual (value.Register, Mmio.Data.Length, nameof (value));
+			_sleepConfig = value;
+		}
+	}
+	private SleepConfig _sleepConfig = SleepConfig.Smcr;
 	// The cycle up to which an instruction that is still executing halts the CPU (SPM in a page operation),
 	// 0 when none does. No interrupt is served meanwhile.
 	internal ulong _haltedUntil;
