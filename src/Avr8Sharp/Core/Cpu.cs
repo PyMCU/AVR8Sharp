@@ -192,9 +192,11 @@ public unsafe partial class Cpu
 	/// <summary>The mode of the current sleep, or of the last one.</summary>
 	public SleepMode SleepMode { get; private set; }
 	/// <summary>
-	/// CPU cycles the oscillator takes to start when the chip wakes from power-down or power-save: the
-	/// start-up time its clock fuses select (16,384 for the crystal of an Arduino Uno or Mega, 6 for the
-	/// internal RC oscillator of an ATtiny85). Default 0.
+	/// Cycles of the clock source (CK) the oscillator takes to start when the chip wakes from power-down or
+	/// power-save: the start-up time its clock fuses select (16,384 for the crystal of an Arduino Uno or Mega, 6 for
+	/// the internal RC oscillator of an ATtiny85). Default 0. The CPU waits that many CPU cycles while CLKPR divides
+	/// by 1; with a clock peripheral mounted and CLKPR dividing by n it waits a 1/n of them, rounded up, since "An
+	/// internal ripple counter monitors the oscillator output clock" and the prescaler divides the CPU clock.
 	/// </summary>
 	public int OscillatorStartUpCycles { get; set; }
 	public MmioController Mmio { get; }
@@ -428,12 +430,19 @@ public unsafe partial class Cpu
 		return false;
 	}
 
-	// The time the oscillator takes before the clocks are back: none where it never stopped
-	private ulong StartUpCycles () => SleepMode switch {
-		SleepMode.PowerDown or SleepMode.PowerSave => (ulong)OscillatorStartUpCycles,
-		SleepMode.Standby or SleepMode.ExtendedStandby => 6UL,
-		_ => 0UL,
-	};
+	// The time the oscillator takes before the clocks are back, none where it never stopped: CK of the clock source
+	// ("From Standby mode, the device wakes up in six clock cycles"), counted in CPU cycles through the CLKPR
+	// division in force, which a sleep leaves as it is
+	private ulong StartUpCycles ()
+	{
+		var ck = SleepMode switch {
+			SleepMode.PowerDown or SleepMode.PowerSave => (ulong)OscillatorStartUpCycles,
+			SleepMode.Standby or SleepMode.ExtendedStandby => 6UL,
+			_ => 0UL,
+		};
+		var divider = (ulong)Math.Max (1, _clock?.Prescaler ?? 1);
+		return (ck + divider - 1) / divider;
+	}
 
 	/// <summary>
 	/// Makes the next <see cref="Tick"/> skip interrupt dispatch, so the instruction after

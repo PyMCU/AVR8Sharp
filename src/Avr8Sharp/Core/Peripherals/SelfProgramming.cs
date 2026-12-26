@@ -68,7 +68,8 @@ public class SelfProgrammingPeripheral
     /// <summary>
     /// ATtiny25/45/85 and ATtiny24/44/84: a crystal (CKSEL 1000 to 1111) as on the megas; the 32 kHz crystal
     /// (0110) 1K CK, or 32K CK with SUT = 10; the ATtiny85's PLL clock (0001) "14CK + 1K (1024) CK + 4 ms", with
-    /// 16K for SUT0 and 64 ms for SUT1; the internal oscillators and an external clock 6 CK.
+    /// 16K for SUT0 and 64 ms for SUT1; the ATtiny15 mode (0011) 1 CK with SUT = 11; the internal oscillators and an
+    /// external clock 6 CK.
     /// </summary>
     public static int AttinyStartUpCycles(byte lowFuse, uint frequencyHz)
     {
@@ -77,6 +78,8 @@ public class SelfProgrammingPeripheral
         {
             >= 8 => CrystalStartUp(lowFuse),
             6 => sut == 2 ? 32768 : 1024,
+            // ATtiny15 mode: "1 CK" from power-down with SUT1:0 = 11, 6 CK with the others (Table 6-8)
+            3 => sut == 3 ? 1 : 6,
             1 => 14 + ((sut & 1) != 0 ? 16384 : 1024) + (int)(frequencyHz / 1000 * ((sut & 2) != 0 ? 64u : 4u)),
             _ => 6,
         };
@@ -381,11 +384,14 @@ public class SelfProgrammingPeripheral
         set
         {
             _frequencyHz = value;
-            if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(_lowFuse, value);
+            if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(_lowFuse, OscillatorHz);
             UpdateResetDelay();
         }
     }
     private uint _frequencyHz;
+
+    // The frequency of the clock source, before the prescaler: the start-up times count its cycles
+    private uint OscillatorHz => _cpu._clock?.BaseFrequency ?? FrequencyHz;
 
     /// <summary>The high fuse. On the megas BOOTRST is bit 0 and BOOTSZ1:0 bits 2:1; a new BOOTRST applies from the next reset.</summary>
     public byte HighFuse
@@ -683,7 +689,7 @@ public class SelfProgrammingPeripheral
     private void ApplyClockSource()
     {
         // "The start-up time is defined by the SUT and CKSEL Fuses" (Sleep Modes, Power-down)
-        if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(_lowFuse, FrequencyHz);
+        if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(_lowFuse, OscillatorHz);
         UpdateResetDelay();
         // OSCCAL moves the clock only where the calibrated RC oscillator is the clock source
         if (_config.CalibratedOscillator != null && _cpu._clock != null)
@@ -891,8 +897,8 @@ public class SelfProgrammingConfig
     /// <summary>Position of CKDIV8 in the fuse word (low fuse bit 7 on all but the ATtiny13).</summary>
     public int Ckdiv8Bit { get; set; } = 7;
     /// <summary>
-    /// The start-up time from power-down, in CPU cycles, that the clock fuses select: the low fuse and the
-    /// CPU frequency in Hz go in. It sets <see cref="Cpu.OscillatorStartUpCycles"/> whenever the low fuse is
+    /// The start-up time from power-down, in cycles of the clock source (CK), that the clock fuses select: the low
+    /// fuse and the frequency of the clock source in Hz (before the prescaler) go in. It sets <see cref="Cpu.OscillatorStartUpCycles"/> whenever the low fuse is
     /// set. Null leaves that value to the board.
     /// </summary>
     public Func<byte, uint, int>? StartUpCycles { get; set; }
