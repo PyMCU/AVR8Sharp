@@ -46,6 +46,7 @@ public class WatchdogPeripheral
         WatchdogInterrupt = 0x0c,
         ClearsWdieAtTimeout = true,
         ReservedPrescalerIsValid = true,
+        TimeoutFreeAtSafetyLevel1 = true,
         // WDTON: "In this mode, the Watchdog Timer is always enabled, and the WDE bit will always read as one", nothing on WDIE
         WdtonLocksWdie = false,
 
@@ -68,6 +69,7 @@ public class WatchdogPeripheral
         WatchdogInterrupt = 0x04,
         ClearsWdieAtTimeout = true,
         ReservedPrescalerIsValid = true,
+        TimeoutFreeAtSafetyLevel1 = true,
 
         MCUSR = 0x54,
         WDTCSR = 0x41
@@ -220,7 +222,10 @@ public class WatchdogPeripheral
             // Clearing WDE or changing WDP needs the timed sequence; setting WDE does not (datasheet, WDCE)
             if (opensWindow || _cpu.Cycles >= _changeEnabledCycles)
             {
-                value = (byte)((value & ~WDTCSR_PROTECT_MASK) | (oldValue & WDTCSR_PROTECT_MASK) | (value & WDTCSR_WDE));
+                // ATtiny85, ATtiny24/44/84 Table 8-1: at safety level 1 (WDTON unprogrammed) the time-out changes with
+                // "No limitations"; only disabling the watchdog needs the sequence
+                var protect = _config.TimeoutFreeAtSafetyLevel1 && !_alwaysOn ? WDTCSR_WDE : WDTCSR_PROTECT_MASK;
+                value = (byte)((value & ~protect) | (oldValue & protect) | (value & WDTCSR_WDE));
             }
             if (opensWindow)
             {
@@ -376,4 +381,13 @@ public class WatchdogConfig
     /// set, and the first time-out gives the interrupt and clears WDIE, the next one resets. True by default.
     /// </summary>
     public bool WdtonLocksWdie { get; set; } = true;
+
+    /// <summary>
+    /// With WDTON unprogrammed (safety level 1) the prescaler bits are written freely: Table 8-1 of the ATtiny25/45/85
+    /// and ATtiny24/44/84 gives "How to Change Time-out: No limitations" at level 1 and "Timed sequence" at level 2.
+    /// Clearing WDE needs the timed sequence at level 1 and is impossible at level 2. False, the default, for the
+    /// ATmega328P, ATmega2560 and ATtiny13A: "The sequence for clearing WDE and changing time-out configuration is as
+    /// follows", whatever the fuse.
+    /// </summary>
+    public bool TimeoutFreeAtSafetyLevel1 { get; set; }
 }

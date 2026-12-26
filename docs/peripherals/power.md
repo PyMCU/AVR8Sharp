@@ -307,8 +307,11 @@ ATtiny24/44/84 have it; `ClockConfig` is the megas'.
 ## Watchdog
 
 The watchdog counts periods of its 128 kHz oscillator, so its timeout is exact at any CPU
-clock and follows CLKPR. Setting WDE needs no timed sequence; clearing it or changing the
-prescaler does. Only WDR restarts the count: a write of WDTCSR starts it when the
+clock and follows CLKPR. Setting WDE needs no timed sequence; clearing it does, and so does
+changing the prescaler on the megas and the ATtiny13A. On the ATtiny85 and ATtiny24/44/84 the
+prescaler is written freely while WDTON is unprogrammed ("How to Change Time-out: No
+limitations", Table 8-1), so `WDTCR = _BV(WDIE) | _BV(WDP2) | _BV(WDP1)` sets one second; with
+WDTON programmed it needs the timed sequence. Only WDR restarts the count: a write of WDTCSR starts it when the
 watchdog was stopped and otherwise leaves it where it is, with the time-out moved to the
 prescaler now selected, so a shorter one whose time has already passed times out at once. On the
 ATtiny85 and ATtiny24/44/84 the reserved prescaler values 1010 to 1111 select the longest valid

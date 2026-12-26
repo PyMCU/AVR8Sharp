@@ -287,7 +287,7 @@ public class WatchdogFidelity : AvrTestBase
 		});
 	}
 
-	[Test (Description = "Safety level 1: WDE is set without the timed sequence, the prescaler still needs it")]
+	[Test (Description = "ATmega328P, WDTON unprogrammed: WDE is set without the timed sequence, the prescaler still needs it (\"The sequence for clearing WDE and changing time-out configuration is as follows\")")]
 	public void WdeSetsWithoutTimedSequence ()
 	{
 		Create ();

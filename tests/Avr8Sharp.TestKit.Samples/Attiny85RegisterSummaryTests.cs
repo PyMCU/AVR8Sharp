@@ -45,7 +45,7 @@ public class Attiny85RegisterSummaryTests
         yield return R(0x24, "DT1B", 0xFF, 0x00);
         yield return R(0x23, "DTPS1", 0x03, 0x00);
         yield return R(0x22, "DWDR", 0xFF, 0x00);
-        yield return R(0x21, "WDTCR", 0x48, 0x08, "WDIF cleared by a one, WDCE clears after four cycles, WDP and the clear of WDE need WDCE");
+        yield return R(0x21, "WDTCR", 0x6F, 0x08, "WDIF cleared by a one, WDCE clears after four cycles, the clear of WDE needs WDCE; WDP is free at safety level 1 (Table 8-1: \"No limitations\")");
         yield return R(0x20, "PRR", 0x0F, 0x00);
         yield return R(0x1F, "EEARH", 0x01, 0x00);
         yield return R(0x1E, "EEARL", 0xFF, 0x00);

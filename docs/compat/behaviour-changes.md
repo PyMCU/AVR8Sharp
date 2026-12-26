@@ -207,7 +207,10 @@ and the other API changes are in `CHANGELOG.md`.
   PRADC is set (the negative input is AIN1); on the ATtinies ACO and ACI stand still.
 - **Watchdog on the ATtinies.** The reserved prescaler values 1010 to 1111 of the ATtiny85 and
   ATtiny24/44/84 select the longest valid time-out (8 s), not longer ones. With WDTON
-  programmed the ATtiny85 can still set WDIE, as its datasheet allows.
+  programmed the ATtiny85 can still set WDIE, as its datasheet allows. With WDTON unprogrammed
+  the ATtiny85 and ATtiny24/44/84 take a new prescaler without the timed sequence, as their
+  Table 8-1 says ("No limitations"): a write such as `WDTCR = _BV(WDIE) | _BV(WDP2) |
+  _BV(WDP1)`, which left the time-out at 16 ms, now sets one second.
 - **ATtiny24/44/84 Timer1.** COM1A1:0 = 01 toggles OC1A in modes 8 and 10 as well, as its table
   says.
 - **Reserved bits read as zero** on the presets, in every I/O register: a test that wrote 0xFF

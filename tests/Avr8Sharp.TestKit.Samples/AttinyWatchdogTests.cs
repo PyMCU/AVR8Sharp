@@ -151,4 +151,106 @@ public class AttinyWatchdogTests
             Assert.That(cpu.ReadData(MCUSR) & 0x08, Is.EqualTo(0x08), "the first time-out resets");
         });
     }
+
+    // Table 8-1 of the ATtiny25/45/85 and ATtiny24/44/84, "WDT Configuration as a Function of the Fuse Settings of WDTON":
+    // unprogrammed, safety level 1, "How to Disable the WDT: Timed sequence", "How to Change Time-out: No limitations";
+    // programmed, safety level 2, "Always enabled", "Timed sequence"
+
+    [TestCase("85"), TestCase("84")]
+    [Description("Table 8-1, safety level 1: the time-out changes with \"No limitations\": WDTCR = WDIE | WDP2 | WDP1, the usual idiom " +
+                 "for an interrupt every second, gives its first interrupt at 128K cycles of the oscillator (1 s), not at 16 ms")]
+    public void TimeoutIdiomWithoutTheSequenceGivesOneSecond(string chip)
+    {
+        var cpu = Make(chip);
+        cpu.Pc = 0x20;
+        cpu.WriteData(WDTCR, WDIE | 0x06);
+        const int oneSecond = 64 * Timeout16Ms;
+        Advance(cpu, Timeout16Ms);
+        var at16 = cpu.ReadData(WDTCR) & WDIF;
+        Advance(cpu, oneSecond - Timeout16Ms - 1);
+        var before = cpu.ReadData(WDTCR) & WDIF;
+        Advance(cpu, 1);
+        Assert.Multiple(() =>
+        {
+            Assert.That(cpu.ReadData(WDTCR) & 0x27, Is.EqualTo(0x06), "the prescaler was taken");
+            Assert.That(at16, Is.Zero, "no interrupt at 16 ms");
+            Assert.That(before, Is.Zero);
+            Assert.That(cpu.ReadData(WDTCR) & WDIF, Is.EqualTo(WDIF), "the first interrupt at 1 s");
+        });
+    }
+
+    [TestCase("85", false), TestCase("85", true), TestCase("84", false), TestCase("84", true)]
+    [Description("Table 8-1, safety level 1: WDP changed on a running watchdog, with or without WDCE, moves the time-out to the new " +
+                 "prescaler from where the count started")]
+    public void PrescalerChangedWhileRunning(string chip, bool withWdce)
+    {
+        var cpu = Make(chip);
+        cpu.Pc = 0x20;
+        cpu.WriteData(WDTCR, WDIE);              // 16 ms
+        Advance(cpu, Timeout16Ms / 2);
+        if (withWdce) cpu.WriteData(WDTCR, WDCE | WDE);
+        cpu.WriteData(WDTCR, WDIE | 0x01);       // 32 ms from the start
+        Advance(cpu, 2 * Timeout16Ms - Timeout16Ms / 2 - 1);
+        var before = cpu.ReadData(WDTCR) & WDIF;
+        Advance(cpu, 1);
+        Assert.Multiple(() =>
+        {
+            Assert.That(before, Is.Zero);
+            Assert.That(cpu.ReadData(WDTCR) & WDIF, Is.EqualTo(WDIF), "32 ms after the start");
+        });
+    }
+
+    [TestCase("85"), TestCase("84")]
+    [Description("Table 8-1, safety level 1, \"How to Disable the WDT: Timed sequence\"; 8.4.1.1: \"A timed sequence is needed when " +
+                 "disabling an enabled Watchdog Timer\": WDE written zero without it stays one")]
+    public void ClearingWdeStillNeedsTheSequence(string chip)
+    {
+        var cpu = Make(chip);
+        cpu.WriteData(WDTCR, WDE);
+        cpu.WriteData(WDTCR, 0x01);
+        var plain = cpu.ReadData(WDTCR);
+        cpu.WriteData(WDTCR, WDCE | WDE);
+        cpu.WriteData(WDTCR, 0x00);
+        Assert.Multiple(() =>
+        {
+            Assert.That(plain & (WDE | 0x27), Is.EqualTo(WDE | 0x01), "WDE stays, the prescaler is taken");
+            Assert.That(cpu.ReadData(WDTCR) & WDE, Is.Zero, "cleared within the sequence");
+        });
+    }
+
+    [TestCase("85"), TestCase("84")]
+    [Description("Table 8-1, WDTON programmed, safety level 2, \"How to Change Time-out: Timed sequence\"; 8.4.1.2: \"A timed sequence " +
+                 "is needed when changing the Watchdog Time-out period\"")]
+    public void WithWdtonTheTimeoutNeedsTheSequence(string chip)
+    {
+        var sim = chip == "85" ? (AvrTestSimulation)new ATtiny85Simulation() : ATtinyX4Simulation.ATtiny84();
+        if (sim is ATtiny85Simulation t85) t85.SelfProgramming.HighFuse = 0xcf;
+        else ((ATtinyX4Simulation)sim).SelfProgramming.HighFuse = 0xcf;
+        var cpu = sim.Cpu;
+        cpu.WriteData(WDTCR, WDE | 0x06);
+        var plain = cpu.ReadData(WDTCR);
+        cpu.WriteData(WDTCR, WDCE | WDE);
+        cpu.WriteData(WDTCR, 0x06);
+        Assert.Multiple(() =>
+        {
+            Assert.That(plain & (WDE | 0x27), Is.EqualTo(WDE), "refused without the sequence");
+            Assert.That(cpu.ReadData(WDTCR) & (WDE | 0x27), Is.EqualTo(WDE | 0x06), "taken within it, WDE still one");
+        });
+    }
+
+    [Test(Description = "ATtiny13A 8.4: \"alterations to the Watchdog set-up must follow timed sequences. The sequence for clearing WDE " +
+                        "and changing time-out configuration is as follows\", whatever the fuse: WDP written without it is refused")]
+    public void Attiny13TimeoutNeedsTheSequence()
+    {
+        var cpu = new ATtiny13Simulation().Cpu;
+        cpu.WriteData(WDTCR, WDIE | 0x06);
+        var plain = cpu.ReadData(WDTCR);
+        cpu.WriteData(WDTCR, WDCE | WDE);
+        cpu.WriteData(WDTCR, WDIE | 0x06);
+        Assert.Multiple(() =>
+        {
+            Assert.That(plain & 0x27, Is.Zero, "refused without the sequence");
+            Assert.That(cpu.ReadData(WDTCR) & 0x27, Is.EqualTo(0x06), "taken within it");
+        });
+    }
 }

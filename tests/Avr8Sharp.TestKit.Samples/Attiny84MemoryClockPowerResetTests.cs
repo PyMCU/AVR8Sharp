@@ -574,9 +574,10 @@ public class Attiny84MemoryClockPowerResetTests
         });
     }
 
-    [Test(Description = "8.5.2 WDCE: \"This bit must also be set when changing the prescaler bits\" (safety level 1), against Table 8-1's \"No limitations\": " +
-                        "the register's own description wins (docs/compat/index.md), a WDP change of a running watchdog needs WDCE")]
-    public void SafetyLevel1PrescalerChangeNeedsWdce()
+    [Test(Description = "Table 8-1: WDTON unprogrammed, safety level 1, \"How to Change Time-out: No limitations\"; 8.4.1.1 asks the timed " +
+                        "sequence only for disabling, and the section WDCE's \"must also be set when changing the prescaler bits\" points to gives it " +
+                        "to level 2: a WDP change of a running watchdog is taken with or without WDCE")]
+    public void SafetyLevel1PrescalerChangesWithoutWdce()
     {
         var sim = ATtinyX4Simulation.ATtiny84();
         var cpu = sim.Cpu;
@@ -584,12 +585,12 @@ public class Attiny84MemoryClockPowerResetTests
         cpu.WriteData(WDTCSR, 0x0F);            // WDP = 7 without WDCE
         var plain = cpu.ReadData(WDTCSR);
         cpu.WriteData(WDTCSR, 0x18);
-        cpu.WriteData(WDTCSR, 0x0F);
+        cpu.WriteData(WDTCSR, 0x09);
         var sequenced = cpu.ReadData(WDTCSR);
         Assert.Multiple(() =>
         {
-            Assert.That(plain & 0x27, Is.Zero, "refused");
-            Assert.That(sequenced & 0x27, Is.EqualTo(0x07), "taken within the sequence");
+            Assert.That(plain & 0x27, Is.EqualTo(0x07), "taken without the sequence");
+            Assert.That(sequenced & 0x27, Is.EqualTo(0x01), "and within it");
         });
     }
 
