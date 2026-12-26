@@ -420,15 +420,6 @@ public class GpioPort
 				return false;
 			});
 		}
-		// USISIE keeps the USI's pins ("+ USISIE" in DIEOE and DIEOV); chained before the USI's own hook, so it takes
-		// the bit from the value written
-		if (portConfig.UsiPins != 0) {
-			cpu.Mmio.RegisterWrite (portConfig.Usicr, (value, _, _, _) => {
-				_usiStartEnabled = (value & 0x80) != 0;
-				UpdatePinRegister (_cpu.Mmio.Data[portConfig.DDR], Written);
-				return false;
-			});
-		}
 
 		cpu.Mmio.RegisterWrite(portConfig.PIN, (value, _, _, mask) =>
 		{
@@ -1168,7 +1159,11 @@ public class GpioPort
 	// the common case. The ATtiny24/44/84's rows have the same form ("DIEOV = USISIE + (PCINT4 • PCIE0)", "PCINT10 •
 	// PCIE1 + INT0"). The ATtiny25/45/85's and the ATtiny13A's print DIEOV as "ADC1D", "AIN0D" and so on, without the bar
 	// they need (as printed, setting the DIDR bit would turn the input on): read in the same form, the terms of DIEOE but
-	// the DIDR one, which are the terms KeptInputs gives.
+	// the DIDR one, which are the terms KeptInputs gives. That includes INT0 on the ATtiny25/45/85's PB2 and the
+	// ATtiny13A's PB1, whose rows leave it out: a pin has one digital input enable, and once the external interrupt is
+	// taken as a term of it ("SLEEP is overridden for port pins enabled as external interrupt pins", with INT0's level
+	// waking those chips from power-down), it is a term against DIDR as well, as the ATtiny24/44/84's PB2 prints it in
+	// both DIEOE and DIEOV.
 	private int DisabledInputs ()
 	{
 		// Most ports have no DIDR, and every write of a pin comes through here
@@ -1178,8 +1173,11 @@ public class GpioPort
 		return disabled;
 	}
 
-	// USISIE as last written, for the USI's pins
-	private bool _usiStartEnabled;
+	/// <summary>
+	/// Works PINx out again after a register that holds a term of a pin's digital input enable has changed: the USI calls
+	/// it once it has stored USISIE.
+	/// </summary>
+	internal void RefreshInputs () => UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], Written);
 
 	// The sleep modes whose SLEEP signal clamps the inputs. Digital Input Enable and Sleep Modes names "Power-down mode,
 	// Power-save mode, and Standby mode" (ATmega328P 14.2.5, ATmega2560 13.2.5); the megas' sleep chapters add extended
@@ -1294,14 +1292,15 @@ public class GpioPort
 	/// interrupt's enable on an INTn pin ("INT0 ENABLE" in the rows of the ATmega328P's PD2 and PD3 and the ATmega2560's
 	/// PD3:0 and PE7:4, "+ INT0" in the ATtiny24/44/84's PB2, and "SLEEP is overridden for port pins enabled as external
 	/// interrupt pins" for the ATtiny25/45/85's and the ATtiny13A's, whose rows leave the term out while INT0's level wakes
-	/// them from power-down). The USI adds USISIE itself (see <see cref="SleepClamps"/>).
+	/// them from power-down). And USISIE on the USI's pins ("+ USISIE"), read from USICR.
 	/// </summary>
 	private int KeptInputs ()
 	{
-		var kept = _usiStartEnabled ? _portConfig.UsiPins : 0;
+		// USISIE read from USICR itself: the USI stores it, refuses it under PRUSI, and a reset clears it
+		var kept = _portConfig.UsiPins != 0 && (_cpu.Mmio.Data[_portConfig.Usicr] & 0x80) != 0 ? _portConfig.UsiPins : 0;
 		var pinChange = _portConfig.PinChange;
 		if (pinChange != null && (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) != 0)
-			kept = (_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask;
+			kept |= (_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask;
 		var externals = _portConfig.ExternalInterrupts;
 		if (externals == null) return kept;
 		for (var pin = 0; pin < externals.Length; pin++) {

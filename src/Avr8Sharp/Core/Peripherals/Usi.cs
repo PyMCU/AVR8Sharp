@@ -297,6 +297,8 @@ public class UsiPeripheral
         _clockSelect = control & USICLK;
         control &= unchecked((byte)~(USICLK | USITC));
         _cpu.Mmio.Data[address] = control;
+        // USISIE is a term of the digital input enable of the USI's pins ("+ USISIE" in DIEOE)
+        if (((control ^ oldValue) & USISIE) != 0) _port.RefreshInputs();
         _cpu.UpdateInterruptEnable(_start, control);
         _cpu.UpdateInterruptEnable(_overflow, control);
         UpdateOutputs();
