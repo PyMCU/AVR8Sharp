@@ -223,6 +223,8 @@ public class ArduinoMegaPeripheralsTests
         Assert.That(mega.Cpu.ReadData(0x3C) & 0x10, Is.Zero);
 
         mega.PortE.SetPinValue(4, false);
+        // "The value on the INT7:4 pins are sampled before detecting edges": the edge is seen from the cycle PINE shows it
+        mega.RunCycles(2);
 
         Assert.That(mega.Cpu.ReadData(0x3C) & 0x10, Is.EqualTo(0x10), "EIFR.INTF4");
     }
@@ -356,10 +358,13 @@ public class ArduinoMegaPeripheralsTests
         ", 0x14));
         mega.RunInstructions(20);
 
+        // "Normal pin change interrupt" (ATmega2560 datasheet, Figure 15-1): PCIF rises three clocks after the pin changes
         mega.PortE.SetPinValue(0, true);            // PCINT8, not enabled in PCMSK1
+        mega.RunCycles(3);
         Assert.That(mega.Cpu.ReadData(0x3B) & 0x02, Is.Zero, "PE0 is masked out");
 
         mega.PortJ.SetPinValue(0, true);            // PCINT9, enabled
+        mega.RunCycles(3);
         Assert.That(mega.Cpu.ReadData(0x3B) & 0x02, Is.EqualTo(0x02), "PCIFR.PCIF1 from PJ0");
     }
 
@@ -378,6 +383,7 @@ public class ArduinoMegaPeripheralsTests
         mega.RunInstructions(20);
 
         mega.PortE.SetPinValue(0, true);
+        mega.RunCycles(3);   // PCIF rises three clocks after the pin changes (Figure 15-1)
 
         Assert.That(mega.Cpu.ReadData(0x3B) & 0x02, Is.EqualTo(0x02));
     }
@@ -501,6 +507,7 @@ public class ArduinoMegaPeripheralsTests
         Assert.That(mega.Cpu.ReadData(0x38) & 0x20, Is.Zero);
 
         mega.PortE.SetPinValue(7, true);
+        mega.RunCycles(4);   // ICP3 is sampled as T3 is: three cycles to the capture, and the rjmp in progress
 
         Assert.That(mega.Cpu.ReadData(0x38) & 0x20, Is.EqualTo(0x20), "TIFR3.ICF3 from ICP3 = PE7");
     }

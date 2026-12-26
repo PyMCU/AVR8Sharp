@@ -42,11 +42,14 @@ public struct CountingDecoder : IInstructionDecoder
         var pc = (int)cpu.Pc;
         var opcode = cpu.ProgramMemory[pc];
         var cyclesBefore = cpu.Cycles;
+        // A SLEEP, or an SPM halted in its page operation, runs again and again while the CPU is stopped
+        // on it: it is one execution, counted when it begins, with all the cycles it takes
+        var stopped = cpu.IsSleeping || cpu._haltedUntil != 0;
 
         _inner.Decode(cpu);
 
         var counts = _counts;
-        counts.PcCount[pc]++;
+        if (!stopped) counts.PcCount[pc]++;
         counts.PcCycles[pc] += cpu.Cycles - cyclesBefore;
 
         if (s_branchMap[opcode] != 0)

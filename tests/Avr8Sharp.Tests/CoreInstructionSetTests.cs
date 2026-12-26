@@ -57,6 +57,75 @@ public class CoreInstructionSet : AvrTestBase
         }
     }
 
+    private static readonly string[] Multiplications =
+        ["mul r16, r17", "muls r16, r17", "mulsu r16, r17", "fmul r16, r17", "fmuls r16, r17", "fmulsu r16, r17"];
+
+    [TestCaseSource(nameof(Multiplications))]
+    [Description("A core without the hardware multiplier (the ATtinies) does nothing on a multiplication opcode: measured on the chips, see Cpu.HasMultiplier")]
+    public void Core_Without_Multiplier_Takes_A_Multiplication_As_A_Nop(string source)
+    {
+        LoadProgram([source]);
+        Cpu.HasMultiplier = false;
+
+        foreach (var decoder in Decoders)
+        {
+            Cpu.Reset();
+            Cpu.Mmio.Data[16] = 0x92;
+            Cpu.Mmio.Data[17] = 0x0b;
+            Cpu.Mmio.Data[0] = 0x55;
+            Cpu.Mmio.Data[1] = 0xaa;
+            Cpu.Mmio.WriteData(95, 0x1f);
+            var cycles = Cpu.Cycles;
+
+            decoder.Decode(Cpu);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Cpu.Mmio.DataView.GetUint16(0, true), Is.EqualTo(0xaa55), $"R1:R0, {decoder.GetType().Name}");
+                Assert.That(Cpu.Sreg, Is.EqualTo(0x1f), "SREG");
+                Assert.That(Cpu.Pc, Is.EqualTo(1));
+                Assert.That(Cpu.Cycles - cycles, Is.EqualTo(1UL), "one cycle, as a NOP");
+            });
+        }
+    }
+
+    [Test(Description = "A core with the multiplier multiplies, as before")]
+    public void Core_With_Multiplier_Multiplies()
+    {
+        LoadProgram(["mul r16, r17"]);
+        Assert.That(Cpu.HasMultiplier, Is.True, "the default");
+        Cpu.Mmio.Data[16] = 0x92;
+        Cpu.Mmio.Data[17] = 0x0b;
+        var cycles = Cpu.Cycles;
+
+        new SwitchDecoder().Decode(Cpu);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Cpu.Mmio.DataView.GetUint16(0, true), Is.EqualTo(0x92 * 0x0b));
+            Assert.That(Cpu.Cycles - cycles, Is.EqualTo(2UL));
+        });
+    }
+
+    [TestCase(10, 0x03)]
+    [TestCase(8, 0x00)]
+    [TestCase(16, 0xff)]
+    [Description("The bits of SPH a chip does not have read as zero: SP9 and SP8 only on the ATtiny25/45/85 and ATtiny24/44/84, no SPH on the ATtiny13")]
+    public void Stack_Pointer_Has_The_Bits_Of_The_Chip(int bits, int sph)
+    {
+        LoadProgram(["ldi r16, 0xff", "out 0x3e, r16", "in r17, 0x3e"]);
+        Cpu.StackPointerBits = bits;
+        var decoder = new NativeLutDecoder();
+
+        for (var i = 0; i < 3; i++) decoder.Decode(Cpu);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Cpu.Mmio.Data[17], Is.EqualTo(sph));
+            Assert.That(Cpu.Sp >> 8, Is.EqualTo(sph));
+        });
+    }
+
     [Test(Description = "A 128 KB part has RAMPZ but a 16-bit PC and no EIND: ELPM runs, EIJMP and EICALL are refused")]
     public void A_128K_Part_Has_Elpm_But_Neither_Eijmp_Nor_Eicall()
     {

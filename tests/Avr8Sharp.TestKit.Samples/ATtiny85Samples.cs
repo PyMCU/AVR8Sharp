@@ -62,7 +62,8 @@ public class ATtiny85Samples
         tiny.RunToBreak();
 
         tiny.PortB.Should().HavePinInput(4);   // PB4 not configured → floating input
-        tiny.PortB.Should().HavePinInput(5);   // PB5 not configured → floating input
+        // PB5 is RESET with the default fuses: "Pullup is activated and output driver and digital input are deactivated"
+        tiny.PortB.Should().HavePinInputPullup(5);
         tiny.PortB.Should().HavePinLow(0);     // PB0 output, currently LOW
         tiny.PortB.Should().HavePinLow(3);     // PB3 output, currently LOW
     }

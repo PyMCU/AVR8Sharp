@@ -95,7 +95,39 @@ public class CpuCoreAuditTests
 		Assert.That (runner.TryLoadHex (hex, out var info), Is.True, string.Join (";", info.Errors));
 		Assert.Multiple (() => {
 			Assert.That (runner.Cpu.ProgBytes[0], Is.EqualTo (1));
-			Assert.That (runner.Cpu.ProgBytes[1], Is.EqualTo (0), "data after EOF must not load");
+			Assert.That (runner.Cpu.ProgBytes[1], Is.EqualTo (0xFF), "data after EOF must not load: the byte stays erased");
+		});
+	}
+
+	[Test (Description = "A hex load erases the chip first: what the image does not name reads 0xFF, as bootloaders that look for an application expect")]
+	public void Hex_UnprogrammedFlashReadsFF ()
+	{
+		var runner = HexRunner (0x100);
+		runner.Cpu.SetProgramByte (0x80, 0x12);   // left by an earlier image
+
+		runner.LoadHex (Rec (0, 0, 0x01, 0x02));
+
+		Assert.Multiple (() => {
+			Assert.That (runner.Cpu.ProgBytes[0], Is.EqualTo (1));
+			Assert.That (runner.Cpu.ProgBytes[2], Is.EqualTo (0xFF));
+			Assert.That (runner.Cpu.ProgBytes[0x80], Is.EqualTo (0xFF), "the earlier image is gone");
+			Assert.That (AvrRunner.ErasedFlash (4), Is.EqualTo (new byte[] { 0xFF, 0xFF, 0xFF, 0xFF }));
+		});
+	}
+
+	[Test (Description = "erase: false writes an image over what flash holds: a bootloader beside a sketch")]
+	public void Hex_LoadWithoutErase_KeepsTheRest ()
+	{
+		var runner = HexRunner (0x100);
+		runner.LoadHex (Rec (0, 0, 0x01, 0x02));
+
+		runner.LoadHex (string.Join ("\n", Rec (0, 0x80, 0xAA), Rec (1, 0)), erase: false);
+		Assert.That (runner.TryLoadHex (string.Join ("\n", Rec (0, 0x90, 0xBB), Rec (1, 0)), out _, erase: false), Is.True);
+
+		Assert.Multiple (() => {
+			Assert.That (runner.Cpu.ProgBytes[0], Is.EqualTo (1), "the first image is still there");
+			Assert.That (runner.Cpu.ProgBytes[0x80], Is.EqualTo (0xAA));
+			Assert.That (runner.Cpu.ProgBytes[0x90], Is.EqualTo (0xBB));
 		});
 	}
 
@@ -255,6 +287,23 @@ public class CpuCoreAuditTests
 		});
 	}
 
+	[Test (Description = "A clock event that falls due in the cycles of an interrupt entry has run when the entry is over: before the routine's first instruction, and when a host looks at the registers")]
+	public void ClockEventDueDuringTheInterruptEntry_RunsBeforeTheRoutine ()
+	{
+		ForEachDecoder (step => {
+			var cpu = MakeCpu (Nop, Nop, Nop, Nop, 0x9100 /* lds r16, 0x0200 */, 0x0200, Reti);
+			cpu.QueueInterrupt (new InterruptConfig (4, 0x60, 1, 0x61, 1));
+			cpu.WriteData (95, 0x80);
+			// Due two cycles into the four of the entry, which the first step takes after its NOP
+			cpu.ScheduleClockEvent (() => cpu.Mmio.Data[0x200] = 0x5a, 3);
+			step (cpu);
+			Assert.That ((cpu.Pc, cpu.Cycles), Is.EqualTo ((4u, 5UL)), "the entry");
+			Assert.That (cpu.Mmio.Data[0x200], Is.EqualTo (0x5a), "the event has run when the entry is over");
+			step (cpu);
+			Assert.That (cpu.Mmio.Data[16], Is.EqualTo (0x5a), "the routine's first instruction reads what the event wrote");
+		});
+	}
+
 	[Test (Description = "Interrupt entry is 4 cycles after the interrupted instruction on a 16-bit PC part")]
 	public void InterruptEntry_FourCyclesAfterInstruction ()
 	{
@@ -276,6 +325,7 @@ public class CpuCoreAuditTests
 		ForEachDecoder (step => {
 			var a = MakeCpu (Break, SleepOp);
 			var b = MakeCpu (Break, SleepOp);
+			a.Mmio.Data[0x53] = b.Mmio.Data[0x53] = 1; // SE: without it SLEEP does nothing
 			var aBreaks = 0; var bBreaks = 0; var aSleeps = 0; var bSleeps = 0;
 			a.OnBreakpoint += _ => aBreaks++;
 			b.OnBreakpoint += _ => bBreaks++;

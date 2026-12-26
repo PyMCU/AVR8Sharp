@@ -66,15 +66,16 @@ public class TimerMultiClockCount
 			Assert.That (cpu.ReadData (TCNT0), Is.EqualTo (0xfe));
 			cpu.WriteData (TIFR0, 0xff);
 
-			// Up to MAX, round to BOTTOM, up to TOP (OCF0A) by clock 4, down to BOTTOM (TOV0)
-			// by clock 6, up to TOP again by clock 8
+			// Up to MAX, round to BOTTOM, up to TOP by clock 4 and OCF0A as it leaves TOP, down to
+			// BOTTOM by clock 6 and TOV0 as it leaves BOTTOM, up to TOP again by clock 8
 			Assert.Multiple (() => {
 				for (var clock = cyclesPerStep; clock <= 4; clock += cyclesPerStep) Step (cpu, cyclesPerStep);
 				Assert.That (cpu.ReadData (TCNT0), Is.EqualTo (2), $"TCNT0 at clock 4, {cyclesPerStep} clocks per count");
-				Assert.That (cpu.Mmio.Data[TIFR0] & OCF0A, Is.EqualTo (OCF0A), $"OCF0A at TOP, {cyclesPerStep} clocks per count");
+				Assert.That (cpu.Mmio.Data[TIFR0] & OCF0A, Is.Zero, $"OCF0A at TOP, {cyclesPerStep} clocks per count");
 				for (var clock = cyclesPerStep; clock <= 4; clock += cyclesPerStep) Step (cpu, cyclesPerStep);
 				Assert.That (cpu.ReadData (TCNT0), Is.EqualTo (2), $"TCNT0 at clock 8, {cyclesPerStep} clocks per count");
-				Assert.That (cpu.Mmio.Data[TIFR0] & TOV0, Is.EqualTo (TOV0), $"TOV0 at BOTTOM, {cyclesPerStep} clocks per count");
+				Assert.That (cpu.Mmio.Data[TIFR0] & OCF0A, Is.EqualTo (OCF0A), $"OCF0A after TOP, {cyclesPerStep} clocks per count");
+				Assert.That (cpu.Mmio.Data[TIFR0] & TOV0, Is.EqualTo (TOV0), $"TOV0 after BOTTOM, {cyclesPerStep} clocks per count");
 			});
 		}
 	}
@@ -254,7 +255,8 @@ public class TimerMultiClockCount
 	}
 
 	// The datasheet's single-slope counter, one timer clock at a time: TCNT0, TIFR0 and OC0A
-	// toggled on compare match A as in CTC with COM0A0
+	// toggled on compare match A as in CTC with COM0A0. A match acts on the next timer clock,
+	// the one that leaves OCR0x (15.5, Figures 15-10 and 15-11)
 	private class SingleSlopeModel
 	{
 		public int Top, OcrB, Value, Flags;
@@ -262,6 +264,11 @@ public class TimerMultiClockCount
 
 		public void Clock (bool fastPwm)
 		{
+			if (Value == Top) {
+				Flags |= OCF0A;
+				Pin = !Pin;
+			}
+			if (Value == OcrB) Flags |= OCF0B;
 			if (Value == Top) {
 				Value = 0;
 				if (fastPwm || Top == 0xff) Flags |= TOV0;
@@ -271,11 +278,6 @@ public class TimerMultiClockCount
 			} else {
 				Value++;
 			}
-			if (Value == Top) {
-				Flags |= OCF0A;
-				Pin = !Pin;
-			}
-			if (Value == OcrB) Flags |= OCF0B;
 		}
 	}
 

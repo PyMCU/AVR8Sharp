@@ -93,7 +93,9 @@ public class Allocations : AvrTestBase
 		_usart = new UsartPeripheral (Cpu, UsartPeripheral.Usart0Config, DefaultFreq);
 	}
 
-	private static void AssertNoAllocations (Action repetition, int warmup = Warmup)
+	// Measured here and not in the test: a loop measured inside a test method is replaced on the stack by
+	// the JIT in Release builds, and that replacement is charged to the thread
+	internal static void AssertNoAllocations (Action repetition, int warmup = Warmup)
 	{
 		for (var i = 0; i < warmup; i++) repetition ();
 
@@ -175,6 +177,10 @@ public class Allocations : AvrTestBase
 		var sent = 0;
 		_usart.OnByteTransmit = _ => sent++;
 		Cpu.WriteData (UCSR0B, TXEN);
+		// To the first tick of txclk (every 16 cycles at UBRR = 0), where a byte goes straight to the shift register ("A
+		// clock is generated each time the counter reaches zero", Internal Clock Generation); a frame is a whole number of ticks
+		Cpu.Cycles += 16;
+		Cpu.Tick ();
 
 		AssertNoAllocations (() => {
 			Cpu.WriteData (UDR0, 0x41); // straight to the shift register
@@ -238,26 +244,28 @@ public class Allocations : AvrTestBase
 		Assert.That (written, Is.EqualTo (Warmup + Repetitions));
 	}
 
-	[Test (Description = "ADC: a conversion started while the ADC is disabled does not allocate")]
+	[Test (Description = "ADC: ADSC written while the ADC is disabled does not allocate and starts nothing")]
 	public void AdcConversionWhileDisabled ()
 	{
 		var completed = 0;
 		AssertNoAllocations (() => {
-			Cpu.WriteData (ADCSRA, ADSC); // ADEN clear: completes with 0
+			Cpu.WriteData (ADCSRA, ADSC); // ADEN clear: no conversion
 			Cpu.Cycles += 1000;
 			Cpu.Tick ();
 			if ((Cpu.Mmio.Data[ADCSRA] & ADIF) != 0) completed++;
 			Cpu.WriteData (ADCSRA, ADIF);
 		});
 
-		Assert.That (completed, Is.EqualTo (Warmup + Repetitions));
+		Assert.That (completed, Is.Zero);
 	}
 
 	[Test (Description = "EEPROM: writes after a CPU reset that dropped a write in progress do not allocate")]
 	public void EepromWriteAfterReset ()
 	{
 		StartEepromWrite (Cpu, 15, 0xa5);
-		Cpu.Reset (); // drops the completion event of that write
+		Cpu.Reset (); // drops the completion event of that write, which the EEPROM queues again
+		Cpu.Cycles += 60000;
+		Cpu.Tick ();
 
 		byte value = 0;
 		var written = 0;
@@ -352,16 +360,58 @@ public class Allocations : AvrTestBase
 			Cpu.Cycles++;
 			Cpu.Tick ();
 			_portD.SetPinValue (T0, true);
+			Cpu.Cycles++; // a pulse of one cycle: T0 "is sampled once every system clock cycle"
+			Cpu.Tick ();
 			_portD.SetPinValue (T0, false); // counted
+			// "The synchronization and edge detector logic introduces a delay of 2.5 to 3.5 system clock cycles from
+			// an edge has been applied to the T1/T0 pin to the counter is updated": counted before the switch
+			Cpu.Cycles += 3;
+			Cpu.Tick ();
 
 			Cpu.WriteData (TCCR0B, CS02 | CS01 | CS00); // count on the rising edge of T0
 			Cpu.Cycles++;
 			Cpu.Tick ();
 			_portD.SetPinValue (T0, true); // counted
+			Cpu.Cycles++;
+			Cpu.Tick ();
 			_portD.SetPinValue (T0, false);
+			Cpu.Cycles += 3;
+			Cpu.Tick ();
 		});
 
 		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (2 * (Warmup + Repetitions) & 0xff));
+	}
+
+	[Test (Description = "External memory: STS and LDS on external addresses, and SRE and XMM written again, do not allocate")]
+	public void ExternalMemoryAccess ()
+	{
+		const int XMCRA = 0x74;
+		const int XMCRB = 0x75;
+		const int SRE = 0x80;
+		var cpu = new AVR8Sharp.Core.Cpu (new ushort[512], 0x2100);
+		_ = new GpioPort (cpu, GpioPort.Mega2560PortAConfig);
+		_ = new GpioPort (cpu, GpioPort.Mega2560PortCConfig);
+		_ = new GpioPort (cpu, GpioPort.Mega2560PortGConfig);
+		var xmem = new ExternalMemoryPeripheral (cpu, ExternalMemoryPeripheral.Atmega2560Config);
+		cpu.WriteData (XMCRA, SRE); // installs the hooks, once
+		cpu.LoadProgram (new AVR8Sharp.Core.Utils.AvrAssembler ().Assemble ("sts 0x8000, r16\nlds r17, 0xff00"));
+		var decoder = new AVR8Sharp.Core.Decoders.SwitchDecoder ();
+		byte value = 0;
+		var matched = 0;
+		AssertNoAllocations (() => {
+			cpu.Mmio.Data[16] = ++value;
+			xmem.Memory[0xff00] = value;
+			cpu.Pc = 0;
+			decoder.Decode (cpu);
+			decoder.Decode (cpu);
+			if (xmem.Memory[0x8000] == value && cpu.Mmio.Data[17] == value) matched++;
+			cpu.WriteData (XMCRB, 2);
+			cpu.WriteData (XMCRB, 0);
+			cpu.WriteData (XMCRA, 0);
+			cpu.WriteData (XMCRA, SRE | 0x45);
+		});
+
+		Assert.That (matched, Is.EqualTo (Warmup + Repetitions));
 	}
 
 	// ── Overlapping events ────────────────────────────────────────────────────────────────
@@ -396,7 +446,7 @@ public class Allocations : AvrTestBase
 
 		Cpu.WriteData (TWDR, 0x44);
 		Cpu.WriteData (TWCR, TWINT | TWEN); // SLA+W for address 0x22
-		Cpu.WriteData (TWDR, 0x56);
+		Cpu.Mmio.Data[TWDR] = 0x56; // straight into the register: TWINT is low, a firmware write would collide
 		Cpu.WriteData (TWCR, TWINT | TWEN); // data byte
 		Run (1);
 
@@ -436,11 +486,8 @@ public class Allocations : AvrTestBase
 	public void EepromOverlappingWritesKeepTheirData (bool viaReset)
 	{
 		StartEepromWrite (Cpu, 5, 0x11);
-		if (viaReset) {
-			_eeprom.Reset ();
-		} else {
-			Cpu.Cycles += 60000; // the write is over, but the clock has not been ticked
-		}
+		if (viaReset) _eeprom.Reset ();
+		Cpu.Cycles += 60000; // the write is over, but the clock has not been ticked
 		StartEepromWrite (Cpu, 6, 0x22);
 		Cpu.Cycles += 60000;
 		Cpu.Tick ();
@@ -461,6 +508,7 @@ public class Allocations : AvrTestBase
 		_ = new EepromPeripheral (cpu, backend);
 
 		cpu.Reset ();
+		cpu.Cycles += 60000; // the write is over, but the clock has not been ticked
 		StartEepromWrite (cpu, 6, 0x22);
 		cpu.Cycles += 60000;
 		cpu.Tick ();

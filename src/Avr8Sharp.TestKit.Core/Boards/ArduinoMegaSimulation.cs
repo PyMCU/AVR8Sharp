@@ -1,3 +1,4 @@
+using AVR8Sharp.Core.Utils;
 using AVR8Sharp.Core.Peripherals;
 using Avr8Sharp.TestKit.Probes;
 
@@ -6,15 +7,17 @@ namespace Avr8Sharp.TestKit.Boards;
 /// <summary>
 /// Pre-configured simulation for the <b>Arduino Mega 2560</b> (ATmega2560).
 /// <para>
-/// Includes all 11 GPIO ports (A–L), six timers (0–5), and four USART
-/// channels (Serial0–3). Each serial channel is captured in a
-/// <see cref="SerialProbe"/> accessible via <see cref="Serial0"/>–<see cref="Serial3"/>.
+/// Includes all 11 GPIO ports (A–L), six timers (0–5), four USART channels (Serial0–3), the
+/// EEPROM, SPI, TWI, the ADC, the analog comparator, the watchdog, the clock prescaler, both power
+/// reduction registers, flash self-programming and the external memory interface. Each serial channel is captured in a
+/// <see cref="SerialProbe"/> accessible via <see cref="Serial0"/>–<see cref="Serial3"/>. SPI and TWI
+/// are wired to scripted slaves (<see cref="SpiBus"/>, <see cref="TwiBus"/>) so transfers always complete.
 /// </para>
 /// </summary>
 /// <example>
 /// <code>
-/// var mega = new ArduinoMegaSimulation()
-///     .WithHex(File.ReadAllText("sketch.hex"));
+/// var mega = new ArduinoMegaSimulation();
+/// mega.WithHex(File.ReadAllText("sketch.hex"));
 ///
 /// mega.RunMilliseconds(1000);
 ///
@@ -94,12 +97,27 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
     /// <summary>Scripted I²C slave; NACKs every address until one is added to <see cref="TwiDeviceStub.Addresses"/>.</summary>
     public TwiDeviceStub TwiBus { get; }
     /// <summary>
-    /// 10-bit ADC with 16 single-ended channels (A0-A15; channels 8-15 via MUX5), the 1.1 V bandgap
-    /// and GND. Differential inputs are not modelled. Channels read 0 V until set via <see cref="AdcPeripheral.ChannelValues"/>.
+    /// 10-bit ADC with 16 single-ended channels (A0-A15; channels 8-15 via MUX5), the differential
+    /// channels with gain 1, 10 and 200, the 1.1 V bandgap and GND. Channels read 0 V until set via <see cref="AdcPeripheral.ChannelValues"/>.
     /// </summary>
     public AdcPeripheral Adc { get; }
     /// <summary>Watchdog timer. It also owns MCUSR, which reads PORF (0x01) after construction.</summary>
     public WatchdogPeripheral Watchdog { get; }
+
+    /// <summary>Analog comparator (ACSR at 0x50): AIN0 is PE2, AIN1 is PE3. Set its input voltages on it.</summary>
+    public AnalogComparatorPeripheral Comparator { get; }
+
+    /// <summary>
+    /// External memory interface (XMCRA 0x74, XMCRB 0x75): AD7:0 on port A, A15:8 on port C, WR, RD and ALE on
+    /// PG0 to PG2. It does nothing until the firmware sets SRE; its <c>Memory</c> is the 64 KB device on the bus.
+    /// </summary>
+    public ExternalMemoryPeripheral ExternalMemory { get; }
+
+    /// <summary>
+    /// Flash self-programming, fuses, lock bits and signature. BOOTRST starts unprogrammed; to run a
+    /// bootloader, load it beside the sketch, set <c>HighFuse = 0xD8</c> and reset.
+    /// </summary>
+    public SelfProgrammingPeripheral SelfProgramming { get; }
 
     public ArduinoMegaSimulation() : base(Flash, Sram)
     {
@@ -109,6 +127,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         // PUSH/CALL below it has overflowed the stack into the I/O/register space.
         Cpu.StackLowLimit = 0x200;
         Cpu.RamStart = 0x200;
+        Cpu.OscillatorStartUpCycles = 16384;    // 16 MHz crystal, low fuse 0xFF: 16K CK from power-down
 
         AddGpio(GpioPort.Mega2560PortAConfig, out var pA); PortA = pA;
         AddGpio(GpioPort.Mega2560PortBConfig, out var pB); PortB = pB;
@@ -134,6 +153,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         AddUsart(UsartPeripheral.Mega2560Usart2Config, out var s2); Serial2 = s2;
         AddUsart(UsartPeripheral.Mega2560Usart3Config, out var s3); Serial3 = s3;
 
+        AddClock(ClockPeripheral.Mega2560ClockConfig, out var clock);
         AddEeprom(EepromPeripheral.Mega2560EepromConfig, out var eeprom, EepromSize); Eeprom = eeprom;
 
         AddSpi(SpiPeripheral.Mega2560SpiConfig, out var spi); Spi = spi;
@@ -147,5 +167,24 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         AddAdc(AdcPeripheral.Mega2560AdcConfig, out var adc); Adc = adc;
 
         AddWatchdog(WatchdogPeripheral.Mega2560WatchdogConfig, out var watchdog); Watchdog = watchdog;
+
+        Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.Mega2560Config, adc, t1);
+        ExternalMemory = new ExternalMemoryPeripheral(Cpu, ExternalMemoryPeripheral.Atmega2560Config);
+        SelfProgramming = new SelfProgrammingPeripheral(Cpu, SelfProgrammingPeripheral.Atmega2560Config, Frequency);
+        // PRR0: PRADC, PRUSART0, PRSPI, PRTIM1, -, PRTIM0, PRTIM2, PRTWI
+        _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.MegaPrr,
+            adc.ClockGate, s0.Usart.ClockGate, spi.ClockGate, t1.ClockGate, null, t0.ClockGate, t2.ClockGate, twi.ClockGate);
+        // PRR1: PRUSART1, PRUSART2, PRUSART3, PRTIM3, PRTIM4, PRTIM5
+        _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Mega2560Prr1,
+            s1.Usart.ClockGate, s2.Usart.ClockGate, s3.Usart.ClockGate, t3.ClockGate, t4.ClockGate, t5.ClockGate);
+        clock.FrequencyChanged += hz =>
+        {
+            t2.ClockFrequency = hz;
+            SelfProgramming.FrequencyHz = hz;
+            s0.Usart.FrequencyHz = s1.Usart.FrequencyHz = s2.Usart.FrequencyHz = s3.Usart.FrequencyHz = hz;
+            spi.FrequencyHz = hz;
+            twi.FrequencyHz = hz;
+        };
+        ReservedBits.Apply(Cpu.Mmio, ReservedBits.ATmega2560);
     }
 }

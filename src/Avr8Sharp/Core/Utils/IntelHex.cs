@@ -110,6 +110,18 @@ public static class IntelHex
 		HexInfo Finish () => new (maxAddress < 0 ? 0 : (int)Math.Min (maxAddress, int.MaxValue), byteCount, errors);
 	}
 
+	/// <summary>
+	/// Parses an <c>.eep</c> file (the Intel HEX image of the EEPROM the AVR tools produce) into a
+	/// new <paramref name="size"/>-byte image. Bytes the file does not set stay erased (0xFF).
+	/// </summary>
+	public static byte[] ParseEeprom (string source, int size, out HexInfo info, bool strict = true)
+	{
+		var image = new byte[size];
+		Array.Fill (image, (byte)0xFF);
+		info = Parse (source, image, strict);
+		return image;
+	}
+
 	static int Digit (char c) => c switch {
 		>= '0' and <= '9' => c - '0',
 		>= 'A' and <= 'F' => c - 'A' + 10,

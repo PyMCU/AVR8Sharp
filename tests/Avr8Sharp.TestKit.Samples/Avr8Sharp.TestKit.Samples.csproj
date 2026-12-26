@@ -39,6 +39,12 @@
       <None Update="Firmware\serial_hello.hex">
         <CopyToOutputDirectory>Always</CopyToOutputDirectory>
       </None>
+      <None Update="Firmware\twi_pins_master.hex">
+        <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+      </None>
+      <None Update="Firmware\twi_pins_slave.hex">
+        <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+      </None>
     </ItemGroup>
 
 </Project>

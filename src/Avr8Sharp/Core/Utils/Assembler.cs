@@ -248,7 +248,7 @@ public partial class AvrAssembler
 			return ZeroPad (r);
 		}},
 		{ "FMUL", (a, b, _, _) => {
-			var r = 0x0308 | DestRIndex(a) | SrcRIndex(b);
+			var r = 0x0308 | (DestRIndex(a, 16, 23) & 0x70) | (SrcRIndex(b, 16, 23) & 0x7);
 			return ZeroPad (r);
 		}},
 		{ "FMULS", (a, b, _, _) => {
@@ -362,6 +362,9 @@ public partial class AvrAssembler
 			return ZeroPad (r);
 		}},
 		{ "MOVW", (a, b, _, _) => {
+			// MOVW Rd+1:Rd, Rr+1:Rr takes even registers: d/2 and r/2 in four bits each
+			if ((DestRIndex(a) & 0x10) != 0 || (DestRIndex(b) & 0x10) != 0)
+				throw new Exception("MOVW needs even registers");
 			var r = 0x0100 | ((DestRIndex(a) >> 1) & 0xf0) | ((DestRIndex(b) >> 5) & 0xf);
 			return ZeroPad (r);
 		}},
@@ -610,6 +613,19 @@ public partial class AvrAssembler
 		_deviceName = deviceName;
 	}
 
+	/// <summary>
+	/// The first SRAM address, where the data segment (.dseg, .data, .bss) starts: 0x60 on the ATtinies, 0x100 on the
+	/// ATmega328P, 0x200 on the ATmega2560. Null takes it from the device named to the constructor, or 0x100 without one.
+	/// </summary>
+	public int? DataStart { get; set; }
+
+	// RAMEND less the SRAM size, from the device named to the constructor
+	private int? DeviceSramStart ()
+	{
+		var def = _deviceName != null ? DeviceDefinitions.Get (_deviceName) : null;
+		return def != null && def.SramSize > 0 && def.Symbols.TryGetValue ("RAMEND", out var ramEnd) ? ramEnd - def.SramSize + 1 : null;
+	}
+
 	public LabelTable Labels => _labels;
 	public List<string> Errors => _errors;
 	public List<LineTablePassOne> Lines => _lines;
@@ -786,12 +802,12 @@ public partial class AvrAssembler
 		int byteOffset = 0;
 
 		// Data segment (.data/.bss/.dseg) state. Symbols defined here are assigned
-		// sequential SRAM addresses by a simple allocator (no linker), starting at
-		// 0x100 — the SRAM base of the ATmega family. This lets lds/sts reference
-		// data symbols; the addresses are self-consistent but are NOT avr-gcc's
-		// linker-assigned addresses.
+		// sequential SRAM addresses by a simple allocator (no linker), starting at the
+		// target's first SRAM address (DataStart, else the device's, else 0x100, the SRAM
+		// base of the ATmega family). This lets lds/sts reference data symbols; the
+		// addresses are self-consistent but are NOT avr-gcc's linker-assigned addresses.
 		bool inDataSegment = false;
-		int dataOffset = 0x100;
+		int dataOffset = DataStart ?? DeviceSramStart () ?? 0x100;
 
 		_labels.Clear();
 		_errors.Clear();
@@ -1767,7 +1783,12 @@ public partial class AvrAssembler
 	/// </summary>
 	private static int StldYzQ (string yzq)
 	{
-		var (baseReg, q) = LineParser.ParseYzDisplacement(yzq);
+		// The displacement takes the number syntax of every operand (hexadecimal, binary, a symbol, an expression), and
+		// the encoding has six bits: 0 to 63
+		if (yzq.Length < 3 || yzq[1] != '+')
+			throw new Exception("Invalid Y/Z displacement format");
+		var baseReg = char.ToUpperInvariant(yzq[0]);
+		var q = ConstValue(yzq[2..].Trim(), 0, 63);
 		var r = 0x8000;
 		switch (baseReg) {
 			case 'Y':
@@ -1777,9 +1798,6 @@ public partial class AvrAssembler
 				break;
 			default:
 				throw new Exception("Not Y or Z with q");
-		}
-		if (q < 0 || q > 64) {
-			throw new Exception("q is out of range");
 		}
 		r |= ((q & 0x20) << 8) | ((q & 0x18) << 7) | (q & 0x7);
 		return r;

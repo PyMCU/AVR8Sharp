@@ -16,6 +16,9 @@ public class SerialProbe
     private ReadOnlyCollection<string>? _linesCache;
     private string? _textCache;
 
+    /// <summary>The USART behind the probe: its registers, its pins and its clock.</summary>
+    public UsartPeripheral Usart => _usart;
+
     internal SerialProbe(UsartPeripheral usart)
     {
         _usart = usart;
@@ -66,6 +69,11 @@ public class SerialProbe
     /// <summary>
     /// Injects a byte into the USART receiver, simulating an incoming character
     /// from the outside world (e.g. a host sending a command to the firmware).
+    /// The byte is in the receive buffer when its first stop bit has been sampled, as one arriving on RX
+    /// would be: about 9.6 bit times after this call for 8N1 (the third sample of the stop bit; a second
+    /// stop bit does not count), and the next byte may be injected from then. Returns false when the byte
+    /// is lost, as it would be on the wire: the receiver is disabled, the frame before it has not had its
+    /// first stop bit sampled yet, or the USART has no clock.
     /// </summary>
-    public void InjectByte(byte value) => _usart.WriteByte(value);
+    public bool InjectByte(byte value) => _usart.WriteByte(value);
 }

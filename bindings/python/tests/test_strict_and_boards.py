@@ -57,3 +57,16 @@ def test_mega_has_the_bus_peripherals():
     assert mega.cpu.read(MCUSR) == 0x01
     mega.adc.set_channel(9, 2.5)
     mega.close()
+
+
+def test_read_past_the_data_space_raises_instead_of_ending_the_process():
+    # The ATtiny13A's SRAM ends at 0x9F: 0xA0 is past the data space
+    sim = a.ATtiny13()
+    sim.cpu.write(0x9F, 0x5A)
+    assert sim.cpu.read(0x9F) == 0x5A
+    with pytest.raises(a.Avr8SharpError, match="read_data"):
+        sim.cpu.read(0xA0)
+    with pytest.raises(a.Avr8SharpError, match="write_data"):
+        sim.cpu.write(0xA0, 1)
+    assert sim.cpu.read(0x9F) == 0x5A
+    sim.close()

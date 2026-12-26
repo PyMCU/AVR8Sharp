@@ -231,7 +231,8 @@ public class Timer : AvrTestBase
 		Assert.Multiple(() =>
 		{
 			Assert.That(tcnt, Is.EqualTo(4)); // TCNT = 4 (one tick + 4 interrupt-dispatch cycles, AVR spec)
-			Assert.That(Cpu.ReadData(TIFR0) & 2, Is.Zero);
+			// OCF0A shares the bit here: OCR0A = 0 sets it again as TCNT0 leaves 0, after the overflow
+			Assert.That(Cpu.ReadData(TIFR0) & 2, Is.EqualTo(2));
 			Assert.That(Cpu.Pc, Is.EqualTo(0x20));
 			Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 2 (tick) + 4 (DoInterrupt) = 6
 		});
@@ -285,14 +286,14 @@ public class Timer : AvrTestBase
 		Cpu.WriteData(TCCR0B, CS00); // Set prescaler to 1
 		Cpu.Cycles = 1;
 		Cpu.Tick();
-		Cpu.Cycles = 2;
+		Cpu.Cycles = 3; // OCR0x = 0 matches as TCNT0 leaves 0
 		Cpu.Tick();
 		Assert.Multiple(() =>
 		{
-			Assert.That(Cpu.ReadData (TCNT0), Is.Zero);
+			Assert.That(Cpu.ReadData (TCNT0), Is.EqualTo(1));
 			Assert.That(Cpu.Mmio.Data[TIFR0] & (OCF0A | OCF0B), Is.EqualTo(OCF0A | OCF0B));
 			Assert.That(Cpu.Pc, Is.Zero);
-			Assert.That(Cpu.Cycles, Is.EqualTo(2));
+			Assert.That(Cpu.Cycles, Is.EqualTo(3));
 		});
 	}
 	
@@ -326,13 +327,13 @@ public class Timer : AvrTestBase
 		Cpu.WriteData(TCCR0B, CS00); // Set prescaler to 1
 		Cpu.Cycles = 1;
 		Cpu.Tick();
-		Cpu.Cycles = 2;
+		Cpu.Cycles = 3; // The match acts on the clock after TCNT0 reaches OCR0x
 		Cpu.Tick();
 		Assert.Multiple(() =>
 		{
 			Assert.That(Cpu.ReadData(TIFR0), Is.EqualTo(OCF0A));
 			Assert.That(Cpu.Pc, Is.Zero);
-			Assert.That(Cpu.Cycles, Is.EqualTo(2));
+			Assert.That(Cpu.Cycles, Is.EqualTo(3));
 		});
 	}
 	
@@ -440,13 +441,13 @@ public class Timer : AvrTestBase
 		Cpu.WriteData(TCCR0B, CS00); // Set prescaler to 1
 		Cpu.Cycles = 1;
 		Cpu.Tick();
-		Cpu.Cycles = 2;
+		Cpu.Cycles = 3; // The match acts on the clock after TCNT0 reaches OCR0x
 		Cpu.Tick();
 		Assert.Multiple(() =>
 		{
 			Assert.That(Cpu.ReadData(TIFR0), Is.EqualTo(OCF0B));
 			Assert.That(Cpu.Pc, Is.Zero);
-			Assert.That(Cpu.Cycles, Is.EqualTo(2));
+			Assert.That(Cpu.Cycles, Is.EqualTo(3));
 		});
 	}
 	
@@ -460,15 +461,15 @@ public class Timer : AvrTestBase
 		Cpu.WriteData(SREG, 0x80); // SREG: I-------
 		Cpu.Cycles = 1;
 		Cpu.Tick();
-		Cpu.Cycles = 2;
+		Cpu.Cycles = 3; // The match acts on the clock after TCNT0 reaches OCR0x
 		Cpu.Tick();
 		var tcnt = Cpu.ReadData(TCNT0);
 		Assert.Multiple(() =>
 		{
-			Assert.That(tcnt, Is.EqualTo(0x25)); // TCNT = 0x25 (one tick + 4 interrupt-dispatch cycles, AVR spec)
+			Assert.That(tcnt, Is.EqualTo(0x26)); // TCNT = 0x26 (one tick + 4 interrupt-dispatch cycles, AVR spec)
 			Assert.That(Cpu.ReadData(TIFR0) & OCF0A, Is.Zero);
 			Assert.That(Cpu.Pc, Is.EqualTo(0x1c));
-			Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 2 (tick) + 4 (DoInterrupt) = 6
+			Assert.That(Cpu.Cycles, Is.EqualTo(7)); // cycles: 3 (tick) + 4 (DoInterrupt) = 7
 		});
 	}
 	
@@ -502,15 +503,15 @@ public class Timer : AvrTestBase
 		Cpu.WriteData(SREG, 0x80); // SREG: I-------
 		Cpu.Cycles = 1;
 		Cpu.Tick();
-		Cpu.Cycles = 2;
+		Cpu.Cycles = 3; // The match acts on the clock after TCNT0 reaches OCR0x
 		Cpu.Tick();
 		var tcnt = Cpu.ReadData(TCNT0);
 		Assert.Multiple(() =>
 		{
-			Assert.That(tcnt, Is.EqualTo(0x25)); // TCNT = 0x25 (one tick + 4 interrupt-dispatch cycles, AVR spec)
+			Assert.That(tcnt, Is.EqualTo(0x26)); // TCNT = 0x26 (one tick + 4 interrupt-dispatch cycles, AVR spec)
 			Assert.That(Cpu.ReadData(TIFR0) & OCF0B, Is.Zero);
 			Assert.That(Cpu.Pc, Is.EqualTo(0x1e));
-			Assert.That(Cpu.Cycles, Is.EqualTo(6)); // cycles: 2 (tick) + 4 (DoInterrupt) = 6
+			Assert.That(Cpu.Cycles, Is.EqualTo(7)); // cycles: 3 (tick) + 4 (DoInterrupt) = 7
 		});
 	}
 	
@@ -540,11 +541,12 @@ public class Timer : AvrTestBase
 		Cpu.Cycles = 1;
 		Cpu.Tick();
 		
-		Cpu.Cycles = 1 + 511;
+		// The prescaler runs free from reset (cycle 0), so it ticks at 256, 512, ...
+		Cpu.Cycles = 511;
 		Cpu.Tick();
 		Assert.That(Cpu.ReadData(TCNT2), Is.EqualTo(1));
 		
-		Cpu.Cycles = 1 + 512;
+		Cpu.Cycles = 512;
 		Cpu.Tick();
 		Assert.That(Cpu.ReadData(TCNT2), Is.EqualTo(2));
 	}
@@ -671,7 +673,7 @@ public class Timer : AvrTestBase
                     Assert.Multiple(() =>
                     {
                         Assert.That(pin, Is.EqualTo(6));
-                        Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+                        Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
                     });
                 }
 			};
@@ -731,7 +733,7 @@ public class Timer : AvrTestBase
       beforeMatch: 
         NOP             ; TCNT is now 0xfe (Compare Match, TOP)
       afterMatch:
-        NOP             ; TCNT is now 0
+        NOP             ; TCNT is now 0: OC0A toggles as the counter leaves OCR0A
       afterOverflow:
         NOP
 ").Compile();
@@ -744,7 +746,7 @@ public class Timer : AvrTestBase
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(6));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
 					});
 				}
 			};
@@ -755,22 +757,28 @@ public class Timer : AvrTestBase
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xfd));
 			
 			portD.TimerOverridePin = (pin, mode) => {
-				Assert.Multiple(() =>
-				{
-					Assert.That(pin, Is.EqualTo(6));
-					Assert.That(mode, Is.EqualTo(PinOverrideMode.Toggle));
-				});
+				Assert.Fail("Should not toggle OC0A before TCNT0 leaves OCR0A");
 			};
 			
 			runner.RunToAddress (program.Labels["afterMatch"]);
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xfe));
 			
+			var toggles = 0;
 			portD.TimerOverridePin = (pin, mode) => {
-				Assert.Fail("Should not toggle OC0A on BOTTOM");
+				Assert.Multiple(() =>
+				{
+					Assert.That(pin, Is.EqualTo(6));
+					Assert.That(mode, Is.EqualTo(PinOverrideMode.Toggle), "no BOTTOM action in toggle mode");
+				});
+				toggles++;
 			};
 			
 			runner.RunToAddress (program.Labels["afterOverflow"]);
-			Assert.That(Cpu.ReadData(TCNT0), Is.Zero);
+			Assert.Multiple(() =>
+			{
+				Assert.That(Cpu.ReadData(TCNT0), Is.Zero);
+				Assert.That(toggles, Is.EqualTo(1));
+			});
 		}
 		
 		[Test (Description = "Should leave OC0A disconnected when COM0An = 1 and WGM02 = 0 (issue #78)")]
@@ -803,7 +811,7 @@ public class Timer : AvrTestBase
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(6));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
 					});
 				}
 			};
@@ -886,8 +894,9 @@ public class Timer : AvrTestBase
         OUT 0x26, r16  
 
         NOP   ; TCNT0 will be 0xfe
-        NOP   ; TCNT0 will be 0xff
-        NOP   ; TCNT0 will be 0xfe again (end of test)
+        NOP   ; TCNT0 will be 0xff (the match on 0xfe acts as the counter leaves it)
+        NOP   ; TCNT0 will be 0xfe again
+        NOP   ; TCNT0 will be 0xfd (end of test)
 ").Compile();
 			Cpu = new AVR8Sharp.Core.Cpu (program.Program);
 			var timer = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
@@ -898,7 +907,7 @@ public class Timer : AvrTestBase
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(6));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
 					});
 				}
 			};
@@ -911,6 +920,13 @@ public class Timer : AvrTestBase
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xfd));
 			
 			portD.TimerOverridePin = (pin, mode) => {
+				Assert.Fail ("Should not clear OC0A before TCNT0 leaves OCR0A");
+			};
+			
+			runner.RunInstructions (1);
+			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xfe));
+
+			portD.TimerOverridePin = (pin, mode) => {
 				Assert.Multiple(() =>
 				{
 					Assert.That(pin, Is.EqualTo(6));
@@ -919,14 +935,14 @@ public class Timer : AvrTestBase
 			};
 			
 			runner.RunInstructions (1);
-			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xfe));
+			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xff));
 
 			portD.TimerOverridePin = (pin, mode) => {
-				Assert.Fail ("Should not set OC0A on BOTTOM");
+				Assert.Fail ("Should not set OC0A at TOP");
 			};
 			
 			runner.RunInstructions (1);
-			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xff));
+			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xfe));
 			
 			portD.TimerOverridePin = (pin, mode) => {
 				Assert.Multiple(() =>
@@ -938,7 +954,7 @@ public class Timer : AvrTestBase
 			
 			runner.RunInstructions (1);
 			
-			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xfe));
+			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0xfd));
 		}
 
 		[Test (Description = "Should toggle OC0A when TCNT0=OCR0A and COM0An=1 (issue #78)")]
@@ -968,7 +984,7 @@ public class Timer : AvrTestBase
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(6));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
 					});
 				}
 			};
@@ -1057,7 +1073,7 @@ public class Timer : AvrTestBase
 	            Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0x11));
 	            
                 Assert.That(calls[0].Key, Is.EqualTo(6));
-                Assert.That(calls[0].Value, Is.EqualTo(PinOverrideMode.Enable));
+                Assert.That(calls[0].Value, Is.EqualTo(PinOverrideMode.Clear));
 
                 // Verify that Compare Match has occured and set the OC0A pin (PD6 on ATmega328p)
                 Assert.That(calls[1].Key, Is.EqualTo(6));
@@ -1214,13 +1230,13 @@ public class Timer : AvrTestBase
 			
 			Cpu.Cycles = 1;
 			Cpu.Tick();
-			Cpu.Cycles = 2;
+			Cpu.Cycles = 3; // The match acts on the clock after TCNT1 reaches OCR1x
 			Cpu.Tick();
             Assert.Multiple(() =>
             {
                 Assert.That(Cpu.ReadData(TIFR1) & OCF1A, Is.EqualTo(OCF1A)); // TIFR1 should have OCF1A bit on
                 Assert.That(Cpu.Pc, Is.Zero);
-                Assert.That(Cpu.Cycles, Is.EqualTo(2));
+                Assert.That(Cpu.Cycles, Is.EqualTo(3));
             });
         }
 		
@@ -1244,13 +1260,13 @@ public class Timer : AvrTestBase
 			
 			Cpu.Cycles = 1;
 			Cpu.Tick();
-			Cpu.Cycles = 2;
+			Cpu.Cycles = 3; // The match acts on the clock after TCNT1 reaches OCR1x
 			Cpu.Tick();
 			Assert.Multiple(() =>
 			{
 				Assert.That(Cpu.ReadData(TIFR1), Is.EqualTo(OCF1C));
 				Assert.That(Cpu.Pc, Is.Zero);
-				Assert.That(Cpu.Cycles, Is.EqualTo(2));
+				Assert.That(Cpu.Cycles, Is.EqualTo(3));
 			});
 		}
 		
@@ -1285,6 +1301,7 @@ public class Timer : AvrTestBase
 		{
 			Cpu.WriteData(TCNT1H, 0x50); // TCNT1 <- 0x500f
 			Cpu.WriteData(TCNT1, 0x0f); // ...
+			Cpu.WriteData(TCCR1B, WGM13 | WGM12); // WGM: CTC with ICR1 as TOP, which ICR1 can only be written in
 			Cpu.WriteData(ICR1H, 0x50); // ICR1 <- 0x5010
 			Cpu.WriteData(ICR1, 0x10); // ...
 			Cpu.WriteData(TCCR1B, WGM13 | WGM12 | CS10); // Set prescaler to 1, WGM: CTC
@@ -1411,6 +1428,7 @@ public class Timer : AvrTestBase
 
         NOP   ; TCNT1 will be 0x49
         NOP   ; TCNT1 will be 0x4a
+        NOP   ; TCNT1 will be 0x4b (the match acts as the counter leaves OCR1C)
 ").Compile();
 			
 			Cpu = new AVR8Sharp.Core.Cpu (program.Program);
@@ -1422,12 +1440,13 @@ public class Timer : AvrTestBase
 			));
 			
 			// Listen to Port B's internal callback
+			// The timer starts with TCNT1 = OCR1C = 0: that match toggles OC1C on the first clock
 			var portB = new GpioPort(Cpu, GpioPort.PortBConfig) {
 				TimerOverridePin = (pin, mode) => {
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(3));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear).Or.EqualTo(PinOverrideMode.Toggle));
 					});
 				}
 			};
@@ -1441,6 +1460,14 @@ public class Timer : AvrTestBase
 			Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(0x49));
 			
 			portB.TimerOverridePin = (pin, mode) => {
+				Assert.Fail("Should not toggle OC1C before TCNT1 leaves OCR1C");
+			};
+			
+			runner.RunInstructions (1);
+			
+			Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(0x4a));
+			
+			portB.TimerOverridePin = (pin, mode) => {
 				Assert.Multiple(() =>
 				{
 					Assert.That(pin, Is.EqualTo(3));
@@ -1450,7 +1477,7 @@ public class Timer : AvrTestBase
 			
 			runner.RunInstructions (1);
 			
-			Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(0x4a));
+			Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(0x4b));
 		}
 
 		[Test (Description = "Should toggle OC1C on when writing 1 to FOC1C")]
@@ -1627,13 +1654,18 @@ public class Timer : AvrTestBase
 			Cpu.Cycles = 1;
 			Cpu.Tick();
 			
+			// "A delay of 2.5 to 3.5 system clock cycles from an edge has been applied to the T1/T0 pin to the counter
+			// is updated": an edge the host applies on cycle t counts on t + 3
 			_portD.SetPinValue (T0, true); // Rising edge
-			Cpu.Cycles = 2;
+			Cpu.Cycles = 5;
 			Cpu.Tick();
 			Assert.That(Cpu.ReadData(TCNT0), Is.Zero);
 			
 			_portD.SetPinValue (T0, false); // Falling edge
-			Cpu.Cycles = 3;
+			Cpu.Cycles = 7;
+			Cpu.Tick();
+			Assert.That(Cpu.ReadData(TCNT0), Is.Zero);
+			Cpu.Cycles = 8;
 			Cpu.Tick();
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1));
 		}
@@ -1645,13 +1677,17 @@ public class Timer : AvrTestBase
 			Cpu.Cycles = 1;
 			Cpu.Tick();
 			
+			// An edge the host applies on cycle t counts on t + 3 (see FallingEdgeT0)
 			_portD.SetPinValue (T0, true); // Rising edge
-			Cpu.Cycles = 2;
+			Cpu.Cycles = 3;
+			Cpu.Tick();
+			Assert.That(Cpu.ReadData(TCNT0), Is.Zero);
+			Cpu.Cycles = 4;
 			Cpu.Tick();
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1));
 			
 			_portD.SetPinValue (T0, false); // Falling edge
-			Cpu.Cycles = 3;
+			Cpu.Cycles = 8;
 			Cpu.Tick();
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1));
 		}
@@ -1668,19 +1704,22 @@ public class Timer : AvrTestBase
 			Cpu.WriteData(DDRD, 1 << 6); // OC0A (PD6) is an output
 			Cpu.WriteData(PCICR, PCIF2);
 			Cpu.WriteData(PCMSK2, 1 << 6); // PCINT22 is PD6
-			Cpu.WriteData(OCR0A, 1);
+			Cpu.WriteData(OCR0A, 0); // The edge takes TCNT0 from OCR0A: that clock acts on the match
 			Cpu.WriteData(TCCR0A, COM0A0); // Toggle OC0A on compare match
 			Cpu.WriteData(TCCR0B, CS02 | CS01 | CS00); // Count on rising edge
 			Cpu.Cycles = 1;
 			Cpu.Tick();
 
 			Assert.Multiple (() => {
-				_portD.SetPinValue (T0, true); // TCNT0 0 -> 1 matches OCR0A and toggles PD6
+				_portD.SetPinValue (T0, true); // TCNT0 0 -> 1 leaves OCR0A and toggles PD6
+				PassCycles (3); // The T0 synchronisation and edge detector
 				Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1), "TCNT0 after one rising edge");
+				PassCycles (HostLevelToPcif);
 				Assert.That(Cpu.Mmio.Data[PCIFR] & PCIF2, Is.EqualTo(PCIF2), "PCIF2 after PD6 toggled");
 
 				Cpu.WriteData(PCIFR, PCIF2);
 				_portD.SetPinValue (7, true); // PD7 is not in PCMSK2
+				PassCycles (HostLevelToPcif);
 				Assert.That(Cpu.Mmio.Data[PCIFR] & PCIF2, Is.Zero, "PCIF2 after PD7 changed");
 			});
 		}
@@ -1709,7 +1748,10 @@ public class Timer : AvrTestBase
 			Cpu.Tick();
 			calls = 0;
 
-			Assert.DoesNotThrow (() => _portD.SetPinValue (T0, true));
+			Assert.DoesNotThrow (() => {
+				_portD.SetPinValue (T0, true);
+				PassCycles (3); // The T0 synchronisation and edge detector
+			});
 			Assert.That (calls, Is.EqualTo (1), "compare output updates for one count");
 		}
 	}
@@ -1829,10 +1871,10 @@ public class Timer : AvrTestBase
 			Cpu.WriteData (OCR1C,  5);
 
 			Cpu.Cycles = 1; Cpu.Tick ();
-			Cpu.Cycles = 6; Cpu.Tick ();
+			Cpu.Cycles = 7; Cpu.Tick (); // TCNT1 reaches 5 at cycle 6, the match acts as it leaves it
 			Cpu.ReadData (TCNT1);
 
-			Assert.That (Cpu.Mmio.Data[TIFR1] & OCF1C, Is.EqualTo (OCF1C), "OCF1C must be set when TCNT reaches OCR1C");
+			Assert.That (Cpu.Mmio.Data[TIFR1] & OCF1C, Is.EqualTo (OCF1C), "OCF1C must be set on the clock after TCNT reaches OCR1C");
 		}
 
 		[Test (Description = "OCF1C flag can be cleared by writing 1 to TIFR1")]
@@ -1845,7 +1887,7 @@ public class Timer : AvrTestBase
 			Cpu.WriteData (OCR1CH, 0);
 			Cpu.WriteData (OCR1C,  5);
 			Cpu.Cycles = 1; Cpu.Tick ();
-			Cpu.Cycles = 6; Cpu.Tick ();
+			Cpu.Cycles = 7; Cpu.Tick (); // TCNT1 reaches 5 at cycle 6, the match acts as it leaves it
 
 			Assert.That (Cpu.Mmio.Data[TIFR1] & OCF1C, Is.EqualTo (OCF1C));
 			Cpu.WriteData (TIFR1, OCF1C); // write-1-to-clear
@@ -1866,7 +1908,7 @@ public class Timer : AvrTestBase
 			Cpu.Mmio.Data[SREG] = 0x80;
 
 			Cpu.Cycles = 1; Cpu.Tick ();
-			Cpu.Cycles = 6; Cpu.Tick ();
+			Cpu.Cycles = 7; Cpu.Tick (); // TCNT1 reaches 5 at cycle 6, the match acts as it leaves it
 			Cpu.Tick (); // fire interrupt
 
 			Assert.That (Cpu.Pc, Is.EqualTo (0x1c), "PC must jump to OCF1C ISR vector");

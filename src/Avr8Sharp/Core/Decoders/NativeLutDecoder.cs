@@ -77,6 +77,15 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
         var pc = cpu.Pc;
         var executed = 0L;
         if (cpu.Cycles >= targetCycles) return 0;
+        cpu._sleepLimit = targetCycles;
+        if (cpu.InReset)
+        {
+            cpu.PassResetHold();
+            if (cpu.Cycles >= targetCycles) return 0;
+            pc = cpu.Pc;
+        }
+        // This loop calls Tick only for events and interrupts, and a sleeping CPU may have neither
+        else if (cpu.IsSleeping || cpu._haltedUntil != 0) cpu.LeaveStopIfMoved();
         // After the wrap below pc is always < len; it can only leave flash through Tick or the caller.
         if (pc >= len) throw new IndexOutOfRangeException();
         while (true)
@@ -418,7 +427,7 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
 
                             if (opcode == 0x9588)
                             {
-                                /* SLEEP — invoke OnSleep callback with SM2:SM1:SM0 bits from SMCR */
+                                /* SLEEP: stops the CPU when the sleep enable bit is set */
                                 LookupTable[i] = &Opcodes.SLEEP;
                                 break;
                             }
@@ -432,13 +441,15 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
 
                             if (opcode == 0x95E8)
                             {
-                                /* SPM not implemented */
+                                /* SPM */
+                                LookupTable[i] = &Opcodes.SPM;
                                 break;
                             }
 
                             if (opcode == 0x95F8)
                             {
-                                /* SPM_INC not implemented */
+                                /* SPM Z+ */
+                                LookupTable[i] = &Opcodes.SPM;
                                 break;
                             }
 

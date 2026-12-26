@@ -44,6 +44,9 @@ public class AvrTestSimulation
 
     private ClockPeripheral? _clock;
 
+    // Cycle at which the current time-based run ends; FrequencyChanged rescales it when CLKPR changes mid-run
+    private long _runTarget;
+
     // PORT register addresses of the GPIO ports mounted through AddGpio.
     private readonly HashSet<ushort> _mountedPorts = new();
     private UnmountedAccessMode _unmountedAccess = UnmountedAccessMode.Ignore;
@@ -93,12 +96,18 @@ public class AvrTestSimulation
         return this;
     }
 
+    /// <summary>The system clock (CLKPR), or <c>null</c> until <see cref="AddClock"/> or <see cref="AddWatchdog"/> adds one.</summary>
+    public ClockPeripheral? Clock => _clock;
+
     public byte[] Data => Runner.Cpu.Mmio.Data;
     public MemoryView Memory => new(Runner.Cpu.Mmio.Data);
 
-    protected AvrTestSimulation(int flashSize, int sramBytes)
+    /// <param name="flashSize">The flash in bytes.</param>
+    /// <param name="sramBytes">The internal SRAM in bytes.</param>
+    /// <param name="ramStart">The first SRAM address; given, the data space ends at the last SRAM byte, so an access beyond it stops the run.</param>
+    protected AvrTestSimulation(int flashSize, int sramBytes, int ramStart = -1)
     {
-        Runner = new AvrRunner(new byte[flashSize], sramBytes);
+        Runner = new AvrRunner(AvrRunner.ErasedFlash(flashSize), sramBytes, ramStart);
         _decoder = new NativeLutDecoder();
     }
 
@@ -108,24 +117,35 @@ public class AvrTestSimulation
 
     // ── Program loading ──────────────────────────────────────────────────────
 
-    /// <summary>Sets the CPU clock frequency (default: 16 MHz).</summary>
+    /// <summary>
+    /// Sets the CPU clock frequency (default: 16 MHz). With a <see cref="Clock"/> this is its
+    /// <see cref="ClockPeripheral.BaseFrequency"/>, which the CLKPR prescaler then divides.
+    /// </summary>
     public AvrTestSimulation WithFrequency(uint hz)
     {
-        Runner.SetSpeed(hz);
+        if (_clock != null) _clock.BaseFrequency = hz;
+        else Runner.SetSpeed(hz);
         return this;
     }
 
     /// <summary>Loads a program from an Intel HEX string (output of gcc, avra, avr-objcopy, PyMCU, etc.).</summary>
-    public AvrTestSimulation WithHex(string hexContent)
+    /// <param name="hexContent">The Intel HEX text.</param>
+    /// <param name="erase">
+    /// True, the default, erases the chip first: what the image does not name reads 0xFF, and an earlier
+    /// image is gone. False writes the image over what flash holds: <c>WithHex(sketch).WithHex(bootloader, erase: false)</c>
+    /// leaves both in flash.
+    /// </param>
+    public AvrTestSimulation WithHex(string hexContent, bool erase = true)
     {
-        Runner.LoadHex(hexContent);
+        Runner.LoadHex(hexContent, erase);
         return this;
     }
 
     /// <summary>Assembles inline AVR assembly source and loads the result.</summary>
     public AvrTestSimulation WithAsm(string asmSource)
     {
-        var assembler = new AvrAssembler();
+        // The data segment starts at the chip's first SRAM address: 0x60 on the ATtinies
+        var assembler = new AvrAssembler { DataStart = Runner.Cpu.RamStart };
         var bytes = assembler.Assemble(asmSource);
         if (assembler.Errors.Count > 0)
             throw new InvalidOperationException(
@@ -144,11 +164,22 @@ public class AvrTestSimulation
     /// <summary>
     /// Resets the CPU as the RESET pin would: PC=0, SP=RAMEND, SREG=0, pending interrupts cleared.
     /// Does not clear the loaded program. With a watchdog mounted, MCUSR keeps its flags and EXTRF is set.
+    /// On a preset the reset then holds the chip for the time-out its clock fuses select (14 CK + 65 ms and
+    /// the 16K CK of the crystal on an Arduino Uno or Mega, 14 CK + 64 ms on the ATtinies' internal oscillator):
+    /// that time passes before this returns, so the cycle counter and the clock show it, and a run that follows
+    /// starts at the first instruction. A watchdog reset during a run is held inside the run; a run that ends
+    /// in the hold leaves the rest of it to the next run.
     /// Returns <c>this</c> for chaining.
     /// </summary>
     public AvrTestSimulation Reset()
     {
         Runner.Cpu.Reset();
+        if (Runner.Cpu.InReset)
+        {
+            // No limit: the setter passes the whole hold
+            Runner.Cpu.SleepLimit = NoSleepLimit;
+            Runner.Cpu.SleepLimit = 0;
+        }
         return this;
     }
 
@@ -195,7 +226,7 @@ public class AvrTestSimulation
     public AvrTestSimulation AddEeprom(EepromConfig config, out EepromPeripheral eeprom, uint eepromSize = 1024)
     {
         var backend = new EepromMemoryBackend(eepromSize);
-        eeprom = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed);
+        eeprom = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed) { Clock = _clock };
         return this;
     }
 
@@ -203,7 +234,7 @@ public class AvrTestSimulation
     public AvrTestSimulation AddEeprom(EepromConfig config, uint eepromSize = 1024)
     {
         var backend = new EepromMemoryBackend(eepromSize);
-        _ = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed);
+        _ = new EepromPeripheral(Runner.Cpu, backend, config, Runner.Speed) { Clock = _clock };
         return this;
     }
 
@@ -229,13 +260,35 @@ public class AvrTestSimulation
     }
 
     /// <summary>
+    /// Adds the system clock prescaler (CLKPR) at the current frequency. From then on the runner's speed
+    /// and the time-based <c>Run*</c> methods follow the effective CPU frequency, and an EEPROM added
+    /// later times its writes by it.
+    /// </summary>
+    public AvrTestSimulation AddClock(ClockConfig config, out ClockPeripheral clock)
+    {
+        var created = new ClockPeripheral(Runner.Cpu, Runner.Speed, config);
+        clock = created;
+        created.FrequencyChanged += hz =>
+        {
+            var old = Runner.Speed;
+            Runner.SetSpeed(hz);
+            // From the cycle the new frequency counts from: a CLKPS switch is active a cycle after its write
+            var now = (long)created.FrequencyChangedAt;
+            if (_runTarget > now) _runTarget = now + (long)((_runTarget - now) * (double)hz / old);
+        };
+        _clock = clock;
+        return this;
+    }
+
+    /// <summary>
     /// Adds the watchdog together with its system clock. The peripheral owns MCUSR, so MCUSR reads
     /// PORF after this call and a CPU reset sets EXTRF (a watchdog reset sets WDRF).
     /// </summary>
     public AvrTestSimulation AddWatchdog(WatchdogConfig config, out WatchdogPeripheral watchdog)
     {
-        _clock ??= new ClockPeripheral(Runner.Cpu, Runner.Speed, ClockPeripheral.ClockConfig);
-        watchdog = new WatchdogPeripheral(Runner.Cpu, config, _clock);
+        var clock = _clock;
+        if (clock == null) AddClock(ClockPeripheral.ClockConfig, out clock);
+        watchdog = new WatchdogPeripheral(Runner.Cpu, config, clock);
         return this;
     }
 
@@ -277,6 +330,10 @@ public class AvrTestSimulation
     }
 
     // ── Execution ────────────────────────────────────────────────────────────
+
+    // A loop that counts instructions has no target cycle: a sleeping CPU passes to its next clock event in
+    // one step there, however far it is. The limit goes back to 0 afterwards, the safe value for any loop.
+    private const ulong NoSleepLimit = ulong.MaxValue;
 
     /// <summary>
     /// Executes one decoded instruction and one CPU tick.
@@ -338,8 +395,11 @@ public class AvrTestSimulation
         if (!_counting)
             StepUntilCycle(target);
         else
+        {
+            if (target > 0) Runner.Cpu.SleepLimit = (ulong)target;
             while ((long)Runner.Cpu.Cycles < target)
                 StepCounted();
+        }
         return this;
     }
 
@@ -348,7 +408,7 @@ public class AvrTestSimulation
     /// Returns <c>this</c> for chaining.
     /// </summary>
     public AvrTestSimulation RunMilliseconds(double ms)
-        => RunCycles((long)(ms / 1000.0 * Runner.Speed));
+        => RunSeconds(ms / 1000.0);
 
     /// <summary>
     /// Runs the simulation for <paramref name="us"/> simulated microseconds at the configured
@@ -357,7 +417,21 @@ public class AvrTestSimulation
     /// Returns <c>this</c> for chaining.
     /// </summary>
     public AvrTestSimulation RunMicroseconds(double us)
-        => RunCycles((long)(us / 1_000_000.0 * Runner.Speed));
+        => RunSeconds(us / 1_000_000.0);
+
+    private AvrTestSimulation RunSeconds(double seconds)
+    {
+        _runTarget = (long)Runner.Cpu.Cycles + (long)(seconds * Runner.Speed);
+        while ((long)Runner.Cpu.Cycles < _runTarget)
+        {
+            // shortcut: a CLKPR change inside the last slice overshoots by up to one slice (100 us at the old clock); exact would need the decoder to stop on request
+            var slice = _clock == null ? long.MaxValue : Math.Max(1, Runner.Speed / 10_000);
+            // A CLKPS write still to take effect: run up to it, so that the rest of the run is counted at the new frequency
+            if (_clock?.PendingSwitchAt is { } switchAt) slice = Math.Max(1, Math.Min(slice, (long)switchAt - (long)Runner.Cpu.Cycles));
+            RunCycles(Math.Min(_runTarget - (long)Runner.Cpu.Cycles, slice));
+        }
+        return this;
+    }
 
     /// <summary>
     /// Executes exactly <paramref name="count"/> instructions.
@@ -365,12 +439,20 @@ public class AvrTestSimulation
     /// </summary>
     public AvrTestSimulation RunInstructions(int count)
     {
-        if (!_counting)
-            for (var i = 0; i < count; i++)
-                Step();
-        else
-            for (var i = 0; i < count; i++)
-                StepCounted();
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
+        {
+            if (!_counting)
+                for (var i = 0; i < count; i++)
+                    Step();
+            else
+                for (var i = 0; i < count; i++)
+                    StepCounted();
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
+        }
         return this;
     }
 
@@ -384,11 +466,19 @@ public class AvrTestSimulation
         Func<AvrTestSimulation, bool> predicate,
         int maxInstructions = 100_000)
     {
-        for (var i = 0; i < maxInstructions; i++)
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
         {
-            if (predicate(this))
-                return this;
-            if (!_counting) Step(); else StepCounted();
+            for (var i = 0; i < maxInstructions; i++)
+            {
+                if (predicate(this))
+                    return this;
+                if (!_counting) Step(); else StepCounted();
+            }
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
         }
         throw new TimeoutException(
             $"RunUntil: predicate was not satisfied within {maxInstructions} instructions.");
@@ -401,12 +491,20 @@ public class AvrTestSimulation
     /// </summary>
     public AvrTestSimulation RunToBreak(int maxInstructions = 100_000)
     {
-        for (var i = 0; i < maxInstructions; i++)
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
         {
-            var pc = Runner.Cpu.Pc;
-            if (Runner.Cpu.ProgramMemory[(int)pc] == BreakOpcode)
-                return this;
-            if (!_counting) Step(); else StepCounted();
+            for (var i = 0; i < maxInstructions; i++)
+            {
+                var pc = Runner.Cpu.Pc;
+                if (Runner.Cpu.ProgramMemory[(int)pc] == BreakOpcode)
+                    return this;
+                if (!_counting) Step(); else StepCounted();
+            }
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
         }
         throw new TimeoutException(
             $"RunToBreak: BREAK instruction not reached within {maxInstructions} instructions.");
@@ -449,11 +547,21 @@ public class AvrTestSimulation
         Func<AvrTestSimulation, bool> predicate,
         double maxMs = 1000)
     {
-        var deadline = (long)Runner.Cpu.Cycles + (long)(maxMs / 1000.0 * Runner.Speed);
-        while ((long)Runner.Cpu.Cycles < deadline)
+        _runTarget = (long)Runner.Cpu.Cycles + (long)(maxMs / 1000.0 * Runner.Speed);
+        if (_runTarget > 0) Runner.Cpu.SleepLimit = (ulong)_runTarget;
+        try
         {
+            while ((long)Runner.Cpu.Cycles < _runTarget)
+            {
+                if (predicate(this)) return this;
+                if (!_counting) Step(); else StepCounted();
+            }
+            // The last step can pass a whole sleep: what it made true counts
             if (predicate(this)) return this;
-            if (!_counting) Step(); else StepCounted();
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
         }
         throw new TimeoutException(
             $"RunUntilMs: predicate was not satisfied within {maxMs} ms of simulated time " +
@@ -614,6 +722,7 @@ public class AvrTestSimulation
     public AvrTestSimulation RunCyclesProfiled(long cycles, ProfilingDecoder decoder)
     {
         var target = (long)Runner.Cpu.Cycles + cycles;
+        if (target > 0) Runner.Cpu.SleepLimit = (ulong)target;
         while ((long)Runner.Cpu.Cycles < target)
             StepProfiling(decoder);
         return this;
@@ -621,13 +730,27 @@ public class AvrTestSimulation
 
     /// <summary>Runs <paramref name="ms"/> simulated milliseconds through the profiling slow path.</summary>
     public AvrTestSimulation RunMillisecondsProfiled(double ms, ProfilingDecoder decoder)
-        => RunCyclesProfiled((long)(ms / 1000.0 * Runner.Speed), decoder);
+    {
+        _runTarget = (long)Runner.Cpu.Cycles + (long)(ms / 1000.0 * Runner.Speed);
+        if (_runTarget > 0) Runner.Cpu.SleepLimit = (ulong)_runTarget;
+        while ((long)Runner.Cpu.Cycles < _runTarget)
+            StepProfiling(decoder);
+        return this;
+    }
 
     /// <summary>Runs exactly <paramref name="count"/> instructions through the profiling slow path.</summary>
     public AvrTestSimulation RunInstructionsProfiled(int count, ProfilingDecoder decoder)
     {
-        for (var i = 0; i < count; i++)
-            StepProfiling(decoder);
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
+        {
+            for (var i = 0; i < count; i++)
+                StepProfiling(decoder);
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
+        }
         return this;
     }
 
@@ -640,10 +763,18 @@ public class AvrTestSimulation
         ProfilingDecoder decoder,
         int maxInstructions = 100_000)
     {
-        for (var i = 0; i < maxInstructions; i++)
+        Runner.Cpu.SleepLimit = NoSleepLimit;
+        try
         {
-            if (predicate(this)) return this;
-            StepProfiling(decoder);
+            for (var i = 0; i < maxInstructions; i++)
+            {
+                if (predicate(this)) return this;
+                StepProfiling(decoder);
+            }
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
         }
         throw new TimeoutException(
             $"RunUntilProfiled: predicate was not satisfied within {maxInstructions} instructions.");

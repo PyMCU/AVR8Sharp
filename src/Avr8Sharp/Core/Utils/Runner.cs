@@ -6,9 +6,9 @@ namespace AVR8Sharp.Core.Utils;
 
 public enum DecoderType { Switch, Lut, NativeLut }
 
-public class AvrRunner(byte[] program, int sramBytes)
+public class AvrRunner(byte[] program, int sramBytes, int ramStart = -1)
 {
-	public readonly Cpu Cpu = new(program, sramBytes);
+	public readonly Cpu Cpu = new(program, sramBytes, ramStart);
 	private int _workUnitCycles = 500000;
 	
 	public uint Speed { get; private set; } = 16_000_000U;
@@ -43,14 +43,27 @@ public class AvrRunner(byte[] program, int sramBytes)
 		Cpu.LoadProgram (program);
 	}
 	
+	/// <summary>A flash image of <paramref name="size"/> bytes as a chip erase leaves it: every byte 0xFF.</summary>
+	public static byte[] ErasedFlash (int size)
+	{
+		var flash = new byte[size];
+		Array.Fill (flash, (byte)0xFF);
+		return flash;
+	}
+
 	/// <summary>
 	/// Loads an Intel HEX image into flash (data, extended segment/linear address and EOF
 	/// records). Lenient: malformed lines are skipped, bytes beyond the flash are dropped and
 	/// checksums are not enforced. Use <see cref="TryLoadHex"/> to find out whether the image was clean.
 	/// </summary>
-	public void LoadHex (string source)
+	/// <param name="erase">
+	/// True, the default, erases the chip first, as a programmer does: what the image does not name reads
+	/// 0xFF. False writes the image over what flash holds, which is how a bootloader is put beside a sketch.
+	/// </param>
+	public void LoadHex (string source, bool erase = true)
 	{
-		var target = new byte[Cpu.ProgBytes.Length];
+		Cpu.SelfProgramming?.HostWritesFlash ();
+		var target = erase ? ErasedFlash (Cpu.ProgBytes.Length) : Cpu.ProgBytes.ToArray ();
 		IntelHex.Parse (source, target, strict: false);
 		Cpu.LoadProgram (target);
 	}
@@ -61,9 +74,10 @@ public class AvrRunner(byte[] program, int sramBytes)
 	/// malformed, a checksum fails or the image reaches past the end of flash; the reasons are in
 	/// <paramref name="info"/>.
 	/// </summary>
-	public bool TryLoadHex (string hex, out HexInfo info)
+	public bool TryLoadHex (string hex, out HexInfo info, bool erase = true)
 	{
-		var target = new byte[Cpu.ProgBytes.Length];
+		Cpu.SelfProgramming?.HostWritesFlash ();
+		var target = erase ? ErasedFlash (Cpu.ProgBytes.Length) : Cpu.ProgBytes.ToArray ();
 		info = IntelHex.Parse (hex, target);
 		if (info.Errors.Count > 0) return false;
 		Cpu.LoadProgram (target);
@@ -127,6 +141,7 @@ public class AvrRunner(byte[] program, int sramBytes)
 	private void RunLoop<TDecoder> (ref TDecoder decoder, ulong target) where TDecoder : struct, IInstructionDecoder
 	{
 		var cpu = Cpu;
+		cpu.SleepLimit = target;
 		while (cpu.Cycles < target) {
 			decoder.Decode (cpu);
 			cpu.Tick ();
@@ -153,6 +168,7 @@ public class AvrRunner(byte[] program, int sramBytes)
 		var cpu = Cpu;
 		if (cpu.Cycles != _runEnd) _runTarget = cpu.Cycles;
 		_runTarget += (ulong)_workUnitCycles;
+		cpu.SleepLimit = _runTarget;
 		while (cpu.Cycles < _runTarget)
 		{
 			decoder.Decode(cpu);

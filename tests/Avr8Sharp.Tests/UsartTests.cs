@@ -61,6 +61,17 @@ public class Usart : AvrTestBase
 		Assert.That (_usart.BaudRate, Is.EqualTo(115_200));
 	}
 	
+	[Test(Description = "BaudRate follows FrequencyHz, which a board updates when CLKPR divides the clock")]
+	public void BaudRateFollowsFrequency()
+	{
+		Cpu.WriteData (UBRR0L, 103);
+		Assert.That (_usart.BaudRate, Is.EqualTo(9_615));
+
+		_usart.FrequencyHz = 8_000_000;
+
+		Assert.That (_usart.BaudRate, Is.EqualTo(4_807));
+	}
+
 	[Test(Description = "Should correctly calculate the baudRate from UBRR in double-speed mode")]
 	public void BaudRateCalculationDoubleSpeed()
 	{
@@ -112,7 +123,12 @@ public class Usart : AvrTestBase
 		
 		Cpu.WriteData (UCSR0B, TXEN);
 		Cpu.WriteData (UDR0, 0x61);
-		
+		// "A clock is generated each time the counter reaches zero" (Internal Clock Generation): the byte moves to the shift
+	// register on the first tick of txclk, 16 x (UBRR + 1) cycles after the count started at reset
+		Assert.That (byteTransmitCount, Is.Zero);
+		Cpu.Cycles += 16;
+		Cpu.Tick ();
+
 		Assert.That (byteTransmitCount, Is.EqualTo(0x61));
 	}
 
@@ -357,6 +373,10 @@ public class Usart : AvrTestBase
 			Cpu.WriteData (UCSR0B, TXCIE | TXEN);
 			Cpu.WriteData (UDR0, 0x61);
 			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I-------
+			// "A clock is generated each time the counter reaches zero" (Internal Clock Generation): the byte moves to the shift
+		// register on the first tick of txclk, 16 x (UBRR + 1) cycles after the count started at reset
+			Cpu.Cycles = 999_999;
+			Cpu.Tick();
 			Cpu.Cycles = 1_000_000;
 			Cpu.Tick();
             Assert.Multiple(() =>
@@ -386,6 +406,10 @@ public class Usart : AvrTestBase
 			Cpu.WriteData (UCSR0B, UDRIE | TXEN);
 			Cpu.WriteData (UDR0, 0x61);
 			Cpu.Mmio.Data[SREG] = 0; // SREG: 0 (disable interrupts)
+			// "A clock is generated each time the counter reaches zero" (Internal Clock Generation): the byte moves to the shift
+		// register on the first tick of txclk, 16 x (UBRR + 1) cycles after the count started at reset
+			Cpu.Cycles = 999_999;
+			Cpu.Tick();
 			Cpu.Cycles = 1_000_000;
 			Cpu.Tick();
 			Assert.Multiple(() =>
@@ -409,15 +433,21 @@ public class Usart : AvrTestBase
 		protected override void SetupPeripherals()
 		{
 			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
-			_usart.OnByteTransmit = b => _sent.Add((b, Cpu.Cycles));
+			_usart.OnByteTransmit = b => _sent.Add((b, Cpu.Cycles - T0));
 			_sent.Clear();
 			Cpu.WriteData(UBRR0L, 103);
 			Cpu.WriteData(UCSR0B, TXEN);
+			Cpu.Cycles = T0;
 		}
+
+		// The tests start on the first tick of txclk after the UBRR0L write, where a byte written goes to the shift register
+		// at once ("The Transmitter divides the baud rate generator clock output by 2, 8 or 16", Internal Clock Generation);
+		// cycles are counted from there
+		const ulong T0 = 1664;
 
 		private void TickAt(ulong cycle)
 		{
-			Cpu.Cycles = cycle;
+			Cpu.Cycles = T0 + cycle;
 			Cpu.Tick();
 		}
 
@@ -509,12 +539,13 @@ public class Usart : AvrTestBase
 			Cpu.WriteData(UBRR0L, 103);
 			Cpu.WriteData(UCSR0B, TXEN);
 			Cpu.WriteData(UDR0, 0x43);
-			Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.EqualTo(UDRE), "the new byte went straight to the idle shift register");
+			Assert.That(Cpu.Mmio.Data[UCSR0A] & UDRE, Is.Zero, "the new byte waits for the first tick of txclk after the UBRR0L write");
 
-			TickAt(Frame / 2 + Frame);
+			TickAt(Frame / 2 + 1664);
+			TickAt(Frame / 2 + 1664 + Frame);
 			Assert.Multiple(() =>
 			{
-				Assert.That(_sent, Is.EqualTo(new[] { ((byte)0x41, 0UL), ((byte)0x43, Frame / 2) }), "the buffered byte is gone");
+				Assert.That(_sent, Is.EqualTo(new[] { ((byte)0x41, 0UL), ((byte)0x43, Frame / 2 + 1664) }), "the buffered byte is gone");
 				Assert.That(Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo(TXC), "the frame started after the reset ends on time");
 			});
 		}
@@ -672,31 +703,36 @@ public class Usart : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[UCSR0A] & FE, Is.EqualTo(0), "FE must clear after reading UDR");
 		}
 
-		[Test(Description = "Parity Error (UPE) is set for a frame with bad parity")]
+		[Test(Description = "Parity Error (UPE) is set for a frame with bad parity, with parity checking enabled (UPMn1 = 1)")]
 		public void ParityError()
 		{
+			Cpu.WriteData (UCSR0C, UPM1 | UCSZ0 | UCSZ1);
 			Cpu.WriteData (UCSR0B, RXEN);
 			_usart.WriteByte(0x42, immediate: true, parityError: true);
 
 			Assert.That (Cpu.Mmio.Data[UCSR0A] & UPE, Is.EqualTo(UPE), "UPE must be set");
 		}
 
-		[Test(Description = "Data OverRun (DOR): a byte arriving before UDR is read is lost and sets DOR")]
+		[Test(Description = "Data OverRun (DOR): with two frames in the buffer and one in the shift register, a new frame overwrites the shift register and DOR comes with the next frame read (datasheet, Receiver Error Flags)")]
 		public void DataOverRun()
 		{
 			Cpu.WriteData (UCSR0B, RXEN);
-			_usart.WriteByte(0x11, immediate: true); // first byte, RXC set
+			_usart.WriteByte(0x11, immediate: true);
+			_usart.WriteByte(0x22, immediate: true);
+			_usart.WriteByte(0x33, immediate: true); // waits in the shift register
 
-			var second = _usart.WriteByte(0x22, immediate: true); // overrun: not yet read
+			var fourth = _usart.WriteByte(0x44, immediate: true); // overrun: 0x33 is lost
 
 			Assert.Multiple(() =>
 			{
-				Assert.That (second, Is.False, "overrun byte must be rejected");
-				Assert.That (Cpu.Mmio.Data[UCSR0A] & DOR, Is.EqualTo(DOR), "DOR must be set");
+				Assert.That (fourth, Is.True, "the receiver takes the frame");
+				Assert.That (Cpu.Mmio.Data[UCSR0A] & DOR, Is.EqualTo(0), "the head frame came before the overrun");
 			});
 
-			// The first byte is preserved; the overrun byte was discarded.
-			Assert.That (Cpu.ReadData (UDR0), Is.EqualTo(0x11), "buffered byte must survive the overrun");
+			Assert.That (Cpu.ReadData (UDR0), Is.EqualTo(0x11));
+			Assert.That (Cpu.ReadData (UDR0), Is.EqualTo(0x22));
+			Assert.That (Cpu.Mmio.Data[UCSR0A] & DOR, Is.EqualTo(DOR), "DOR comes with the frame after the gap");
+			Assert.That (Cpu.ReadData (UDR0), Is.EqualTo(0x44));
 			Assert.That (Cpu.Mmio.Data[UCSR0A] & DOR, Is.EqualTo(0), "DOR clears after reading UDR");
 		}
 	}
@@ -711,21 +747,25 @@ public class Usart : AvrTestBase
 			_usart = new UsartPeripheral(Cpu, UsartPeripheral.Usart0Config, FREQ_16MHZ);
 		}
 
-		[Test(Description = "Should set the TXC bit after ~1.04mS when baud rate set to 9600")]
+		// The frame starts on the first tick of txclk, 1664 cycles after the UBRR0L write ("A clock is generated each time the
+		// counter reaches zero", Internal Clock Generation), and lasts 16,640 cycles
+		[Test(Description = "Should set the TXC bit one frame (~1.04 ms) after the first tick of txclk when baud rate set to 9600")]
 		public void TxComplete()
 		{
 			Cpu.WriteData (UCSR0B, TXEN);
 			Cpu.WriteData (UBRR0L, 103); // baud: 9600
 			Cpu.WriteData (UDR0, 0x48); // 'H'
-			Cpu.Cycles += 16_000; // 1ms
+			Cpu.Cycles += 18_303;
 			Cpu.Tick();
 			Assert.That ((Cpu.Mmio.Data[UCSR0A] & TXC), Is.EqualTo(0));
-			Cpu.Cycles += 800; // 0.05ms
+			Cpu.Cycles += 1;
 			Cpu.Tick();
 			Assert.That ((Cpu.Mmio.Data[UCSR0A] & TXC), Is.EqualTo(TXC));
 		}
 		
-		[Test(Description = "Should be ready to recieve the next byte after ~1.04ms when baudrate set to 9600")]
+		// "When the first stop bit is received ... the contents of the Shift Register will be moved into the receive buffer"
+		// (Receiving Frames with 5 to 8 Data Bits): at its third sample, (9 x 16 + 9) x 104 = 15,912 cycles
+		[Test(Description = "Should be ready to receive the next byte after ~0.99 ms when baudrate set to 9600: the first stop bit sampled")]
 		public void ReadyToReceive()
 		{
 			var rxCompleteCallback = 0;
@@ -734,7 +774,7 @@ public class Usart : AvrTestBase
 			Cpu.WriteData (UCSR0B, RXEN);
 			Cpu.WriteData (UBRR0L, 103); // baud: 9600
 			Assert.That (_usart.WriteByte(0x42), Is.True);
-			Cpu.Cycles += 16_000; // 1ms
+			Cpu.Cycles += 15_911;
 			Cpu.Tick();
             Assert.Multiple(() =>
             {
@@ -742,7 +782,7 @@ public class Usart : AvrTestBase
                 Assert.That(_usart.RxBusy, Is.True);
                 Assert.That(rxCompleteCallback, Is.EqualTo(0));
             });
-            Cpu.Cycles += 800; // 0.05ms
+            Cpu.Cycles += 1;
 			Cpu.Tick();
             Assert.Multiple(() =>
             {
@@ -842,9 +882,12 @@ public class Usart : AvrTestBase
 			byte? received = null;
 			_usart3.OnByteTransmit = b => received = b;
 
-			// Enable TX, then write a byte — OnByteTransmit fires immediately
+			// Enable TX, then write a byte: OnByteTransmit fires when it moves to the shift register, on the first tick of
+			// txclk ("A clock is generated each time the counter reaches zero", Internal Clock Generation)
 			Cpu.WriteData (UCSR3B, TXEN);
 			Cpu.WriteData (UDR3, 0x55);
+			Cpu.Cycles += 16;
+			Cpu.Tick ();
 
 			Assert.That (received, Is.EqualTo (0x55), "USART3 must invoke OnByteTransmit with the transmitted byte");
 		}
@@ -892,10 +935,15 @@ public class Usart : AvrTestBase
 		{
 			// Put every read-only bit up the way the hardware would: RXC and FE/UPE come with a
 			// bad frame, TXC and UDRE come from a completed transmission, DOR from an overrun.
+			Cpu.WriteData (UCSR0C, UPM1 | UCSZ_8BIT); // parity checking, which UPE needs
 			Cpu.WriteData (UCSR0B, RXEN | TXEN);
 			Cpu.Mmio.Data[UBRR0L] = 103; // 9600 @ 16 MHz
-			_usart.WriteByte (0x41, immediate: true, frameError: true, parityError: true);
-			_usart.WriteByte (0x42, immediate: true); // second frame with the first unread: DOR
+			_usart.WriteByte (0x40, immediate: true);
+			_usart.WriteByte (0x41, immediate: true);
+			_usart.WriteByte (0x42, immediate: true);
+			_usart.WriteByte (0x43, immediate: true, frameError: true, parityError: true); // overruns 0x42
+			Cpu.ReadData (UDR0);
+			Cpu.ReadData (UDR0); // 0x43 is at the head, with DOR
 			Cpu.Mmio.Data[UCSR0A] |= TXC | UDRE;
 
 			var before = Cpu.Mmio.Data[UCSR0A];

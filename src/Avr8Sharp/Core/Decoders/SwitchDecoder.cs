@@ -316,8 +316,8 @@ public struct SwitchDecoder : IInstructionDecoder
 
                         if (opcode == 0x9588)
                         {
-                            /* SLEEP — invoke OnSleep callback with SM2:SM1:SM0 bits from SMCR */
-                            cpu.RaiseSleep();
+                            /* SLEEP: stops the CPU when the sleep enable bit is set */
+                            cpu.Sleep();
                             break;
                         }
 
@@ -330,13 +330,15 @@ public struct SwitchDecoder : IInstructionDecoder
 
                         if (opcode == 0x95E8)
                         {
-                            /* SPM not implemented */
+                            /* SPM */
+                            Opcodes.SPM(cpu, opcode);
                             break;
                         }
 
                         if (opcode == 0x95F8)
                         {
-                            /* SPM_INC not implemented */
+                            /* SPM Z+ */
+                            Opcodes.SPM(cpu, opcode);
                             break;
                         }
 

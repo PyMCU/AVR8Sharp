@@ -72,7 +72,7 @@ public class TimerLazyScheduling
 		coverage.AssertEverythingWasReached ();
 	}
 
-	[Test (Description = "Timer0 in fast PWM at prescaler 64 fires one clock event per 256 counts, where it fired 256")]
+	[Test (Description = "Timer0 in fast PWM at prescaler 64 fires two clock events per 256 counts, where it fired 256")]
 	public void FastPwmFiresOneClockEventPerPeriod ()
 	{
 		const int periods = 10;
@@ -101,7 +101,8 @@ public class TimerLazyScheduling
 		Assert.Multiple (() => {
 			Assert.That (overflows, Is.EqualTo (new[] { periods, periods }), "overflows seen");
 			Assert.That (events[1], Is.EqualTo (periods * 256), "clock events with the per-clock schedule");
-			Assert.That (events[0], Is.EqualTo (periods), "clock events with the lazy schedule");
+			// The wrap to BOTTOM, and the matches on OCR0A = OCR0B = 0 on the clock that leaves BOTTOM
+			Assert.That (events[0], Is.EqualTo (2 * periods), "clock events with the lazy schedule");
 		});
 	}
 

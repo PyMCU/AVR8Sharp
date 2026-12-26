@@ -1,3 +1,4 @@
+using AVR8Sharp.Core.Utils;
 using AVR8Sharp.Core.Peripherals;
 using Avr8Sharp.TestKit.Probes;
 
@@ -7,15 +8,16 @@ namespace Avr8Sharp.TestKit.Boards;
 /// Pre-configured simulation for the <b>Arduino Uno</b> (ATmega328P).
 /// <para>
 /// All standard peripherals are created automatically:
-/// three GPIO ports (B, C, D), three timers (0, 1, 2), USART0, EEPROM, SPI, TWI, ADC and the watchdog.
+/// three GPIO ports (B, C, D), three timers (0, 1, 2), USART0, EEPROM, SPI, TWI, ADC, the analog
+/// comparator, the watchdog, the clock prescaler, the power reduction register and flash self-programming.
 /// Serial output is captured in <see cref="Serial"/>. SPI and TWI are wired to scripted slaves
 /// (<see cref="SpiBus"/>, <see cref="TwiBus"/>) so transfers always complete.
 /// </para>
 /// </summary>
 /// <example>
 /// <code>
-/// var uno = new ArduinoUnoSimulation()
-///     .WithHex(File.ReadAllText("sketch.hex"));
+/// var uno = new ArduinoUnoSimulation();
+/// uno.WithHex(File.ReadAllText("sketch.hex"));
 ///
 /// uno.RunMilliseconds(500);
 ///
@@ -74,6 +76,16 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
     /// <summary>Watchdog timer. It also owns MCUSR, which reads PORF (0x01) after construction.</summary>
     public WatchdogPeripheral Watchdog { get; }
 
+    /// <summary>Analog comparator (ACSR at 0x50): AIN0 is PD6, AIN1 is PD7. Set its input voltages on it.</summary>
+    public AnalogComparatorPeripheral Comparator { get; }
+
+    /// <summary>
+    /// Flash self-programming, fuses, lock bits and signature. BOOTRST starts unprogrammed; to run a
+    /// bootloader, load it beside the sketch (<c>WithHex(bootloader, erase: false)</c>), set
+    /// <c>HighFuse = 0xDE</c> and reset.
+    /// </summary>
+    public SelfProgrammingPeripheral SelfProgramming { get; }
+
     public ArduinoUnoSimulation() : base(Flash, Sram)
     {
         WithFrequency(Frequency);
@@ -83,6 +95,7 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
         // peripheral state.
         Cpu.StackLowLimit = 0x100;
         Cpu.RamStart = 0x100;
+        Cpu.OscillatorStartUpCycles = 16384;    // 16 MHz crystal, low fuse 0xFF: 16K CK from power-down
 
         AddGpio(GpioPort.PortBConfig, out var portB); PortB = portB;
         AddGpio(GpioPort.PortCConfig, out var portC); PortC = portC;
@@ -94,6 +107,7 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
 
         AddUsart(UsartPeripheral.Usart0Config, out var serial); Serial = serial;
 
+        AddClock(ClockPeripheral.ClockConfig, out var clock);
         AddEeprom(EepromPeripheral.EepromConfig, out var eeprom); Eeprom = eeprom;
 
         AddSpi(SpiPeripheral.SpiConfig, out var spi); Spi = spi;
@@ -107,5 +121,20 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
         AddAdc(AdcPeripheral.AdcConfig, out var adc); Adc = adc;
 
         AddWatchdog(WatchdogPeripheral.WatchdogConfig, out var watchdog); Watchdog = watchdog;
+
+        Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.Atmega328Config, adc, t1);
+        SelfProgramming = new SelfProgrammingPeripheral(Cpu, SelfProgrammingPeripheral.Atmega328PConfig, Frequency);
+        // PRR: PRADC, PRUSART0, PRSPI, PRTIM1, -, PRTIM0, PRTIM2, PRTWI
+        _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.MegaPrr,
+            adc.ClockGate, serial.Usart.ClockGate, spi.ClockGate, t1.ClockGate, null, t0.ClockGate, t2.ClockGate, twi.ClockGate);
+        clock.FrequencyChanged += hz =>
+        {
+            t2.ClockFrequency = hz;
+            SelfProgramming.FrequencyHz = hz;
+            serial.Usart.FrequencyHz = hz;
+            spi.FrequencyHz = hz;
+            twi.FrequencyHz = hz;
+        };
+        ReservedBits.Apply(Cpu.Mmio, ReservedBits.ATmega328P);
     }
 }

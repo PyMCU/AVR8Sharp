@@ -56,14 +56,21 @@ public class TimerAttiny : AvrTestBase
         _timer = new AttinyTimer1Peripheral(Cpu);
     }
 
-    private void Start(ulong atCycle = 1)
-    {
-        Cpu.Cycles = atCycle;
-        Cpu.Tick();
-    }
+    // Figure 12-2, "Timer/Counter 1 Synchronization Register Block Diagram": a write reaches the counter through the
+    // input synchronisation registers, two cycles later than its I/O register on CK and one on PCK, and TCNT1 and the
+    // flags come back through the output ones, a cycle late on CK. These tests count in the counter's time: Start
+    // waits for the set-up to reach the counter, RunTo looks at TCNT1, TIFR and the pins that much later.
+    private bool PckClock => (Cpu.Mmio.Data[0x47] & (1 << 2)) != 0;
+    private ulong InputSynchronisation => PckClock ? 1UL : 2UL;
+    private ulong OutputSynchronisation => PckClock ? 0UL : 1UL;
 
-    // Advances one cycle at a time, like the CPU loop does, so that no compare match is skipped.
-    private void RunTo(ulong cycle)
+    // A write made after Start has to reach the counter as well
+    private void PassInputSynchronisation() => Step(Cpu.Cycles + InputSynchronisation);
+
+    // An interrupt request is taken on the clock edge after the flag is readable
+    private void PassInterruptRequest() => Step(Cpu.Cycles + 1);
+
+    private void Step(ulong cycle)
     {
         while (Cpu.Cycles < cycle)
         {
@@ -71,6 +78,11 @@ public class TimerAttiny : AvrTestBase
             Cpu.Tick();
         }
     }
+
+    private void Start(ulong atCycle = 1) => Step(atCycle + InputSynchronisation);
+
+    // Advances one cycle at a time, like the CPU loop does, so that no compare match is skipped.
+    private void RunTo(ulong cycle) => Step(cycle + InputSynchronisation + OutputSynchronisation);
 
     // ── Ported from avr8js ────────────────────────────────────────────────────
 
@@ -112,14 +124,42 @@ public class TimerAttiny : AvrTestBase
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(1));
     }
 
-    [Test(Description = "Should set TOV1 when timer overflows past OCR1C")]
-    public void CtcSetsTov1()
+    [Test(Description = "CTC1 clears the counter at OCR1C; that is no overflow, so TOV1 stays clear")]
+    public void CtcClearIsNotAnOverflow()
     {
         Cpu.WriteData(OCR1C, 9);
-        Cpu.WriteData(TCNT1, 9);
+        // "A software write that sets TCNT1 and OCR1C to the same value does not generate a compare match": count to it
+        Cpu.WriteData(TCNT1, 8);
+        Cpu.WriteData(TCCR1, CTC1 | CS10);
+        Start(1);
+        RunTo(3);
+        Assert.Multiple(() =>
+        {
+            Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
+            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
+        });
+    }
+
+    [Test(Description = "CTC1 with OCR1C = 0xFF counts from 0xFF to 0: an overflow, TOV1 is set")]
+    public void CtcAtFullScaleSetsTov1()
+    {
+        Cpu.WriteData(OCR1C, 0xff);
+        Cpu.WriteData(TCNT1, 0xff);
         Cpu.WriteData(TCCR1, CTC1 | CS10);
         Start(1);
         RunTo(2);
+        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+    }
+
+    [Test(Description = "In PWM mode TOV1 is set at the compare match with OCR1C")]
+    public void PwmSetsTov1AtOcr1c()
+    {
+        Cpu.WriteData(OCR1C, 9);
+        // "A software write that sets TCNT1 and OCR1C to the same value does not generate a compare match": count to it
+        Cpu.WriteData(TCNT1, 8);
+        Cpu.WriteData(TCCR1, PWM1A | CS10);
+        Start(1);
+        RunTo(3);
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
@@ -162,13 +202,14 @@ public class TimerAttiny : AvrTestBase
         Cpu.Mmio.Data[SREG] = 0x80;
         Start(1);
         RunTo(3);
+        PassInterruptRequest();
         Assert.That(Cpu.Pc, Is.EqualTo(0x03));
     }
 
     [Test(Description = "Should overflow after a full period with prescaler 128")]
     public void FullPeriodPrescaler128()
     {
-        Cpu.WriteData(TCCR1, CTC1 | CS13);
+        Cpu.WriteData(TCCR1, PWM1A | CS13);
         Cpu.WriteData(OCR1C, 249);
         Cpu.WriteData(TIMSK, OCIE1A);
         Cpu.Mmio.Data[SREG] = 0x80;
@@ -184,13 +225,20 @@ public class TimerAttiny : AvrTestBase
     public void ClearTov1()
     {
         Cpu.WriteData(OCR1C, 9);
-        Cpu.WriteData(TCNT1, 9);
-        Cpu.WriteData(TCCR1, CTC1 | CS10);
+        // "A software write that sets TCNT1 and OCR1C to the same value does not generate a compare match": count to it
+        Cpu.WriteData(TCNT1, 8);
+        Cpu.WriteData(TCCR1, PWM1A | CS10);
         Start(1);
-        RunTo(2);
+        RunTo(3);
         Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
         Cpu.WriteData(TIFR, TOV1);
-        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
+        // "The read back values are delayed for the Timer/Counter1 (TCNT1) register and flags" (12.2): the clear reads
+        // back four cycles after the write, as a TCNT1 write does
+        var w = Cpu.Cycles;
+        Step(w + 3);
+        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1), "the clear on its way in W + 3");
+        Step(w + 4);
+        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero, "through in W + 4");
     }
 
     // ── Register layout and normal mode ───────────────────────────────────────
@@ -225,7 +273,7 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCCR1, CS10);
         Start(1);
         RunTo(2);
-        Cpu.Tick();
+        PassInterruptRequest();
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.Pc, Is.EqualTo(0x04));
@@ -266,10 +314,13 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCCR1, CS13); // /128
         Start(1);
         RunTo(100);
+        // Written three counter cycles after 100: the read a cycle late, the input synchronisation two more. The prescaler
+        // holds zero through the cycle the reset reaches it in, as a written counter holds its value ("A CPU write
+        // overrides (has priority over) all counter clear or count operations"): the tap goes over 128 clocks after
         Cpu.WriteData(GTCCR, PSR1);
-        RunTo(100 + 127);
+        RunTo(104 + 127);
         Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
-        RunTo(100 + 128);
+        RunTo(104 + 128);
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(1));
@@ -303,10 +354,11 @@ public class TimerAttiny : AvrTestBase
     {
         Cpu.WriteData(OCR1C, 9);
         Cpu.WriteData(OCR1A, 0);
-        Cpu.WriteData(TCNT1, 9);
+        // "A software write that sets TCNT1 and OCR1C to the same value does not generate a compare match": count to it
+        Cpu.WriteData(TCNT1, 8);
         Cpu.WriteData(TCCR1, CTC1 | CS10);
         Start(1);
-        RunTo(2);
+        RunTo(3);
         Cpu.Mmio.Data[TIFR] |= 1 << 1; // TOV0, owned by Timer0
         Cpu.WriteData(TIFR, TOV1);
         Assert.Multiple(() =>
@@ -342,7 +394,9 @@ public class TimerAttiny : AvrTestBase
     public void CompareMatchClearsPin()
     {
         Cpu.WriteData(DDRB, 1 << PB1);
-        Cpu.WriteData(PORTB, 1 << PB1);
+        // OC1A is low after a reset, whatever PORTB1 is: set it with a forced match first
+        Cpu.WriteData(TCCR1, COM1A1 | COM1A0);
+        Cpu.WriteData(GTCCR, FOC1A);
         Cpu.WriteData(OCR1A, 5);
         Cpu.WriteData(TCCR1, COM1A1 | CS10);
         Start(1);
@@ -389,6 +443,7 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(DDRB, 1 << PB1);
         Cpu.WriteData(TCCR1, COM1A1 | COM1A0 | CS10); // set on match
         Cpu.WriteData(GTCCR, FOC1A);
+        PassInputSynchronisation();
         Assert.Multiple(() =>
         {
             Assert.That(_portB.GetPinState(PB1), Is.EqualTo(PinState.High));
@@ -486,11 +541,14 @@ public class TimerAttiny : AvrTestBase
         Assert.That(_portB.GetPinState(PB4), Is.EqualTo(PinState.Low));
     }
 
-    [Test(Description = "A TCNT1 write on a stopped timer is visible when it is read back")]
+    [Test(Description = "A TCNT1 write on a stopped timer is read back three clocks later, the round trip of Figure 12-2")]
     public void TcntWrite()
     {
+        // Written in cycle 0: in the counter from 3, and an IN in 4 sees it (OUT, three one-cycle instructions, IN)
         Cpu.WriteData(TCNT1, 77);
-        Cpu.Tick();
-        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(77));
+        Step(3);
+        Assert.That(Cpu.ReadData(TCNT1), Is.Zero, "cycle 3");
+        Step(4);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(77), "cycle 4");
     }
 }

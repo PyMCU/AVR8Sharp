@@ -72,22 +72,29 @@ public class FlashCoherence
 		});
 	}
 
-	[Test]
-	public void LpmPastTheEndOfFlashThrows ()
+	[Test (Description = "\"Z15: always ignored\" (ATmega328P): the address has as many bits as the flash, so LPM past its end reads from the start again")]
+	public void LpmPastTheEndOfFlashWraps ()
 	{
 		var cpu = new AvrCpu (new ushort[0x400]); // 2 KB: Z can point past the end
 		cpu.SetProgramWord (0, Lpm);
-		cpu.Mmio.Data[30] = 0x00;
-		cpu.Mmio.Data[31] = 0x08;
-		Assert.Throws<IndexOutOfRangeException> (() => new LutDecoder ().Decode (cpu));
+		cpu.SetProgramWord (1, 0xBEEF);
+		cpu.Mmio.Data[30] = 0x02;
+		cpu.Mmio.Data[31] = 0x08;   // Z = 0x0802, which is byte 2
+
+		new LutDecoder ().Decode (cpu);
+
+		Assert.That (cpu.Mmio.Data[0], Is.EqualTo (0xEF));
 	}
 
-	[Test]
-	public void ElpmPastTheEndOfFlashThrows ()
+	[Test (Description = "ELPM past the end of flash wraps the same way")]
+	public void ElpmPastTheEndOfFlashWraps ()
 	{
 		var cpu = new AvrCpu (new ushort[0x10000]); // 128 KB: RAMPZ = 2 points past the end
 		cpu.SetProgramWord (0, Elpm);
-		cpu.Mmio.Data[0x5b] = 2;
-		Assert.Throws<IndexOutOfRangeException> (() => new LutDecoder ().Decode (cpu));
+		cpu.Mmio.Data[0x5b] = 2;    // RAMPZ:Z = 0x20000, which is byte 0
+
+		new LutDecoder ().Decode (cpu);
+
+		Assert.That (cpu.Mmio.Data[0], Is.EqualTo (Elpm & 0xff));
 	}
 }

@@ -48,8 +48,14 @@ public class ResetPinEdges
 		});
 
 		// The port still sees edges after the reset: ICES1 = 0 selects the falling one
+		// A pulse of one cycle: the pin is "sampled once every system clock cycle", so it must last until a sample
 		portD.SetPinValue (4, true);
+		cpu.Cycles += 1;
+		cpu.Tick ();
 		portD.SetPinValue (4, false);
+		// ICP1 is "sampled using the same technique as for the T1 pin": three cycles to the capture
+		cpu.Cycles += 3;
+		cpu.Tick ();
 		Assert.That (cpu.Mmio.Data[TIFR1] & 0x20, Is.EqualTo (0x20), "ICF1 on a falling edge after the reset");
 	}
 

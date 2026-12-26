@@ -26,6 +26,9 @@ public unsafe class MmioController
     // memory, so ReadData/WriteData skip the hook tables for them.
     private int _hookLimit;
 
+    // SREG has a hook from the start, so the limit is never below the end of the I/O registers
+    internal int HookLimit => _hookLimit;
+
     public MmioController(int memorySize)
     {
         Data = GC.AllocateArray<byte>(memorySize, pinned: true);
@@ -54,6 +57,45 @@ public unsafe class MmioController
         chain.Count++;
     }
 
+    /// <summary>
+    /// Declares which bits of the I/O register at <paramref name="address"/> exist. The others read as zero
+    /// and ignore writes, whoever handles the register: every write is masked before its hooks see it.
+    /// The stored byte is masked at once.
+    /// </summary>
+    public void SetImplementedBits(ushort address, byte bits)
+    {
+        EnsureHookCapacity(address);
+        _writeHookChains[address].Absent = (byte)~bits;
+        UpdateReserved(address);
+    }
+
+    /// <summary>
+    /// Declares the bits of the register at <paramref name="address"/> that the fuses take from it for now (a port pin
+    /// that is the RESET or a clock pin): they read as zero and ignore writes as the bits it does not have do, on top
+    /// of <see cref="SetImplementedBits"/>, whichever is called first. 0 gives them back.
+    /// </summary>
+    public void SetTakenBits(ushort address, byte bits)
+    {
+        EnsureHookCapacity(address);
+        _writeHookChains[address].Taken = bits;
+        UpdateReserved(address);
+    }
+
+    /// <summary>The bits of the register at <paramref name="address"/> that exist and are not taken.</summary>
+    public byte ImplementedBits(ushort address) =>
+        address < _writeHookChains.Length ? (byte)~_writeHookChains[address].Reserved : (byte)0xff;
+
+    /// <summary>Raised with the address whose implemented or taken bits changed.</summary>
+    public event Action<ushort>? ImplementedBitsChanged;
+
+    private void UpdateReserved(ushort address)
+    {
+        ref var chain = ref _writeHookChains[address];
+        chain.Reserved = (byte)(chain.Absent | chain.Taken);
+        if (address < Data.Length) Data[address] &= (byte)~chain.Reserved;
+        ImplementedBitsChanged?.Invoke(address);
+    }
+
     // Raises _hookLimit to cover address, growing both tables first when it lies beyond them.
     private void EnsureHookCapacity(ushort address)
     {
@@ -75,6 +117,14 @@ public unsafe class MmioController
         return hook == null ? Data[address] : hook(address);
     }
 
+    // For an address below HookLimit. Not what ReadData calls for one: nested there, it made every read slower.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal byte ReadHooked(ushort address)
+    {
+        var hook = _readHooks[address];
+        return hook == null ? Data[address] : hook(address);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void WriteData(ushort address, byte value, byte mask = 0xff)
     {
@@ -86,11 +136,16 @@ public unsafe class MmioController
         WriteHooked(address, value, mask);
     }
 
+    // For an address below HookLimit
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void WriteHooked(ushort address, byte value, byte mask)
+    internal void WriteHooked(ushort address, byte value, byte mask)
     {
         ref var chain = ref _writeHookChains[address];
-        var oldValue = Data[address];
+        // Bits the register does not have: neither the hooks nor the store below see them
+        value = (byte)(value & ~chain.Reserved);
+        // A hooked address beyond Data (external memory) has no old value; if no hook takes the write, the store below throws
+        var data = Data;
+        var oldValue = (uint)address < (uint)data.Length ? data[address] : (byte)0;
 
         if (chain.Count > 0)
         {
@@ -119,10 +174,16 @@ public unsafe class MmioController
 }
 
 /// <summary>
-/// Holds up to 4 write hooks for a single MMIO address without heap-allocating closures.
+/// Holds up to 4 write hooks for a single MMIO address without heap-allocating closures,
+/// and the bits the register does not have.
 /// </summary>
 internal struct WriteHookChain
 {
     public Func<byte, byte, ushort, byte, bool>? H0, H1, H2, H3;
     public int Count;
+    // Kept here, beside the hooks, so a write loads it from a line it touches anyway: Absent | Taken
+    public byte Reserved;
+    // The bits the register does not have, and those the fuses take for now
+    public byte Absent;
+    public byte Taken;
 }

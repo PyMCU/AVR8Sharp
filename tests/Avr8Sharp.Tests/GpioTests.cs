@@ -371,6 +371,7 @@ public class Gpio : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0));
 
 			Cpu.WriteData (PORTB, 1 << PB4);
+			PassCycles (HostWriteToPcif);
 			Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (1 << PCIE0));
 		}
 	}
@@ -576,6 +577,7 @@ public class Gpio : AvrTestBase
 			Cpu.WriteData (PCMSK0, 1 << PCINT3);
 			
 			portB.SetPinValue (PB3, true);
+			PassCycles (HostLevelToPcif);
 			Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (1 << PCIE0));
 			
 			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I------- (enable interrupts)
@@ -583,7 +585,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_PCINT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo(4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo(HostLevelToPcif + 4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
 				Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0));
 			});
 		}
@@ -597,6 +599,7 @@ public class Gpio : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0));
 			
 			portB.SetPinValue (PB3, false);
+			PassCycles (HostLevelToPcif);
 			Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (1 << PCIE0));
 			
 			Cpu.Mmio.Data[SREG] = 0x80; // SREG: I------- (enable interrupts)
@@ -604,7 +607,7 @@ public class Gpio : AvrTestBase
 			
 			Assert.Multiple (() => {
 				Assert.That (Cpu.Pc, Is.EqualTo (PC_INT_PCINT0));
-				Assert.That (Cpu.Cycles, Is.EqualTo(4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
+				Assert.That (Cpu.Cycles, Is.EqualTo(HostLevelToPcif + 4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
 				Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0));
 			});
 		}
@@ -616,6 +619,7 @@ public class Gpio : AvrTestBase
 			Cpu.WriteData (PCMSK0, 1 << PCINT3);
 
 			portB.SetPinValue (PB3, true);
+			PassCycles (HostLevelToPcif);
 			Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (1 << PCIE0));
 
 			Cpu.WriteData (PCIFR, 1 << PCIE0);
@@ -672,6 +676,7 @@ public class Gpio : AvrTestBase
 			// Trigger a Port C pin change to arm the PCINT1 interrupt
 			Cpu.WriteData (PCMSK1, 0x01); // PCINT8
 			portC.SetPinValue (0, true);
+			PassCycles (HostLevelToPcif);
 			Assert.That (Cpu.Mmio.Data[PCIFR] & 0x02, Is.EqualTo(0x02), "PCINT1 should be pending");
 
 			// Write PCMSK0 (Port B mask) — must not affect PCINT1

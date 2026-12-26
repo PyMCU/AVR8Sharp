@@ -61,6 +61,116 @@ public class ATtiny85PeripheralTests
         Assert.DoesNotThrow(() => tiny.RunToBreak());
     }
 
+    [Test(Description = "\"Writing the TSM bit to one activates the Timer/Counter Synchronization Mode. In this mode, the value that is written to the PSR0 bit is kept ... This ensures that the Timer/Counter0 is halted\"")]
+    public void Timer0_TsmWithPsr0_HoldsTheCounter_AndTimer1KeepsItsGtccrBits()
+    {
+        const int GTCCR = 0x4C, TCCR0B = 0x53, TCNT0 = 0x52;
+        const int TSM = 0x80, PWM1B = 0x40, COM1B1 = 0x20, PSR0 = 0x01;
+        var tiny = new ATtiny85Simulation();
+        tiny.WithAsm("loop: rjmp loop");
+        tiny.Cpu.WriteData(GTCCR, TSM | PSR0 | PWM1B | COM1B1);
+        tiny.Cpu.WriteData(TCCR0B, 0x02);   // clk/8
+
+        tiny.RunCycles(400);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Cpu.ReadData(TCNT0), Is.Zero, "halted while TSM keeps the prescaler in reset");
+            Assert.That(tiny.Cpu.ReadData(GTCCR), Is.EqualTo(TSM | PSR0 | PWM1B | COM1B1));
+        });
+
+        tiny.Cpu.WriteData(GTCCR, PWM1B | COM1B1);   // TSM cleared: PSR0 clears with it and the timer starts
+        tiny.RunCycles(400);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Cpu.ReadData(TCNT0), Is.EqualTo(50));
+            Assert.That(tiny.Cpu.ReadData(GTCCR), Is.EqualTo(PWM1B | COM1B1), "Timer/Counter1's bits are as written");
+        });
+    }
+
+    [Test(Description = "Asleep in power-down, an edge on INT0 is not seen, but the pin change interrupt of the same pin (PB2) is: it is how these chips are woken by an edge")]
+    public void PinChange_WakesFromPowerDown_WithInt0SetToAnEdge()
+    {
+        var tiny = new ATtiny85Simulation();
+        tiny.WithAsm(@"
+            rjmp main
+        .org 0x04               ; PCINT0, vector 2
+            inc  r21
+            reti
+        main:
+            ldi  r16, 0x32
+            out  0x35, r16      ; MCUCR: SE, power-down, INT0 on the falling edge
+            ldi  r16, 0x04
+            out  0x15, r16      ; PCMSK: PCINT2
+            ldi  r16, 0x20
+            out  0x3B, r16      ; GIMSK: PCIE
+            sei
+        loop:
+            sleep
+            rjmp loop
+        ");
+        tiny.PortB.SetPinValue(2, true);
+        tiny.RunCycles(200);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
+
+        tiny.PortB.SetPinValue(2, false);
+        tiny.RunCycles(200);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Data[21], Is.EqualTo(1), "woken by the pin change");
+            Assert.That(tiny.Data[0x5A] & 0x40, Is.Zero, "INTF0: the edge itself was not seen");
+        });
+    }
+
+    // Three-wire mode clocked from USCK: the host shifts a byte in while the chip sleeps
+    [TestCase(0x20, true, true, TestName = "The USI counter overflow wakes the chip from idle")]
+    // ADC noise reduction "halts clkI/O" (7.1.2) and the USI's clock with it: "In all other sleep modes, the clock is already
+    // stopped" with "The current state of the peripheral is frozen" (7.3): the edges are not counted at all
+    [TestCase(0x28, false, false, TestName = "The USI counter overflow does not wake the chip from ADC noise reduction")]
+    // Table 10-5, PB2: "DIEOE = PCINT2 • PCIE + ADC1D + USISIE": with USISIE clear the clock pin is clamped in power-down
+    // (10.2.5), so the counter does not see the host's edges at all
+    [TestCase(0x30, false, false, TestName = "The USI counter overflow does not wake the chip from power-down")]
+    public void Usi_OverflowWakesFromIdleOnly(int mcucr, bool wakes, bool counted)
+    {
+        const int USISR = 0x2E, USIOIF = 0x40, R21 = 21;
+        var tiny = new ATtiny85Simulation();
+        tiny.WithAsm($@"
+            rjmp main
+        .org 0x1C               ; USI overflow, vector 14
+            rjmp isr
+        isr:
+            inc  r21
+            ldi  r17, 0x40
+            out  0x0E, r17      ; USISR: write a one to USIOIF
+            reti
+        main:
+            ldi  r16, {mcucr}
+            out  0x35, r16      ; MCUCR: SE and the mode
+            ldi  r16, 0x58
+            out  0x0D, r16      ; USICR: USIOIE, three-wire, external clock
+            sei
+        loop:
+            sleep
+            rjmp loop
+        ");
+        tiny.RunCycles(200);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
+
+        for (var edge = 0; edge < 16; edge++)
+        {
+            tiny.PortB.SetPinValue(2, edge % 2 == 0);
+            tiny.RunCycles(50);
+        }
+        tiny.RunCycles(200);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Data[R21], Is.EqualTo(wakes ? 1 : 0));
+            Assert.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(wakes || !counted ? 0 : USIOIF),
+                wakes ? "served" : counted ? "set, and waiting for another wake-up" : "the USI's clock stopped (and USCK clamped in power-down): nothing counted");
+        });
+    }
+
     [Test]
     public void Timer1_TccrWrite_DoesNotFreezePb1High()
     {
@@ -84,14 +194,14 @@ public class ATtiny85PeripheralTests
     }
 
     [Test]
-    public void Timer1_CtcMode_SetsTov1AtOcr1cAndNotTheTimer0Bit()
+    public void Timer1_PwmMode_SetsTov1AtOcr1cAndNotTheTimer0Bit()
     {
         var tiny = new ATtiny85Simulation();
         tiny.WithAsm(@"
             ldi  r16, 99
             out  0x2D, r16       ; OCR1C = 99
-            ldi  r16, 0x81
-            out  0x30, r16       ; TCCR1 = CTC1 | CS10
+            ldi  r16, 0x41
+            out  0x30, r16       ; TCCR1 = PWM1A | CS10
             done: rjmp done
         ");
 
@@ -134,9 +244,13 @@ public class ATtiny85PeripheralTests
         ");
 
         tiny.RunToBreak();
+        // A level held at least a cycle: "pulses that last longer than one clock period will generate an interrupt"
         tiny.PortB.SetPinValue(2, true);
+        tiny.RunCycles(2);
         Assert.That(tiny.Data[GIFR] & 0x40, Is.Zero);
         tiny.PortB.SetPinValue(2, false);
+        // "The value on the INT0 pin is sampled before detecting edges": the edge is seen from the cycle PINB shows it
+        tiny.RunCycles(2);
 
         Assert.That(tiny.Data[GIFR] & 0x40, Is.EqualTo(0x40));
     }

@@ -4,8 +4,8 @@ namespace AVR8Sharp.Core;
 /// The AVR core variant a <see cref="Cpu"/> models. The instruction set differs per
 /// variant (AVR Instruction Set Manual, DS40002198, Appendix A), and so does the cycle
 /// cost of some instructions. The emulator uses it to refuse opcodes the modelled part
-/// does not have instead of executing them silently, and to charge the right cycles
-/// where the variants disagree.
+/// does not have instead of executing them silently. The cycle costs are those of the
+/// classic core whatever the variant: the timings of the XMEGA core are not modelled.
 /// </summary>
 public enum AvrCore
 {

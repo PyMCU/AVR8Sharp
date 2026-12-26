@@ -28,8 +28,12 @@ public class BlinkTests
     }
 
     // Fresh simulation per test — no state leaks between tests
-    private ArduinoUnoSimulation Sim() =>
-        new ArduinoUnoSimulation().WithHex(_hex);
+    private ArduinoUnoSimulation Sim()
+    {
+        var uno = new ArduinoUnoSimulation();
+        uno.WithHex(_hex);
+        return uno;
+    }
 
     [Test]
     public void Led_IsHighAfterSetup()
@@ -74,7 +78,7 @@ public static class FirmwareCache
     private static readonly SemaphoreSlim Gate =
         new(Math.Clamp(Environment.ProcessorCount, 2, 8));
 
-    /// <summary>Compiles a sketch and returns the path to the produced .hex file.</summary>
+    /// <summary>Compiles a sketch and returns the content of the produced .hex file.</summary>
     public static string GetHex(string sketchDir, string fqbn = "arduino:avr:uno")
     {
         var key = $"{fqbn}:{sketchDir}";
@@ -162,7 +166,7 @@ public void Led_TogglesOverTime()
     for (int i = 0; i < 120 && !(sawHigh && sawLow); i++)
     {
         uno.RunMilliseconds(20);
-        if (uno.PortB.GetPinState(5)) sawHigh = true;
+        if (uno.PortB.GetPinState(5) == PinState.High) sawHigh = true;
         else sawLow = true;
     }
 
@@ -192,7 +196,7 @@ public void Echo_Returns_Same_Byte()
     var bytesBefore = uno.Serial.ByteCount;
 
     // Inject 'A' into the RX buffer
-    uno.Serial.Usart.WriteByte(0x41);
+    uno.Serial.InjectByte(0x41);
 
     // Wait for the echo — firmware must transmit at least one more byte
     uno.RunUntilMs(_ => uno.Serial.ByteCount > bytesBefore, maxMs: 1000);
