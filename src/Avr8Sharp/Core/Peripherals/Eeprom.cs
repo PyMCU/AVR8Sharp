@@ -90,6 +90,7 @@ public class EepromPeripheral
             // "SPM/EEPROM Ready" is a wake-up source of idle and ADC noise reduction only (Sleep Modes)
             WakesFromIdleAndAdcOnly = true
         };
+        cpu._eeprom = this;
         cpu.OnPeripheralReset += Reset;
         _completeWriteAction = () =>
         {
@@ -113,7 +114,8 @@ public class EepromPeripheral
             // "While EEPE is set, any write to EEPMn will be ignored"
             var kept = cpu.Cycles < _writeCompleteCycles ? EEPM0 | EEPM1 : 0;
             cpu.Mmio.Data[_config.EECR] = (byte)((cpu.Mmio.Data[_config.EECR] & ~(EECR_WRITE_MASK & ~kept)) | (eecr & EECR_WRITE_MASK & ~kept) | keepEepe);
-            cpu.UpdateInterruptEnable(_eer, eecr);
+            // A page operation holds the request back on the chips where it does (see SelfProgrammingStarted)
+            if ((eecr & EERIE) == 0 || cpu._selfProgramming?.HoldsEepromReady != true) cpu.UpdateInterruptEnable(_eer, eecr);
 
             if ((eecr & EEMPE) != 0)
             {
@@ -217,6 +219,15 @@ public class EepromPeripheral
 
         _cpu.SetInterruptFlag(_eer);
     }
+
+    /// <summary>
+    /// "The interrupt will not be generated during EEPROM write or SPM" (ATmega328P, EERIE; on the ATtinies it comes
+    /// "when Non-volatile memory is ready for programming"): a page operation takes the EE READY request back.
+    /// </summary>
+    internal void SelfProgrammingStarted() => _cpu.ClearInterrupt(_eer, false);
+
+    /// <summary>The page operation is over: the request is back if EEPE is clear and EERIE set.</summary>
+    internal void SelfProgrammingEnded() => _cpu.UpdateInterruptEnable(_eer, _cpu.Mmio.Data[_config.EECR]);
 
     private void CompletePendingWrite()
     {

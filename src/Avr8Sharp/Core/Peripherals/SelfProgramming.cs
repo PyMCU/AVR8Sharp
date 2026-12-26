@@ -303,6 +303,8 @@ public class SelfProgrammingPeripheral
         Osccal = 0x66,
         // "If the EEPROM is written in the middle of an SPM Page Load operation, all data loaded is still buffered"
         EepromWriteClearsBuffer = false,
+        // EERIE: "The EEPROM Ready interrupt generates a constant interrupt when EEPE is cleared", with no exception for SPM
+        EepromReadyWaitsForSpm = false,
         // "The SIGRD and SPMEN bits will auto-clear ... if no LPM instruction is executed within three CPU cycles"
         SignatureReadCycles = 3,
     };
@@ -541,6 +543,9 @@ public class SelfProgrammingPeripheral
 
     /// <summary>True while a page erase, page write or lock bit write is in progress.</summary>
     public bool Busy => _busy;
+
+    // A page operation is in progress on a chip whose EE READY interrupt waits for it
+    internal bool HoldsEepromReady => _busy && _config.EepromReadyWaitsForSpm;
 
     // Word address where the NRWW section starts: it is the largest boot section
     private uint NrwwStart => _cpu._flashWords - (uint)_config.BootSizeWords![0];
@@ -920,6 +925,7 @@ public class SelfProgrammingPeripheral
     private void Start(byte command, uint page)
     {
         _busy = true;
+        if (_config.EepromReadyWaitsForSpm) _cpu._eeprom?.SelfProgrammingStarted();
         _busyCommand = command;
         _busyPage = page;
         // "The calibrated RC Oscillator is used to time Flash accesses": the operation lasts longer as OSCCAL slows it
@@ -980,6 +986,7 @@ public class SelfProgrammingPeripheral
     {
         if (!_busy) return;
         _busy = false;
+        if (_config.EepromReadyWaitsForSpm) _cpu._eeprom?.SelfProgrammingEnded();
         // Ended early (a reset, a host that writes the flash): its own event must not end the next operation
         _cpu.CancelClockEvent(_completeEvent);
         var flash = _rwwBlocked && _busyPage < NrwwStart ? _rwwShadow! : _cpu.ProgramMemory;
@@ -1149,6 +1156,13 @@ public class SelfProgrammingConfig
     /// where "all data loaded is still buffered". True by default.
     /// </summary>
     public bool EepromWriteClearsBuffer { get; set; } = true;
+    /// <summary>
+    /// The EE READY interrupt waits for a page operation (erase, write or lock bit write) to end: "The interrupt will
+    /// not be generated during EEPROM write or SPM" (ATmega328P, EERIE), "when Non-volatile memory is ready for
+    /// programming" (ATtinies). False on the ATmega2560, whose EERIE says only "The EEPROM Ready interrupt generates a
+    /// constant interrupt when EEPE is cleared". True by default.
+    /// </summary>
+    public bool EepromReadyWaitsForSpm { get; set; } = true;
     /// <summary>
     /// The cycles SIGRD (RSIG on the ATtinies) and SPMEN stay set when no LPM reads the signature row: three where
     /// the datasheet says so (ATmega328P, ATmega2560, ATtiny24/44/84), else four, the SPMEN rule ("The SPMEN bit

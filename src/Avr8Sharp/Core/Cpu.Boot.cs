@@ -14,6 +14,8 @@ public partial class Cpu
 	// The clock and watchdog mounted on this CPU, which the CKDIV8 and WDTON fuses of _selfProgramming drive.
 	internal ClockPeripheral? _clock;
 	internal WatchdogPeripheral? _watchdog;
+	// The EEPROM, whose EE READY request waits for a page operation of _selfProgramming on some chips
+	internal EepromPeripheral? _eeprom;
 
 	// The external memory interface mounted on this CPU: with it enabled the stack may lie beyond the data array
 	internal ExternalMemoryPeripheral? _externalMemory;

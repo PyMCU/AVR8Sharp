@@ -27,7 +27,8 @@ board creates it with `new SelfProgrammingPeripheral(cpu, config, frequencyHz)`,
 - The ATmega2560 addresses the page with RAMPZ:Z.
 - The boot lock bits protect the sections they name, and a write to SPMCSR is ignored while an
   EEPROM write is in progress; the other way round, an EEPROM write started while a page
-  operation of the RWW section is in progress programs nothing and leaves EEPE at zero. With BLB12 programmed, code in the application section cannot
+  operation of the RWW section is in progress programs nothing and leaves EEPE at zero. While a page operation is in progress the EE READY interrupt waits for
+  its end, except on the ATmega2560, whose datasheet makes no such exception. With BLB12 programmed, code in the application section cannot
   read the boot section with LPM (it reads 0xFF), and code in the boot section takes no
   interrupt while the vectors are in the application section; BLB02 is the mirror image of
   both.

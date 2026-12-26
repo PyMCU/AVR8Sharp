@@ -8,7 +8,9 @@ namespace Avr8Sharp.Tests;
 /// <summary>
 /// The EEPROM while the CPU writes the flash, on the megas, whose CPU runs on during a page operation of the RWW
 /// section. ATmega328P 8.6.3 EECR: "The EEPROM can not be programmed during a CPU write to the Flash memory" (the
-/// ATmega2560 9.2.1.3 has the same sentence).
+/// ATmega2560 9.2.1.3 has the same sentence) and, of EERIE, "The interrupt will not be generated during EEPROM write
+/// or SPM" (the ATmega2560's EERIE says only "The EEPROM Ready interrupt generates a constant interrupt when EEPE is
+/// cleared").
 /// </summary>
 [TestFixture]
 public class EepromSelfProgrammingTests
@@ -109,5 +111,49 @@ public class EepromSelfProgrammingTests
 		_cpu.Cycles += 200_000;
 		_cpu.Tick ();
 		Assert.That (_eeprom.ReadMemory (5), Is.EqualTo (0x42));
+	}
+
+	[Test (Description = "ATmega328P 8.6.3 EECR, EERIE: \"The interrupt will not be generated during EEPROM write or SPM\": with EERIE and I set during an RWW page erase, EE READY waits for the end of the erase")]
+	public void EeReadyIsNotGeneratedDuringSpm ()
+	{
+		Build ();
+		Load (StartRwwErase + @"
+		sbi 0x1f, 3
+		sei
+		" + WaitForTheErase);
+		var decoder = new SwitchDecoder ();
+		_cpu.SleepLimit = ulong.MaxValue;
+		ulong servedAt = 0;
+		for (var i = 0; i < 200_000 && servedAt == 0; i++) {
+			decoder.Decode (_cpu);
+			_cpu.Tick ();
+			if (_cpu.Pc == 0x2c) servedAt = _cpu.Cycles;
+		}
+		Assert.Multiple (() => {
+			Assert.That (servedAt, Is.Not.Zero, "EE READY is served once the erase is over");
+			Assert.That (_spm.Busy, Is.False, "not before");
+		});
+	}
+
+	[Test (Description = "ATmega2560 9.2.1.3 EECR, EERIE: \"The EEPROM Ready interrupt generates a constant interrupt when EEPE is cleared\", without the ATmega328P's exception for SPM: EE READY is served during an RWW page erase")]
+	public void Atmega2560EeReadyIsGeneratedDuringSpm ()
+	{
+		Build (mega2560: true);
+		Load (StartRwwErase + @"
+		sbi 0x1f, 3
+		sei
+		" + WaitForTheErase);
+		var decoder = new SwitchDecoder ();
+		_cpu.SleepLimit = ulong.MaxValue;
+		var servedBusy = false;
+		for (var i = 0; i < 50; i++) {
+			decoder.Decode (_cpu);
+			_cpu.Tick ();
+			if (_cpu.Pc == 0x3c) {
+				servedBusy = _spm.Busy;
+				break;
+			}
+		}
+		Assert.That (servedBusy, Is.True);
 	}
 }
