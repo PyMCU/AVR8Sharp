@@ -1091,7 +1091,8 @@ public class UsartPeripheral
         // synchronous mode, whose delay is not given; data and clock delayed alike keep a sender that changes data on
         // the other edge correct at every legal rate.
         // shortcut: the edge is dated from EventCycle, exact for levels from outside (SetPinValue, dated or not, as
-        // they are applied); a PORT write that moves an input XCK through its pull-up would be one or two cycles early.
+        // they are applied); a PORT write that moves an input XCK through its pull-up would be one cycle early (PINx
+        // shows a write by any instruction two cycles after the cycle of the write, Figure 14-4).
         // Exact dating needs the port to pass its change cycle to peripheral inputs.
         var due = _clock.Cycles + (_cpu.EventCycle + XckEdgeDelay - _cpu.Cycles);
         // shortcut: more than eight edges within two cycles is far above fosc / 4; the oldest arrives early to make room
