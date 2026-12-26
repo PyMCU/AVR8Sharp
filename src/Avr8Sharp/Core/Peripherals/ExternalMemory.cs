@@ -127,9 +127,11 @@ public sealed class ExternalMemoryPeripheral
         _portC = _cpu.GpioByPort.GetValueOrDefault(_config.PortC);
         _portG = _cpu.GpioByPort.GetValueOrDefault(_config.PortG);
         var xmcra = _cpu.Mmio.Data[_config.Xmcra];
-        _enabled = (xmcra & SRE) != 0;
+        var enabled = (xmcra & SRE) != 0;
         // Installed the first time SRE is set, so that a chip that never enables the interface pays nothing
-        if (_enabled && !_installed) Install();
+        if (enabled && !_installed) Install();
+        if (enabled != _enabled && _installed) HookInternalReads(enabled);
+        _enabled = enabled;
         // Table 9-2: SRL2:0 = 00x make the whole external space the upper sector, n >= 2 puts the limit at n * 0x2000
         var srl = (xmcra >> 4) & 7;
         _upperStart = srl < 2 ? _config.InternalEnd + 1 : srl * 0x2000;
@@ -154,9 +156,18 @@ public sealed class ExternalMemoryPeripheral
             _cpu.Mmio.RegisterRead((ushort)address, _read);
             _cpu.Mmio.RegisterWrite((ushort)address, _write);
         }
+        // The write hooks cannot be taken off again: with SRE clear they return at once and leave the store to the array
         for (var address = _config.SramStart; address <= _config.InternalEnd; address++) {
-            _cpu.Mmio.RegisterRead((ushort)address, _readInternal);
             _cpu.Mmio.RegisterWrite((ushort)address, _writeInternal);
+        }
+    }
+
+    // The internal SRAM shows on the bus only while SRE is set; without it a load there is plain memory again
+    private void HookInternalReads(bool on)
+    {
+        var hook = on ? _readInternal : null;
+        for (var address = _config.SramStart; address <= _config.InternalEnd; address++) {
+            _cpu.Mmio.RegisterRead((ushort)address, hook!);
         }
     }
 

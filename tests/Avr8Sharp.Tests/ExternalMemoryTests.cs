@@ -510,6 +510,26 @@ public class ExternalMemoryTests<TDecoder> : AvrTestBase where TDecoder : struct
 		});
 	}
 
+	[Test (Description = "With SRE cleared again, by a write or by a reset, the internal SRAM is plain memory: a load there goes through no hook")]
+	public void InternalSramReadsAreUnhookedWithSreCleared ()
+	{
+		var field = typeof (AVR8Sharp.Core.Memory.MmioController)
+			.GetField ("_readHooks", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+		Func<ushort, byte>? Hook (int address) => ((Func<ushort, byte>?[])field.GetValue (Cpu.Mmio)!)[address];
+		Cpu.WriteData (XMCRA, SRE);
+		Assert.That (Hook (0x300), Is.Not.Null, "SRE set: internal accesses show on the bus");
+		Cpu.WriteData (XMCRA, 0);
+		Assert.Multiple (() => {
+			Assert.That (Hook (0x200), Is.Null);
+			Assert.That (Hook (0x300), Is.Null);
+			Assert.That (Hook (0x21ff), Is.Null);
+			Assert.That (Hook (0x2200), Is.Not.Null, "the external addresses keep theirs");
+		});
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.Reset ();
+		Assert.That (Hook (0x300), Is.Null, "a reset clears SRE");
+	}
+
 	[Test (Description = "\"also an internal access will cause activity on address, data and ALE ports, but the RD and WR strobes will not toggle during internal access\"")]
 	public void AnInternalAccessShowsTheAddressWithoutStrobes ()
 	{
