@@ -269,6 +269,9 @@ public class GpioPort
 	// PUD of MCUCR for this port, and the PORTx address, read on every pin update
 	private readonly int _pullUpDisable;
 	private readonly ushort _portAddress;
+	// The addresses of DDRx and PINx, here and not behind _portConfig: every pin write uses them
+	private readonly ushort _ddrAddress;
+	private readonly ushort _pinAddress;
 
 	// MCUCR, home of PUD, is at this data address on every supported chip
 	private const ushort Mcucr = 0x55;
@@ -310,23 +313,24 @@ public class GpioPort
 		_didrMask = portConfig.DIDRMask;
 		_pullUpDisable = portConfig.PullUpDisable;
 		_portAddress = portConfig.PORT;
+		_ddrAddress = portConfig.DDR;
+		_pinAddress = portConfig.PIN;
 		
 		_cpu.GpioPorts.Add (this);
 		_cpu.GpioByPort[_portConfig.PORT] = this;
 		
 		cpu.Mmio.RegisterWrite(portConfig.DDR, (value, _, _, _) => {
-			var portValue = _cpu.Mmio.Data[portConfig.PORT];
-			_cpu.Mmio.Data[portConfig.DDR] = value;
-			WriteGpio (portValue, value);
-			UpdatePinRegister (value, Written);
+			var data = _cpu.Mmio.Data;
+			var portValue = data[_portAddress];
+			data[_ddrAddress] = value;
+			WritePins (data, portValue, EffectiveDdr (value), Written);
 			return true;
 		});
 		
 		cpu.Mmio.RegisterWrite(portConfig.PORT, (value, _, _, _) => {
-			var ddrMask = _cpu.Mmio.Data[portConfig.DDR];
-			_cpu.Mmio.Data[portConfig.PORT] = value;
-			WriteGpio (value, ddrMask);
-			UpdatePinRegister (ddrMask, Written);
+			var data = _cpu.Mmio.Data;
+			data[_portAddress] = value;
+			WritePins (data, value, EffectiveDdr (data[_ddrAddress]), Written);
 			return true;
 		});
 
@@ -346,12 +350,10 @@ public class GpioPort
 		cpu.Mmio.RegisterWrite(portConfig.PIN, (value, _, _, mask) =>
 		{
 			// Writing to 1 PIN toggles PORT bits
-			var oldPortValue = _cpu.Mmio.Data[portConfig.PORT];
-			var ddrMask = _cpu.Mmio.Data[portConfig.DDR];
-			var portValue = (byte)(oldPortValue ^ (value & mask));
-			_cpu.Mmio.Data[portConfig.PORT] = portValue;
-			WriteGpio(portValue, ddrMask);
-			UpdatePinRegister(ddrMask, Written);
+			var data = _cpu.Mmio.Data;
+			var portValue = (byte)(data[_portAddress] ^ (value & mask));
+			data[_portAddress] = portValue;
+			WritePins (data, portValue, EffectiveDdr (data[_ddrAddress]), Written);
 			return true;
 		});
 		
@@ -953,10 +955,18 @@ public class GpioPort
 		_cpu.Mmio.RegisterRead (_portConfig.PIN, _readPinRegister);
 	}
 
-	private void UpdatePinRegister (byte ddr, ulong from)
+	private void UpdatePinRegister (byte ddr, ulong from) => UpdatePins (_cpu.Mmio.Data, EffectiveDdr (ddr), from);
+
+	// A register write by the firmware: the outputs, then what PINx reads, with DDRx as the overrides leave it
+	private void WritePins (byte[] data, byte port, byte ddr, ulong from)
 	{
-		ddr = EffectiveDdr (ddr);
-		var data = _cpu.Mmio.Data;
+		DriveOutputs (port, ddr);
+		UpdatePins (data, ddr, from);
+	}
+
+	// ddr is the effective direction (EffectiveDdr), data the data memory
+	private void UpdatePins (byte[] data, byte ddr, ulong from)
+	{
 		var pullUps = (data[Mcucr] & _pullUpDisable) != 0 ? 0 : data[_portAddress] & _pullUpMask;
 		var pulled = (pullUps | (_lastPin & _keeper)) & ~_driven;
 		// An open-drain output that is not pulling low reads the line: the outside drive, or high from the bus pull-up
@@ -964,7 +974,7 @@ public class GpioPort
 		var outside = (_pinValue & _driven) | ~_driven;
 		var newPin = (byte)(((((_pinValue & _driven) | pulled) & ~ddr) | (_lastValue & ddr & ~released) | (outside & released)) & ~DisabledInputs ());
 		newPin &= _pinMask;
-		_cpu.Mmio.Data[_portConfig.PIN] = newPin;
+		data[_pinAddress] = newPin;
 		var lastPin = _lastPin;
 		if (lastPin == newPin) return;
 		// Before the listeners run: one that changes a pin (a timer count driving OCnx) comes back
@@ -1187,9 +1197,11 @@ public class GpioPort
 		}
 	}
 	
-	private void WriteGpio (byte value, byte ddr)
+	private void WriteGpio (byte value, byte ddr) => DriveOutputs (value, EffectiveDdr (ddr));
+
+	// ddr is the effective direction (EffectiveDdr)
+	private void DriveOutputs (byte value, byte ddr)
 	{
-		ddr = EffectiveDdr (ddr);
 		var output = (byte)((((value & _overrideMask) | _overrideValue) & ~_altValueMask) | (_altValue & _altValueMask));
 		var newValue = (byte)((output & ddr) | (value & ~ddr));
 		var prevValue = _lastValue;
