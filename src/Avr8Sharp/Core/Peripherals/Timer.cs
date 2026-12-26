@@ -1376,6 +1376,17 @@ public class TimerPeripheral
         UpdateCachedTop();
         _ocrUpdateMode = wgmConfig.OCRUpdateMode;
         _tovUpdateMode = wgmConfig.TOVUpdateMode;
+        // "When the double buffering is enabled, the CPU has access to the OCR0x Buffer Register, and if double buffering is
+        // disabled the CPU will access the OCR0x directly": with the buffering disabled there is one register, and it holds
+        // what the CPU wrote last, the value it reads. A value waiting in the buffer goes into the compare register as a
+        // mode without buffering is entered. The way back needs nothing: the buffer is then a copy of the register
+        if (_ocrUpdateMode == OcrUpdateMode.Immediate && (_ocrA != _nextOcrA || _ocrB != _nextOcrB || _ocrC != _nextOcrC))
+        {
+            _ocrA = _nextOcrA;
+            _ocrB = _nextOcrB;
+            _ocrC = _nextOcrC;
+            UpdateCachedTop();
+        }
         var flags = wgmConfig.Flags;
 
         var pwmMode = _timerMode == TimerMode.FastPWM ||
