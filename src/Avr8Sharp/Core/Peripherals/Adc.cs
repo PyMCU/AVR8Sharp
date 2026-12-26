@@ -806,8 +806,14 @@ public class AdcConfig(
     /// </summary>
     public AdcTriggerFlag[]? TriggerFlags { get; init; }
 
-    /// <summary>The temperature sensor's voltage an <see cref="AdcPeripheral"/> starts with, meant to read about 25 °C.</summary>
-    public double TemperatureVoltage { get; init; } = 0.378125;
+    /// <summary>
+    /// What the temperature sensor gives until the host sets <see cref="AdcPeripheral.TemperatureVoltage"/>:
+    /// the typical value at +25 °C. The default is the ATmega328P's, 314 mV ("Temperature vs. Sensor Output
+    /// Voltage (Typical Case)": 242 mV at -45 °C, 314 mV at +25 °C, 380 mV at +85 °C), about 292 with the 1.1 V
+    /// reference. The sensor "varies from one chip to another": a sketch that uses constants fitted to one chip
+    /// reads something else.
+    /// </summary>
+    public double TemperatureVoltage { get; init; } = 0.314;
 }
 
 /// <summary>Where the interrupt flag of an auto trigger source is; a zero mask means the source has none.</summary>

@@ -542,8 +542,10 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   single conversion mode it does, and with ADIE set the end of it wakes the CPU.
 - **ADSC written with ADEN clear started a conversion** that ended with a result of 0, and cut
   short a real one started in the meantime.
-- **The temperature sensor of the ATtinies read 77 °C.** Their default is the 300 LSB that the
-  datasheets give for 25 °C.
+- **The temperature sensor read the wrong temperature by default.** On the ATtinies it read 77 °C;
+  their default is the 300 LSB that the datasheets give for 25 °C. On the ATmega328P the default
+  was 0.378 V, which the datasheet's table has at 85 °C; it is now the 314 mV of 25 °C, 292 with
+  the 1.1 V reference.
 
 **Watchdog**
 

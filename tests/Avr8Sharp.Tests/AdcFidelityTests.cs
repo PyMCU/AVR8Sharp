@@ -123,6 +123,14 @@ public class AdcFidelity : AvrTestBase
 		Assert.That (Convert (), Is.EqualTo (300));
 	}
 
+	[Test (Description = "ATmega328P: the temperature sensor gives the 314 mV of the datasheet's table of typical values at +25 °C, 292 with the 1.1 V reference, unless the host sets it")]
+	public void Mega328_Temperature_Default_Is_25C ()
+	{
+		Use (AdcPeripheral.AdcConfig);
+		Cpu.WriteData (_config.ADMUX, 0xc8);   // REFS1:0 = 11, the 1.1 V reference; MUX = 1000, the sensor
+		Assert.That (Convert (), Is.EqualTo (292));
+	}
+
 	[Test (Description = "ADSC written while ADEN is clear starts nothing: it reads zero, and a conversion started after ADEN runs its full 25 ADC clocks")]
 	public void Adsc_Without_Aden_Starts_Nothing ()
 	{

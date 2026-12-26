@@ -102,7 +102,9 @@ and the other API changes are in `CHANGELOG.md`.
 - **EEPROM.** EEMPE and EEPE written to EECR in one write start no write: EEMPE has to be set
   first.
 - **ADC.** ADSC written with ADEN clear reads back zero and starts nothing. The temperature
-  channel of the ATtinies reads 300 by default, 25 °C in their datasheets.
+  channel reads 25 °C by its datasheet until the host sets `TemperatureVoltage`: 300 on the
+  ATtinies, and 292 on the ATmega328P, where it read 352. A sketch whose formula was fitted to
+  one chip shows something else.
 
 ## Instructions and memory
 
