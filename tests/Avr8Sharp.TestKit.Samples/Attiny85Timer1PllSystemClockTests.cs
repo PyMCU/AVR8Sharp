@@ -42,4 +42,12 @@ public class Attiny85Timer1PllSystemClockTests
         tiny.Cpu.Reset();
         Assert.That(tiny.Cpu.ReadData(PLLCSR), Is.EqualTo(PLLE | PLOCK), "after a reset");
     }
+
+    [Test(Description = "12.3.9 PLLCSR, Bit 7 LSM: \"Note, that LSM can not be set if PLLCLK is used as system clock.\" (CKSEL = 0001)")]
+    public void LsmCannotBeSetWithThePllAsSystemClock()
+    {
+        var tiny = Tiny(1);
+        tiny.Cpu.WriteData(PLLCSR, LSM | PLLE);
+        Assert.That(tiny.Cpu.ReadData(PLLCSR) & LSM, Is.Zero);
+    }
 }

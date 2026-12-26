@@ -274,7 +274,9 @@ public class AttinyTimer1Peripheral
 
                 // PCKE "can only be set, if the PLL has been enabled earlier"
                 var pcke = plle && (value & PCKE) != 0 && (oldValue & PLLE) != 0;
-                var newValue = (byte)((value & LSM) | (pcke ? PCKE : 0) | (plle ? PLLE : 0));
+                // "Note, that LSM can not be set if PLLCLK is used as system clock"
+                var lsm = _pllSystemClock ? 0 : value & LSM;
+                var newValue = (byte)(lsm | (pcke ? PCKE : 0) | (plle ? PLLE : 0));
                 var clockChanged = (newValue & (PCKE | LSM)) != (oldValue & (PCKE | LSM)) && (pcke || (oldValue & PCKE) != 0);
                 if (clockChanged) Count(false);
                 _cpu.Mmio.Data[_config.PLLCSR] = newValue;
