@@ -936,6 +936,8 @@ public class TimerPeripheral
         }
 
         // The crystal on TOSC1 keeps running where the I/O clock stops (power-save, ADC noise reduction)
+        // Clocked from clkI/O the timer has no asynchronous interrupt logic to wait for
+        if (!_async) _interruptLogicNotReset = false;
         _clock.Kind = _async ? ClockKind.Asynchronous : SynchronousKind;
         _timeBase = _async ? _clock.Cycles : 0;
         _timeScale = _async ? _crystalFrequency : 1UL;
@@ -1752,17 +1754,14 @@ public class TimerPeripheral
     // Timer/Counter2 sees a SLEEP: the interrupts of the TOSC1 cycle come again, and TCNT2 as read stands still
     private void EnteringSleep()
     {
-        if (!_async) return;
         var mode = _cpu.SleepMode;
-        if ((mode is SleepMode.PowerSave or SleepMode.AdcNoiseReduction) && Now < _wakeWindowEnd &&
-            _config.SleepWithinTosc1CycleLosesInterrupt)
-        {
-            // ATmega2560 20.8: "The interrupt logic needs one TOSC1 cycle to be reset. If the time between wake-up and
-            // re-entering sleep mode is less than one TOSC1 cycle, the interrupt will not occur, and the device will
-            // fail to wake up"
-            _interruptLogicNotReset = true;
-        }
-        else if ((mode is SleepMode.PowerSave or SleepMode.AdcNoiseReduction) && Now < _wakeWindowEnd)
+        var tooSoon = _async && (mode is SleepMode.PowerSave or SleepMode.AdcNoiseReduction) && Now < _wakeWindowEnd;
+        // ATmega2560 20.8: "The interrupt logic needs one TOSC1 cycle to be reset. If the time between wake-up and
+        // re-entering sleep mode is less than one TOSC1 cycle, the interrupt will not occur, and the device will fail to
+        // wake up". The loss is that sleep's: each sleep decides afresh, so one entered later than that loses nothing
+        _interruptLogicNotReset = tooSoon && _config.SleepWithinTosc1CycleLosesInterrupt;
+        if (!_async) return;
+        if (tooSoon && !_config.SleepWithinTosc1CycleLosesInterrupt)
         {
             if ((_wakeEvents & 1 << (int)TimerEvent.Overflow) != 0) _cpu.SetInterruptFlag(_ovf);
             if ((_wakeEvents & 1 << (int)TimerEvent.CompareA) != 0) _cpu.SetInterruptFlag(_ocfa);

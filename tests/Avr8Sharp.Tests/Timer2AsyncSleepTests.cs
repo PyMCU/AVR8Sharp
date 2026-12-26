@@ -199,4 +199,54 @@ loop:   SLEEP           ; back to sleep at once after each wake-up, well within 
 
 		Assert.That (cpu.Mmio.Data[21], Is.EqualTo (1), "the first overflow wakes the device, which then fails to wake up");
 	}
+
+	[Test (Description = "ATmega2560 20.8: the interrupt lost to a too-early sleep is that sleep's only. Woken by INT0 and " +
+	                     "awake for several TOSC1 cycles, the logic is reset: the next overflow wakes the chip")]
+	public void AnOverflowAfterAnotherWakeAndAProperSleepWakesTheChip ()
+	{
+		const string firmware = @"
+        RJMP main
+.org 0x04               ; INT0 (word 2)
+        INC r22
+        RETI
+.org 0x3C               ; TIMER2 OVF
+        INC r21
+        RETI
+main:   LDI r16, 0x20
+        STS 0xb6, r16
+        LDI r16, 0x01
+        STS 0xb1, r16
+        STS 0x70, r16
+wait:   LDS r17, 0xb6
+        ANDI r17, 0x01
+        BRNE wait
+        LDI r16, 0x07
+        OUT 0x33, r16
+        SEI
+loop:   SLEEP
+        TST r22
+        BREQ loop       ; woken by the timer: back to sleep at once
+        LDI r25, 4      ; woken by INT0: about 3,000 cycles awake, six TOSC1 cycles
+d1:     DEC r24
+        BRNE d1
+        DEC r25
+        BRNE d1
+        CLR r22
+        RJMP loop
+";
+		var cpu = new AVR8Sharp.Core.Cpu (new Avr8Sharp.Tests.Utils.AsmProgram (firmware).Compile ().Program, 8192);
+		_ = new TimerPeripheral (cpu, TimerPeripheral.Mega2560Timer2Config);
+		var int0 = new AVR8Sharp.Core.InterruptConfig (address: 0x02, enableRegister: 0x3d, enableMask: 1, flagRegister: 0x3c, flagMask: 1);
+		cpu.Mmio.Data[0x3d] = 1;            // EIMSK = INT0
+		cpu.UpdateInterruptEnable (int0, 1);
+		var decoder = new AVR8Sharp.Core.Decoders.NativeLutDecoder ();
+
+		decoder.RunUntil (cpu, 300_000);
+		Assert.That (cpu.Mmio.Data[21], Is.EqualTo (1), "first overflow (125,000) wakes, the one at 250,000 is lost");
+		cpu.SetInterruptFlag (int0);
+		decoder.RunUntil (cpu, 400_000);
+		Assert.That (cpu.Mmio.Data[22], Is.Zero, "INT0 served and the delay over");
+		Assert.That (cpu.Mmio.Data[0x3c] & 1, Is.Zero, "INT0 was served");
+		Assert.That (cpu.Mmio.Data[21], Is.EqualTo (2), "the overflow at 375,000 comes in a sleep entered long after a wake-up");
+	}
 }
