@@ -447,4 +447,35 @@ public class Audit5M2560WD_WatchdogCycleTests
             Assert.That(mega.Cpu.Cycles, Is.EqualTo(9 + TwoK + ResetToFirstInstruction + 7));
         });
     }
+    [Test(Description = "12.4.2 code example WDT_off exactly as printed, \"ldi r16, WDTCSR\" included: it loads the address 0x60, not the " +
+                        "register, so the opening STS writes 0x78 (WDIE | WDP3 | WDCE | WDE). WDCE and WDE are written, so the window opens " +
+                        "(step 1), WDP3 is held by the protection, and the STS of 0 three cycles later is taken: the watchdog, in System Reset " +
+                        "mode before, reads 0 and gives no time-out in 600,000 cycles")]
+    public void WdtOffCodeExampleAsPrinted()
+    {
+        var mega = Mega(@"
+            ldi r16, 0x08
+            sts 0x60, r16      ; WDE: System Reset mode, 16 ms
+            cli
+            wdr
+            in r16, 0x34
+            andi r16, 0xF7
+            out 0x34, r16
+            ldi r16, 0x60      ; ldi r16, WDTCSR
+            ori r16, 0x18
+            sts 0x60, r16
+            ldi r16, 0x00
+            sts 0x60, r16
+            sei
+            lds r20, 0x60
+        spin:
+            rjmp spin");
+        mega.RunCycles(600_000);
+        Assert.Multiple(() =>
+        {
+            Assert.That(mega.Data[20], Is.Zero);
+            Assert.That(mega.Watchdog.Enabled, Is.False);
+            Assert.That(mega.Data[0x54] & 0x08, Is.Zero, "no watchdog reset");
+        });
+    }
 }
