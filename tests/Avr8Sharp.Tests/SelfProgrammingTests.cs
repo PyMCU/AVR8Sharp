@@ -220,6 +220,32 @@ public class SelfProgramming
 		});
 	}
 
+	[Test (Description = "A host that writes the flash while the RWW section is blocked finds its contents there, as a programmer would")]
+	public void Host_Write_Ends_The_Rww_Block ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		Load (0, "ldi r20, 0x77\n break");
+		Load (0x7e00, EraseThenJumpToTheApplication);
+		_cpu.Pc = _spm.BootStart;
+		// Stop after the erase, before the jump: the section is blocked
+		_cpu.SleepLimit = ulong.MaxValue;
+		var decoder = new SwitchDecoder ();
+		while (_cpu.ProgramMemory[_cpu.Pc] != 0x9409) {
+			decoder.Decode (_cpu);
+			_cpu.Tick ();
+		}
+		Assert.That (_cpu.ProgramMemory[0], Is.EqualTo (0xffff), "blocked: the section reads blank");
+
+		_cpu.SetProgramWord (0x200, 0x1234);
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu.ProgramMemory[0], Is.EqualTo (0xe747), "the application is back");
+			Assert.That (_cpu.ProgramMemory[0x200], Is.EqualTo (0x1234));
+			Assert.That (_cpu.ProgramMemory[0x80], Is.EqualTo (0xffff), "the page that was erased");
+			Assert.That (_cpu.Mmio.Data[SPMCSR] & 0x40, Is.Zero, "RWWSB");
+		});
+	}
+
 	[TestCase (false, 0x1234)]
 	[TestCase (true, 0xffff)]
 	[Description ("\"If the EEPROM is written in the middle of an SPM Page Load operation, all data loaded will be lost.\"")]

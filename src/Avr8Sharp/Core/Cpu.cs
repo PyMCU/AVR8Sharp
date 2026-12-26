@@ -477,16 +477,19 @@ public unsafe partial class Cpu
 	}
 	public void LoadProgram (byte[] program)
 	{
+		_selfProgramming?.HostWritesFlash ();
 		program.CopyTo(ProgBytes);
 	}
 	
 	public void SetProgramByte (int address, byte value)
 	{
+		_selfProgramming?.HostWritesFlash ();
 		ProgBytes[address] = value;
 	}
 	
 	public void SetProgramWord (int address, ushort value)
 	{
+		_selfProgramming?.HostWritesFlash ();
 		ProgramMemory[address] = value;
 	}
 	

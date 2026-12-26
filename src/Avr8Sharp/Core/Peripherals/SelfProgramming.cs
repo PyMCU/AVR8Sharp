@@ -626,6 +626,14 @@ public class SelfProgrammingPeripheral
         rww.Fill(0xffff);
     }
 
+    // A host that writes the flash acts as a programmer does: the section is readable again, with its contents
+    internal void HostWritesFlash()
+    {
+        if (!_rwwBlocked) return;
+        UnblockRww();
+        UpdateRedirect();
+    }
+
     private void UnblockRww()
     {
         _cpu.Mmio.Data[_config.Spmcsr] &= unchecked((byte)~RWWSB);

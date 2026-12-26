@@ -62,6 +62,7 @@ public class AvrRunner(byte[] program, int sramBytes)
 	/// </param>
 	public void LoadHex (string source, bool erase = true)
 	{
+		Cpu.SelfProgramming?.HostWritesFlash ();
 		var target = erase ? ErasedFlash (Cpu.ProgBytes.Length) : Cpu.ProgBytes.ToArray ();
 		IntelHex.Parse (source, target, strict: false);
 		Cpu.LoadProgram (target);
@@ -75,6 +76,7 @@ public class AvrRunner(byte[] program, int sramBytes)
 	/// </summary>
 	public bool TryLoadHex (string hex, out HexInfo info, bool erase = true)
 	{
+		Cpu.SelfProgramming?.HostWritesFlash ();
 		var target = erase ? ErasedFlash (Cpu.ProgBytes.Length) : Cpu.ProgBytes.ToArray ();
 		info = IntelHex.Parse (hex, target);
 		if (info.Errors.Count > 0) return false;
