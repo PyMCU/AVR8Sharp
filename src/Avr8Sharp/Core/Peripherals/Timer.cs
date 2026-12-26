@@ -1289,14 +1289,17 @@ public class TimerPeripheral
             }
             else
             {
-                if (val > _cachedTop && clocks > _max - val)
+                // A TCNTn write of a variable TOP blocks the TOP match too: "the counter will continue to 0xFFFF" (15.7.3)
+                var above = val > _cachedTop || val == _tcntWritten && val == _cachedTop && val != _max && _topValue is TOP_OCRA or TOP_ICR;
+                if (above && clocks > _max - val)
                 {
                     // Above TOP no match clears the counter: it runs up to MAX and wraps (15.7.2, 16.9.3)
                     clocks = Wrap(val, _max, clocks, _tovUpdateMode == TovUpdateMode.Max);
                     val = 0;
+                    above = false;
                 }
 
-                if (val > _cachedTop || clocks <= _cachedTop - val)
+                if (above || clocks <= _cachedTop - val)
                 {
                     Advance(val + clocks, val, (ulong)clocks);
                 }
@@ -1382,6 +1385,7 @@ public class TimerPeripheral
         if (_tcntUpdated) return;
         _tcnt = (ushort)value;
         TimerUpdated(value, prevNumber, clocks);
+        if (clocks != 0) _tcntWritten = -1;
     }
 
     /// <summary>
@@ -1393,7 +1397,7 @@ public class TimerPeripheral
     private int Wrap(int val, int from, int clocks, bool overflow)
     {
         Advance(from, val, (ulong)(from - val));
-        Advance(0, -1, 1);
+        Advance(0, from, 1);
         Bottom(overflow);
         return clocks - (from + 1 - val);
     }
@@ -1423,7 +1427,7 @@ public class TimerPeripheral
 
     /// <summary>
     /// The fast PWM outputs at BOTTOM, but for a channel whose match came after it, by the
-    /// count reaching <paramref name="end"/>: that output keeps the level of its match.
+    /// count to <paramref name="end"/>: that output keeps the level of its match.
     /// </summary>
     private void BottomPins(int end)
     {
@@ -1443,16 +1447,7 @@ public class TimerPeripheral
         }
     }
 
-    /// <summary>
-    /// A CPU write to TCNTn blocks the compare match of the next timer clock. Flags and the other
-    /// pins act when the counter reaches OCRnx, which a count from the written value never does
-    /// on that clock; the fast PWM pin acts a clock after the counter holds OCRnx, so its match on
-    /// the written value has to be blocked here.
-    /// </summary>
-    private bool PinBlocked(int ocr, byte compValue, int prevNumber) =>
-        prevNumber == _tcntWritten && ocr == prevNumber && _timerMode == TimerMode.FastPWM && compValue != 1;
-
-    private static bool MatchedBy(int compare, int end) => compare > 0 && compare <= end;
+    private static bool MatchedBy(int compare, int end) => compare >= 0 && compare < end;
 
     /// <summary>
     /// Schedules the count event for the first timer clock that is not a plain count.
@@ -1500,10 +1495,12 @@ public class TimerPeripheral
     {
         if (_boring == 0) return 0;
         var skip = (int)Math.Min(clocks, (ulong)_boring);
+        if (skip != 0) _tcntWritten = -1;
         _boring -= skip;
         var down = !_countingUp &&
                    (_timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect);
-        _tcnt = (ushort)(down ? _tcnt - skip : _tcnt + skip);
+        // Past TOP a dual-slope run can take in the plain wrap from MAX to BOTTOM
+        _tcnt = (ushort)((down ? _tcnt - skip : _tcnt + skip) & _max);
         return skip;
     }
 
@@ -1515,23 +1512,25 @@ public class TimerPeripheral
     /// </summary>
     private int BoringClocks()
     {
+        // A match acts as the counter leaves OCRnx, so it ends the run on the clock that reaches OCRnx + 1;
+        // the pins act on the same clocks as the flags
         int val = _tcnt, next;
         if (_timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect)
         {
-            // At BOTTOM it either holds (TOP = 0) or underflows.
-            if (val == 0 && (_cachedTop == 0 || !_countingUp)) return 0;
+            // The clocks that leave BOTTOM and TOP turn the counter round, or it holds (TOP = 0)
+            if (val == 0 && (_cachedTop == 0 || !_countingUp) || _countingUp && val == _cachedTop) return 0;
             if (!_countingUp)
             {
                 next = 0;
-                if (_ocrA < val && _ocrA > next) next = _ocrA;
-                if (_ocrB < val && _ocrB > next) next = _ocrB;
-                if (_hasOcrC && _ocrC < val && _ocrC > next) next = _ocrC;
-                return val - next - 1;
+                if (_ocrA <= val && _ocrA > next) next = _ocrA;
+                if (_ocrB <= val && _ocrB > next) next = _ocrB;
+                if (_hasOcrC && _ocrC <= val && _ocrC > next) next = _ocrC;
+                return val - next;
             }
 
-            // Past TOP the counter runs up to the end of the register
-            next = _max + 1;
-            if (_cachedTop > val) next = _cachedTop;
+            // Past TOP the counter runs up to the end of the register and leaves BOTTOM on the way up
+            next = _max + 2;
+            if (_cachedTop > val) next = _cachedTop + 1;
         }
         else
         {
@@ -1541,14 +1540,11 @@ public class TimerPeripheral
             // start, so periods a single CPU step can cover keep it.
             if (val > _cachedTop || (ulong)_cachedTop * _divider < MaxStep * _timeScale) return 0;
             next = _cachedTop + 1;
-            if (_compA != 0) next = Nearer(PinCompareValue(_ocrA, _compA), val, next);
-            if (_compB != 0) next = Nearer(PinCompareValue(_ocrB, _compB), val, next);
-            if (_hasOcrC && _compC != 0) next = Nearer(PinCompareValue(_ocrC, _compC), val, next);
         }
 
-        next = Nearer(_ocrA, val, next);
-        next = Nearer(_ocrB, val, next);
-        if (_hasOcrC) next = Nearer(_ocrC, val, next);
+        next = Nearer(_ocrA + 1, val, next);
+        next = Nearer(_ocrB + 1, val, next);
+        if (_hasOcrC) next = Nearer(_ocrC + 1, val, next);
         return next - val - 1;
     }
 
@@ -1607,134 +1603,90 @@ public class TimerPeripheral
         }
     }
 
+    /// <summary>
+    /// Counts <paramref name="delta"/> dual-slope clocks. Each clock acts on the value the counter
+    /// held before it, as Figure 15-12 shows: the turn at TOP and BOTTOM, the compare matches, TOVn,
+    /// ICFn and the buffered OCRnx come on the clock that leaves the value.
+    /// </summary>
     private int PhasePwmCount(ushort value, int delta)
     {
-        if (value == 0 && TOP == 0)
+        // A CPU write overrides (has priority over) all counter clear or count operations.
+        if (_tcntUpdated) return value;
+
+        // The match on the written value, TOP included, is blocked for one clock
+        var blocked = _tcntWritten;
+        for (; delta > 0; delta--)
         {
-            delta = 0;
-            if (_ocrUpdateMode == OcrUpdateMode.Top)
+            var prev = value;
+            if (prev == 0 && _cachedTop == 0)
             {
-                _ocrA = _nextOcrA;
-                _ocrB = _nextOcrB;
-                _ocrC = _nextOcrC;
-                UpdateCachedTop();
+                // TOP = 0 holds the counter at BOTTOM
+                if (_ocrUpdateMode == OcrUpdateMode.Top) UpdateOcrs();
+                blocked = -1;
+                continue;
             }
-        }
-        
-        if (delta == 1)
-        {
+
+            var turn = false;
             if (_countingUp)
             {
-                value = (ushort)((value + 1) & _max);
-                if (value == _cachedTop && !_tcntUpdated)
-                {
-                    _countingUp = false;
-                    if (_topValue == TOP_ICR && _capt != null) SetFlag(_capt, TimerEvent.Capture);
-                    if (_ocrUpdateMode == OcrUpdateMode.Top)
-                    {
-                        _ocrA = _nextOcrA;
-                        _ocrB = _nextOcrB;
-                        _ocrC = _nextOcrC;
-                        UpdateCachedTop();
-                    }
-                }
+                turn = prev == _cachedTop && prev != blocked;
+                if (turn) _countingUp = false;
             }
             else
             {
-                value = (ushort)((value - 1) & _max);
-                if (value == 0 && !_tcntUpdated)
-                {
-                    _countingUp = true;
-                    SetFlag(_ovf, TimerEvent.Overflow);
-                    if (_ocrUpdateMode == OcrUpdateMode.Bottom)
-                    {
-                        _ocrA = _nextOcrA;
-                        _ocrB = _nextOcrB;
-                        _ocrC = _nextOcrC;
-                        UpdateCachedTop();
-                    }
-                }
+                turn = prev == 0;
+                if (turn) _countingUp = true;
             }
 
-            if (!_tcntUpdated)
-            {
-                if (value == _ocrA) { SetFlag(_ocfa, TimerEvent.CompareA); if (_compA != 0) UpdateCompPin(_compA, 'A'); }
-                if (value == _ocrB) { SetFlag(_ocfb, TimerEvent.CompareB); if (_compB != 0) UpdateCompPin(_compB, 'B'); }
-                if (_hasOcrC && value == _ocrC) { SetFlag(_ocfc, TimerEvent.CompareC); if (_compC != 0) UpdateCompPin(_compC, 'C'); }
-            }
+            value = (ushort)((_countingUp ? value + 1 : value - 1) & _max);
 
-            return value & _max;
-        }
-
-        while (delta > 0)
-        {
-            if (_countingUp)
+            if (prev != blocked)
             {
-                value = (ushort)((value + 1) & _max);
-                if (value == _cachedTop && !_tcntUpdated)
-                {
-                    _countingUp = false;
-                    if (_topValue == TOP_ICR && _capt != null) SetFlag(_capt, TimerEvent.Capture);
-                    if (_ocrUpdateMode == OcrUpdateMode.Top)
-                    {
-                        _ocrA = _nextOcrA;
-                        _ocrB = _nextOcrB;
-                        _ocrC = _nextOcrC;
-                        UpdateCachedTop();
-                    }
-                }
-            }
-            else
-            {
-                value = (ushort)((value - 1) & _max);
-                if (value == 0 && !_tcntUpdated)
-                {
-                    _countingUp = true;
-                    SetFlag(_ovf, TimerEvent.Overflow);
-                    if (_ocrUpdateMode == OcrUpdateMode.Bottom)
-                    {
-                        _ocrA = _nextOcrA;
-                        _ocrB = _nextOcrB;
-                        _ocrC = _nextOcrC;
-                        UpdateCachedTop();
-                    }
-                }
-            }
-
-            if (!_tcntUpdated)
-            {
-                if (value == _ocrA)
+                if (prev == _ocrA)
                 {
                     SetFlag(_ocfa, TimerEvent.CompareA);
-                    if (_compA != 0)
-                    {
-                        UpdateCompPin(_compA, 'A');
-                    }
+                    if (_compA != 0) UpdateCompPin(_compA, 'A');
                 }
 
-                if (value == _ocrB)
+                if (prev == _ocrB)
                 {
                     SetFlag(_ocfb, TimerEvent.CompareB);
-                    if (_compB != 0)
-                    {
-                        UpdateCompPin(_compB, 'B');
-                    }
+                    if (_compB != 0) UpdateCompPin(_compB, 'B');
                 }
 
-                if (_hasOcrC && value == _ocrC)
+                if (_hasOcrC && prev == _ocrC)
                 {
                     SetFlag(_ocfc, TimerEvent.CompareC);
-                    if (_compC != 0)
-                    {
-                        UpdateCompPin(_compC, 'C');
-                    }
+                    if (_compC != 0) UpdateCompPin(_compC, 'C');
                 }
             }
 
-            delta--;
+            if (turn)
+            {
+                if (_countingUp)
+                {
+                    SetFlag(_ovf, TimerEvent.Overflow);
+                }
+                else if (_topValue == TOP_ICR && _capt != null)
+                {
+                    SetFlag(_capt, TimerEvent.Capture);
+                }
+
+                if (_ocrUpdateMode == (_countingUp ? OcrUpdateMode.Bottom : OcrUpdateMode.Top)) UpdateOcrs();
+            }
+
+            blocked = -1;
         }
 
         return value & _max;
+    }
+
+    private void UpdateOcrs()
+    {
+        _ocrA = _nextOcrA;
+        _ocrB = _nextOcrB;
+        _ocrC = _nextOcrC;
+        UpdateCachedTop();
     }
 
     private void TimerUpdated(int value, int prevNumber, ulong clocks)
@@ -1745,36 +1697,36 @@ public class TimerPeripheral
             return;
         }
 
-        // The interrupt flag is raised on the match itself, the pin follows one timer
-        // clock later in fast PWM. See PinCompareValue.
-        if (CompareReached(value, prevNumber, _ocrA))
+        // "A match will set the Output Compare Flag at the next timer clock cycle": the clock that
+        // leaves OCRnx. The pins act on the same clock. See PinCompareValue.
+        if (CompareLeft(value, prevNumber, _ocrA))
         {
             SetFlag(_ocfa, TimerEvent.CompareA);
         }
 
-        if (_compA != 0 && CompareReached(value, prevNumber, PinCompareValue(_ocrA, _compA)) && !PinBlocked(_ocrA, _compA, prevNumber))
+        if (_compA != 0 && CompareLeft(value, prevNumber, PinCompareValue(_ocrA, _compA)))
         {
             UpdateCompPin(_compA, 'A');
         }
 
-        if (CompareReached(value, prevNumber, _ocrB))
+        if (CompareLeft(value, prevNumber, _ocrB))
         {
             SetFlag(_ocfb, TimerEvent.CompareB);
         }
 
-        if (_compB != 0 && CompareReached(value, prevNumber, PinCompareValue(_ocrB, _compB)) && !PinBlocked(_ocrB, _compB, prevNumber))
+        if (_compB != 0 && CompareLeft(value, prevNumber, PinCompareValue(_ocrB, _compB)))
         {
             UpdateCompPin(_compB, 'B');
         }
 
         if (!_hasOcrC) return;
 
-        if (CompareReached(value, prevNumber, _ocrC))
+        if (CompareLeft(value, prevNumber, _ocrC))
         {
             SetFlag(_ocfc, TimerEvent.CompareC);
         }
 
-        if (_compC != 0 && CompareReached(value, prevNumber, PinCompareValue(_ocrC, _compC)) && !PinBlocked(_ocrC, _compC, prevNumber))
+        if (_compC != 0 && CompareLeft(value, prevNumber, PinCompareValue(_ocrC, _compC)))
         {
             UpdateCompPin(_compC, 'C');
         }
@@ -1782,7 +1734,7 @@ public class TimerPeripheral
 
     /// <summary>
     /// <see cref="TimerUpdated"/> for a count of a whole period or more. The counter ends where
-    /// it started or past it, so <see cref="CompareReached"/> cannot tell which values came up:
+    /// it started or past it, so <see cref="CompareLeft"/> cannot tell which values came up:
     /// all of them up to TOP did, at least once. A flag is set by one match as by two, but a
     /// toggle that comes up twice leaves the pin as it was.
     /// </summary>
@@ -1798,53 +1750,56 @@ public class TimerPeripheral
     }
 
     /// <summary>
-    /// How often <paramref name="compare"/> comes up in a count of at least a period from
-    /// <paramref name="prevNumber"/>: 0 if never, 1 for an odd number of times, 2 for an even
-    /// number. It comes up first after <c>first</c> clocks, then once a period.
+    /// How often the counter leaves <paramref name="compare"/> in a count of at least a period
+    /// from <paramref name="prevNumber"/>: 0 if never, 1 for an odd number of times, 2 for an
+    /// even number. It leaves it first after <c>first</c> clocks, then once a period.
     /// </summary>
     private int Matches(int prevNumber, ulong clocks, int compare)
     {
         if (compare < 0 || compare > _cachedTop) return 0;
         var period = _cachedTop + 1;
-        var first = (compare - prevNumber + period - 1) % period + 1;
-        return (clocks - (ulong)first) / (ulong)period % 2 == 0 ? 1 : 2;
+        var first = (ulong)((compare - prevNumber + period) % period + 1);
+        // The TCNTn write blocked the first one
+        if (compare == prevNumber && compare == _tcntWritten) first += (ulong)period;
+        if (clocks < first) return 0;
+        return (clocks - first) / (ulong)period % 2 == 0 ? 1 : 2;
     }
 
     // A set or clear acts on any number of matches, a toggle only on an odd one
     private static bool PinActs(int matches, byte compValue) => compValue == 1 ? matches == 1 : matches != 0;
 
     /// <summary>
-    /// Whether the counter passed <paramref name="compare"/> on its way from
-    /// <paramref name="prevNumber"/> to <paramref name="value"/>, wrap included.
-    /// A negative <paramref name="compare"/> is never reached.
+    /// Whether the counter left <paramref name="compare"/> on its way from
+    /// <paramref name="prevNumber"/> to <paramref name="value"/>: a count up leaves every value
+    /// from <paramref name="prevNumber"/> to <paramref name="value"/> - 1, the clock that wraps
+    /// to BOTTOM leaves <paramref name="prevNumber"/>. A negative <paramref name="compare"/> is
+    /// never left, and a TCNTn write blocks the match on the clock that leaves the written value.
     /// </summary>
-    private static bool CompareReached(int value, int prevNumber, int compare)
+    private bool CompareLeft(int value, int prevNumber, int compare)
     {
-        if (compare < 0) return false;
-        var overflow = prevNumber > value;
-        return (prevNumber < compare || overflow) && value >= compare || prevNumber < compare && overflow;
+        if (compare < 0 || compare == prevNumber && compare == _tcntWritten) return false;
+        return prevNumber > value ? compare == prevNumber : prevNumber <= compare && compare < value;
     }
 
     /// <summary>
-    /// The counter value at which a compare match reaches the output pin.
+    /// The counter value whose match reaches the output pin.
     /// <para>
-    /// In fast PWM the waveform generator updates OCnx on the timer clock that follows
-    /// the match, so the pulse is OCRnx + 1 counts wide. The ATmega328P datasheet spells
-    /// out both ends of that: OCRnx at BOTTOM gives a narrow spike once per period, and
-    /// OCRnx at MAX a constant level. Past TOP there is no match left to reach the pin,
-    /// which this reports as -1, and the level written at BOTTOM stands for the whole
-    /// period.
+    /// In fast PWM the pin acts on the match like the flag, on the clock that leaves OCRnx, so
+    /// the pulse is OCRnx + 1 counts wide. The ATmega328P datasheet spells out both ends of
+    /// that: OCRnx at BOTTOM gives a narrow spike once per period, and OCRnx at TOP a constant
+    /// level, the match and BOTTOM coming on the same clock. Past TOP there is no match left to
+    /// reach the pin, which this reports as -1, and the level written at BOTTOM stands for the
+    /// whole period.
     /// </para>
     /// <para>
-    /// Toggle mode (COMnx = 1) and the non-PWM modes keep the match value: flipping the
-    /// pin a clock later only shifts the phase, and in fast PWM mode 7 OCRnA is TOP, so
-    /// clamping would leave nothing to toggle on.
+    /// Toggle mode (COMnx = 1) and the non-PWM modes keep the match value: in fast PWM mode 7
+    /// OCRnA is TOP, so clamping would leave nothing to toggle on.
     /// </para>
     /// </summary>
     private int PinCompareValue(int ocr, byte compValue)
     {
         if (_timerMode != TimerMode.FastPWM || compValue == 1) return ocr;
-        return ocr + 1 > _cachedTop ? -1 : ocr + 1;
+        return ocr >= _cachedTop ? -1 : ocr;
     }
 
     private void CheckForceCompare(int value)

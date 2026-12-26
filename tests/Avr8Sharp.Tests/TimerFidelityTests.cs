@@ -143,11 +143,11 @@ public class TimerFidelity : AvrTestBase
 		});
 	}
 
-	// Single slope: set with TOV1, on the clock from TOP to BOTTOM; dual slope: when the count reaches TOP
+	// Set on the clock that leaves TOP (Figure 15-12): single slope with TOV1, from TOP to BOTTOM; dual slope from TOP to TOP - 1
 	[TestCase (WGM13 | WGM12, 0, 1002UL, 2003UL, TestName = "Icf1SetAtTopInMode12")]
 	[TestCase (WGM13 | WGM12, WGM11, 1002UL, 2003UL, TestName = "Icf1SetAtTopInMode14")]
-	[TestCase (WGM13, 0, 1001UL, 3001UL, TestName = "Icf1SetAtTopInMode8")]
-	[TestCase (WGM13, WGM11, 1001UL, 3001UL, TestName = "Icf1SetAtTopInMode10")]
+	[TestCase (WGM13, 0, 1002UL, 3002UL, TestName = "Icf1SetAtTopInMode8")]
+	[TestCase (WGM13, WGM11, 1002UL, 3002UL, TestName = "Icf1SetAtTopInMode10")]
 	public void Icf1SetWhenCounterReachesIcrTop (int wgmB, int wgmA, ulong firstTop, ulong nextTop)
 	{
 		// ICR1 = 1000 and the count starts on the cycle after the TCCR1B write
@@ -258,12 +258,13 @@ public class TimerFidelity : AvrTestBase
 		Cpu.WriteData (TCCR0B, CS01 | CS00); // Prescaler 64, interrupts disabled
 		RunTo (2 * 256 * 64 + 2);
 
+		// A match acts on the clock that leaves OCR0x: OCR0B = 0 on the first count and after each wrap
 		Assert.That (raised, Is.EqualTo (new[] {
-			(TimerEvent.CompareA, 100UL * 64),
-			(TimerEvent.CompareB, 256UL * 64), // OCR0B = 0 matches on the wrap
+			(TimerEvent.CompareB, 1UL * 64),
+			(TimerEvent.CompareA, 101UL * 64),
 			(TimerEvent.Overflow, 256UL * 64),
-			(TimerEvent.CompareA, 356UL * 64),
-			(TimerEvent.CompareB, 512UL * 64),
+			(TimerEvent.CompareB, 257UL * 64),
+			(TimerEvent.CompareA, 357UL * 64),
 			(TimerEvent.Overflow, 512UL * 64),
 		}));
 	}
