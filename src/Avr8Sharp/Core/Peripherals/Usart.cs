@@ -614,6 +614,11 @@ public class UsartPeripheral
         if (!_txBufferFull)
         {
             _txShiftBusy = false;
+            // Master SPI mode: "When a complete frame is transmitted, a new frame can directly follow it, or the
+            // communication line can be set to an idle (high) state" (Frame Formats), the pin control logic being
+            // "identical in both modes of operation" (Overview). TXD returns high at the end of the frame, on the edge
+            // that would set up the next frame's first bit (Figure 21-1), and only when no frame follows.
+            if (MasterSpiMode && _txdDriven) _txdPort!.SetAlternateValue(_config.TxdPin, true);
             _cpu.SetInterruptFlag(_txc);
             // A transmitter disabled during the frame lets go of TXD now (datasheet, Disabling the Transmitter)
             if (_txdDriven && !TxEnable) UpdatePins();
