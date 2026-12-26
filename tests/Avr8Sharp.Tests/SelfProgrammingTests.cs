@@ -38,6 +38,8 @@ public class SelfProgramming
 
 	private void RunToBreak (IInstructionDecoder decoder, int maxInstructions = 2_000_000)
 	{
+		// A CPU halted in a page operation passes it in one step, as the run loops with no target do
+		_cpu.SleepLimit = ulong.MaxValue;
 		for (var i = 0; i < maxInstructions; i++) {
 			if (_cpu.ProgramMemory[_cpu.Pc] == Break) return;
 			decoder.Decode (_cpu);
@@ -164,6 +166,52 @@ public class SelfProgramming
 			for (var i = 0; i < 64; i++) Assert.That (_cpu.ProgramMemory[0x3800 + i], Is.EqualTo (0xffff), $"word {i}");
 			Assert.That (_cpu.Mmio.Data[21], Is.Zero, "the erase is over when the next instruction runs");
 			Assert.That (_cpu.Cycles, Is.GreaterThanOrEqualTo ((ulong)OperationCycles));
+		});
+	}
+
+	[Test (Description = "The halt of a page operation passes in time: clock events in it run on their cycle, a run stops on its target, no interrupt is served")]
+	public void Nrww_Page_Erase_Halt_Passes_In_Time ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_cpu.SetProgramWord (0x3800, 0x1234);
+		Load (0x7e00, @"
+			ldi r30, 0x00
+			ldi r31, 0x70
+			ldi r16, 0x03
+			sei
+			out 0x37, r16
+			spm
+			break
+		");
+		_cpu.Pc = 0x3f00;
+		var decoder = new NativeLutDecoder ();
+		var ticks = new List<ulong> ();
+		Action? tick = null;
+		tick = () => {
+			ticks.Add (_cpu.Cycles);
+			_cpu.ScheduleClockEvent (tick!, 10_000);
+		};
+		_cpu.ScheduleClockEvent (tick, 10_000);
+		// An interrupt a host raises during the operation: vector at word 0x10, which holds no code here
+		var request = new InterruptConfig (0x10, 0x6e, 1, 0x35, 1);
+		_cpu.Mmio.Data[0x6e] = 1;
+
+		decoder.RunUntil (_cpu, 30_000);
+		_cpu.SetInterruptFlag (request);
+		decoder.RunUntil (_cpu, 30_100);
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu.Cycles, Is.EqualTo (30_100UL), "the run stopped on its target, in the middle of the operation");
+			Assert.That (ticks, Is.EqualTo (new ulong[] { 10_000, 20_000, 30_000 }), "each event on its cycle");
+			Assert.That (_cpu.Pc, Is.EqualTo (0x3f05), "still on the SPM: the request is not served while the CPU is halted");
+			Assert.That (_cpu.ProgramMemory[0x3800], Is.EqualTo (0x1234), "the page is erased when the operation ends");
+		});
+
+		_cpu.ClearInterrupt (request);
+		RunToBreak (decoder, 10);
+		Assert.Multiple (() => {
+			Assert.That (_cpu.Cycles, Is.InRange ((ulong)OperationCycles, (ulong)OperationCycles + 20));
+			Assert.That (_cpu.ProgramMemory[0x3800], Is.EqualTo (0xffff));
 		});
 	}
 

@@ -811,7 +811,8 @@ public static unsafe class Opcodes
         var postIncrement = (opcode & 0x10) != 0;
         if (postIncrement) RequireXmega(cpu, opcode, "SPM Z+");
         cpu._selfProgramming?.Spm();
-        if (postIncrement) cpu.SetReg16(30, (ushort)(cpu.GetReg16(30) + 2));
+        // Not while the instruction is still executing, halted in its page operation
+        if (postIncrement && cpu._haltedUntil == 0) cpu.SetReg16(30, (ushort)(cpu.GetReg16(30) + 2));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

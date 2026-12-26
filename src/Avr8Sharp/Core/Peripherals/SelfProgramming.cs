@@ -363,9 +363,17 @@ public class SelfProgrammingPeripheral
         }
     }
 
-    /// <summary>Runs the SPM instruction at <c>Cpu.Pc</c>.</summary>
+    /// <summary>
+    /// Runs the SPM instruction at <c>Cpu.Pc</c>. One that halts the CPU for its page operation keeps the
+    /// program counter on itself and runs again until the operation is over (<c>Cpu._haltedUntil</c>).
+    /// </summary>
     internal void Spm()
     {
+        if (_cpu._haltedUntil != 0)
+        {
+            if (!_cpu.StayHalted()) Complete();
+            return;
+        }
         var command = _command;
         // No command written within the last four cycles, or SIGRD ("An SPM instruction ... will have no effect")
         if (command == 0 || command == (SIGRD | SPMEN) || _cpu.Cycles > _armedAt + 4) return;
@@ -483,10 +491,11 @@ public class SelfProgrammingPeripheral
         var duration = (int)Math.Max(1, Math.Round(FrequencyHz * ProgrammingTimeSeconds));
         // "When erasing or writing a page located inside the NRWW section, the CPU is halted during the entire operation"
         // (ATtinies: "The CPU is halted during the Page Erase operation"). Lock bits: "the entire Flash can be read".
+        // The oscillator and the peripherals keep running: the time passes with the SPM still executing.
         if (command != (BLBSET | SPMEN) && (!_boot || page >= NrwwStart))
         {
-            _cpu.Cycles += (ulong)duration;
-            Complete();
+            _cpu._haltedUntil = _cpu.Cycles + (ulong)duration;
+            _cpu.StayHalted();
             return;
         }
         // SPMEN and the command bit stay set until the operation is done

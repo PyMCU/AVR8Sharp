@@ -74,6 +74,26 @@ public unsafe partial class Cpu
 	public event Action<byte>? OnSleep;
 	/// <summary>Where this chip keeps SE and the sleep mode bits. Boards for the ATtinies set it.</summary>
 	public SleepConfig SleepConfig { get; set; } = SleepConfig.Smcr;
+	// The cycle up to which an instruction that is still executing halts the CPU (SPM in a page operation),
+	// 0 when none does. No interrupt is served meanwhile.
+	internal ulong _haltedUntil;
+
+	/// <summary>
+	/// For an instruction that halts the CPU: true while the halt lasts, having put the program counter back
+	/// on the instruction, so that it runs again, and passed the time as a sleep does; false once it is over.
+	/// </summary>
+	internal bool StayHalted ()
+	{
+		if (Cycles >= _haltedUntil) {
+			_haltedUntil = 0;
+			return false;
+		}
+		Pc--;
+		var until = Math.Min (Math.Min (_nextEventCycle, _sleepLimit), _haltedUntil);
+		if (until > Cycles + 1) Cycles = until - 1;
+		return true;
+	}
+
 	// The cycle the clock event being served was due on, ulong.MaxValue outside of one
 	private ulong _eventCycle = ulong.MaxValue;
 
@@ -374,6 +394,7 @@ public unsafe partial class Cpu
 		_interruptHold = false;
 		_sleeping = false;
 		_wakeAt = 0;
+		_haltedUntil = 0;
 		ResetClocks ();
 		_clockHead = 0;
 		_clockEventCount = 0;
@@ -636,7 +657,7 @@ public unsafe partial class Cpu
 			}
 		}
 
-		if (_nextInterrupt < 0 || !InterruptsEnabled) return;
+		if (_nextInterrupt < 0 || !InterruptsEnabled || _haltedUntil != 0) return;
     
 		if (_sleeping) {
 			// Asleep nothing is served. The request starts the oscillator; the SLEEP instruction ends the
