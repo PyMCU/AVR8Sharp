@@ -109,7 +109,7 @@ public class TimerAttinyFidelity : AvrTestBase
                 Cpu.Mmio.Data[SPH] = 0x10;
             }
 
-            var flags = Cpu.Mmio.Data[TIFR] & TC1Flags;
+            var flags = Cpu.ReadData(TIFR) & TC1Flags;
             if (flags != 0)
             {
                 log.Append($"{Cpu.Cycles}:f{flags:x2};");
@@ -258,7 +258,7 @@ public class TimerAttinyFidelity : AvrTestBase
         }
 
         public string State() =>
-            $"cycle={Cpu.Cycles} pc={Cpu.Pc} tifr={Cpu.Mmio.Data[TIFR]:x2} pins={Cpu.Mmio.Data[PINB]:x2} tcnt={Timer.DebugTCNT}";
+            $"cycle={Cpu.Cycles} pc={Cpu.Pc} tifr={Cpu.ReadData(TIFR):x2} pins={Cpu.Mmio.Data[PINB]:x2} tcnt={Timer.DebugTCNT}";
     }
 
     [TestCase(1)]
@@ -490,7 +490,7 @@ public class TimerAttinyFidelity : AvrTestBase
         for (var cycle = 2UL; cycle < 10; cycle++)
         {
             RunTo(cycle);
-            Assert.That(Cpu.Mmio.Data[TIFR] & TC1Flags, Is.EqualTo(TC1Flags), $"cycle {cycle}");
+            Assert.That(Cpu.ReadData(TIFR) & TC1Flags, Is.EqualTo(TC1Flags), $"cycle {cycle}");
             Cpu.WriteData(TIFR, TC1Flags);
         }
     }
@@ -701,7 +701,7 @@ public class TimerAttinyFidelity : AvrTestBase
         RunTo(1 + 39);
         Cpu.WriteData(TIFR, TC1Flags);
         RunTo(1 + 41);
-        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.EqualTo(OCF1A));
+        Assert.That(Cpu.ReadData(TIFR) & OCF1A, Is.EqualTo(OCF1A));
     }
 
     [TestCase(COM1A1, PinState.High, Description = "COM1A = 10 with OCR1A = OCR1C holds OC1A high")]
@@ -744,9 +744,9 @@ public class TimerAttinyFidelity : AvrTestBase
         Cpu.WriteData(TCCR1, CTC1 | 1);
         Start(1);
         RunTo(1 + 1);
-        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.Zero);
+        Assert.That(Cpu.ReadData(TIFR) & OCF1A, Is.Zero);
         RunTo(1 + 2);
-        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.EqualTo(OCF1A));
+        Assert.That(Cpu.ReadData(TIFR) & OCF1A, Is.EqualTo(OCF1A));
     }
 
     [Test(Description = "FOC1B uses the COM1B bits written in the same GTCCR write, and sets no flag")]
@@ -758,7 +758,7 @@ public class TimerAttinyFidelity : AvrTestBase
         Assert.Multiple(() =>
         {
             Assert.That(_portB.GetPinState(4), Is.EqualTo(PinState.High));
-            Assert.That(Cpu.Mmio.Data[TIFR], Is.Zero);
+            Assert.That(Cpu.ReadData(TIFR), Is.Zero);
             Assert.That(Cpu.Mmio.Data[GTCCR] & FOC1B, Is.Zero);
         });
     }

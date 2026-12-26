@@ -135,7 +135,7 @@ public class TimerAttiny : AvrTestBase
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
-            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
+            Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.Zero);
         });
     }
 
@@ -147,7 +147,7 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCCR1, CTC1 | CS10);
         Start(1);
         RunTo(2);
-        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+        Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.EqualTo(TOV1));
     }
 
     [Test(Description = "In PWM mode TOV1 is set at the compare match with OCR1C")]
@@ -161,7 +161,7 @@ public class TimerAttiny : AvrTestBase
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
-            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+            Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.EqualTo(TOV1));
         });
     }
 
@@ -174,7 +174,7 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCNT1, 4);
         Start(1);
         RunTo(3);
-        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.EqualTo(OCF1A));
+        Assert.That(Cpu.ReadData(TIFR) & OCF1A, Is.EqualTo(OCF1A));
     }
 
     [Test(Description = "Should set OCF1B when timer matches OCR1B")]
@@ -186,7 +186,7 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCNT1, 9);
         Start(1);
         RunTo(3);
-        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1B, Is.EqualTo(OCF1B));
+        Assert.That(Cpu.ReadData(TIFR) & OCF1B, Is.EqualTo(OCF1B));
     }
 
     [Test(Description = "Should fire the COMPA interrupt when enabled")]
@@ -216,7 +216,7 @@ public class TimerAttiny : AvrTestBase
         Start(1);
         RunTo(32001);
 
-        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Not.Zero);
+        Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.Not.Zero);
     }
 
     [Test(Description = "Should clear TOV1 by writing 1 to TIFR")]
@@ -227,9 +227,9 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCCR1, PWM1A | CS10);
         Start(1);
         RunTo(2);
-        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+        Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.EqualTo(TOV1));
         Cpu.WriteData(TIFR, TOV1);
-        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
+        Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.Zero);
     }
 
     // ── Register layout and normal mode ───────────────────────────────────────
@@ -251,7 +251,7 @@ public class TimerAttiny : AvrTestBase
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
-            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+            Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.EqualTo(TOV1));
         });
     }
 
@@ -268,7 +268,7 @@ public class TimerAttiny : AvrTestBase
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.Pc, Is.EqualTo(0x04));
-            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
+            Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.Zero);
         });
     }
 
@@ -328,13 +328,13 @@ public class TimerAttiny : AvrTestBase
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(255));
-            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
+            Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.Zero);
         });
         RunTo(1 + 6);
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
-            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+            Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.EqualTo(TOV1));
         });
     }
 
@@ -351,9 +351,9 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TIFR, TOV1);
         Assert.Multiple(() =>
         {
-            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
-            Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.EqualTo(OCF1A));
-            Assert.That(Cpu.Mmio.Data[TIFR] & (1 << 1), Is.EqualTo(1 << 1));
+            Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.Zero);
+            Assert.That(Cpu.ReadData(TIFR) & OCF1A, Is.EqualTo(OCF1A));
+            Assert.That(Cpu.ReadData(TIFR) & (1 << 1), Is.EqualTo(1 << 1));
         });
     }
 
@@ -371,9 +371,9 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCCR1, CS10);
         Start(1);
         RunTo(2);
-        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+        Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.EqualTo(TOV1));
         Cpu.WriteData(TIFR, 1 << 1); // clear TOV0 only
-        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+        Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.EqualTo(TOV1));
     }
 
     // ── Output compare ────────────────────────────────────────────────────────
@@ -489,12 +489,12 @@ public class TimerAttiny : AvrTestBase
         Start(1);
         RunTo(1 + 99);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(99));
-        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
+        Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.Zero);
         RunTo(1 + 100);
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
-            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+            Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.EqualTo(TOV1));
         });
     }
 

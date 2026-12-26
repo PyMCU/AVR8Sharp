@@ -292,12 +292,21 @@ public class AttinyTimer1Peripheral
             if (deadTime != 0) cpu.Mmio.RegisterWrite(deadTime, (_, _, _, _) => Frozen);
         }
 
+        // TIFR as read: the flags that have come through the output synchronisation by now
+        cpu.Mmio.RegisterRead(_config.TIFR, address =>
+        {
+            SettleFlags();
+            return _cpu.Mmio.Data[address];
+        });
+
         // TIFR and TIMSK are shared with Timer0: only touch the TC1 bits.
         cpu.Mmio.RegisterWrite(_config.TIFR, (value, oldValue, _, _) =>
         {
-            // A hook that ran before this one may have overwritten the whole register.
+            // A hook that ran before this one may have overwritten the whole register. The flags that have come
+            // through the output synchronisation by now count as set before the write
             var mine = _config.TOV1 | _config.OCF1A | _config.OCF1B;
-            _cpu.Mmio.Data[_config.TIFR] = (byte)((_cpu.Mmio.Data[_config.TIFR] & ~mine) | (oldValue & mine));
+            var arrived = SettleFlags();
+            _cpu.Mmio.Data[_config.TIFR] = (byte)((_cpu.Mmio.Data[_config.TIFR] & ~mine) | ((oldValue | arrived) & mine));
             if (Frozen) return true;
             _cpu.ClearInterruptByFlag(_ovf, value);
             _cpu.ClearInterruptByFlag(_ocfa, value);
@@ -447,6 +456,9 @@ public class AttinyTimer1Peripheral
     // TCNT1 as the output synchronisation register holds it: on CK the count of the cycle before, which differs from
     // the counter's only in a cycle with a clock (or a TCNT1 write reaching the counter) of its own; on PCK the count
     private int _beforeNow;
+    // The last wrap to BOTTOM: from which count, on which unit
+    private int _wrapFrom;
+    private ulong _wrapUnit = ulong.MaxValue;
     // The unit from which a TCNT1 write that reached the input synchronisation is the count
     private ulong _tcntLandsAt;
     private ulong _beforeNowUnit = ulong.MaxValue;
@@ -481,42 +493,98 @@ public class AttinyTimer1Peripheral
     private void RaiseFlag(int flag, ulong unit)
     {
         var cycle = (unit + _cycleUnits - 1) / _cycleUnits;
-        Arrange(flag, cycle + (ulong)ReadDelay);
-        Arrange(3 + flag, cycle + (ulong)RequestDelay);
+        ArriveInTifr(flag, cycle + (ulong)ReadDelay);
+        // A request only matters while its interrupt is enabled: a TIMSK write that enables it later finds the
+        // flag set and requests then (Cpu.UpdateInterruptEnable), so a disabled one needs no event
+        var config = Flag(flag);
+        if ((_cpu.Mmio.Data[config.EnableRegister] & config.EnableMask) != 0) Arrange(3 + flag, cycle + (ulong)RequestDelay);
+    }
+
+    // Whether the event of a slot is pending, kept here: a PWM at PCK raises flags several times per CPU cycle
+    private readonly bool[] _flagPending = new bool[6];
+
+    // A flag on its way to TIFR needs no event: nobody sees TIFR but through a read or a write of it, or the request
+    // of an enabled interrupt, and each of those settles what has arrived by then. First and last cycle a flag of
+    // those still on their way arrives; ulong.MaxValue for none
+    private readonly ulong[] _tifrFirst = [ulong.MaxValue, ulong.MaxValue, ulong.MaxValue];
+    private readonly ulong[] _tifrLast = new ulong[3];
+    // The first of _tifrFirst
+    private ulong _tifrNext = ulong.MaxValue;
+
+    private void ArriveInTifr(int flag, ulong cycle)
+    {
+        if (cycle <= _clock.Cycles)
+        {
+            SetTifrBit(flag);
+            return;
+        }
+        if (_tifrFirst[flag] == ulong.MaxValue) _tifrFirst[flag] = cycle;
+        _tifrLast[flag] = cycle;
+        if (cycle < _tifrNext) _tifrNext = cycle;
+    }
+
+    private void SetTifrBit(int flag)
+    {
+        var config = Flag(flag);
+        _cpu.Mmio.Data[config.FlagRegister] |= (byte)config.FlagMask;
+    }
+
+    // Puts in TIFR the flags whose cycle has come; returns their bits
+    private int SettleFlags()
+    {
+        var now = _clock.Cycles;
+        // Nothing on its way has arrived yet: the case on every count of a PWM
+        if (_tifrNext > now) return 0;
+        var arrived = 0;
+        for (var flag = 0; flag < 3; flag++)
+        {
+            if (_tifrFirst[flag] > now) continue;
+            SetTifrBit(flag);
+            arrived |= Flag(flag).FlagMask;
+            // shortcut: of several on their way only the first and the last are kept; one cleared in between and
+            // set again by a middle one is seen set again only from the last
+            _tifrFirst[flag] = _tifrLast[flag] > now ? _tifrLast[flag] : ulong.MaxValue;
+        }
+        _tifrNext = Math.Min(_tifrFirst[0], Math.Min(_tifrFirst[1], _tifrFirst[2]));
+        return arrived;
     }
 
     private void Arrange(int slot, ulong due)
     {
-        var now = _clock.Cycles;
-        if (_cpu.IsClockEventPending(_flagEvents[slot]))
+        if (_flagPending[slot])
         {
             if (due > _flagDue[slot]) _flagDue[slot] = due;
             return;
         }
+        var now = _clock.Cycles;
         if (due <= now)
         {
             Perform(slot);
             return;
         }
         _flagDue[slot] = due;
+        _flagPending[slot] = true;
         _flagEvents[slot] = _cpu.ScheduleClockEvent(_flagActions[slot], (int)(due - now), _clock);
     }
 
     private void FlagEvent(int slot)
     {
+        _flagPending[slot] = false;
         Perform(slot);
         var now = _clock.Cycles;
-        if (_flagDue[slot] > now) _flagEvents[slot] = _cpu.ScheduleClockEvent(_flagActions[slot], (int)(_flagDue[slot] - now), _clock);
+        if (_flagDue[slot] <= now) return;
+        _flagPending[slot] = true;
+        _flagEvents[slot] = _cpu.ScheduleClockEvent(_flagActions[slot], (int)(_flagDue[slot] - now), _clock);
     }
 
     private InterruptConfig Flag(int flag) => flag == 0 ? _ovf : flag == 1 ? _ocfa : _ocfb;
 
     private void Perform(int slot)
     {
+        // The request of an enabled interrupt (slots 3 to 5); a one written to TIFR in between cleared it: no request
+        SettleFlags();
         var flag = Flag(slot % 3);
-        if (slot < 3) _cpu.Mmio.Data[flag.FlagRegister] |= (byte)flag.FlagMask;
-        // A one written to TIFR in between cleared it: no request
-        else if ((_cpu.Mmio.Data[flag.FlagRegister] & flag.FlagMask) != 0) _cpu.SetInterruptFlag(flag);
+        if ((_cpu.Mmio.Data[flag.FlagRegister] & flag.FlagMask) != 0) _cpu.SetInterruptFlag(flag);
     }
 
     private int Pllcsr => _config.PLLCSR != 0 ? _cpu.Mmio.Data[_config.PLLCSR] : 0;
@@ -579,6 +647,9 @@ public class AttinyTimer1Peripheral
         // The reset dropped the events that served them
         _inputCount = 0;
         _beforeNowUnit = ulong.MaxValue;
+        Array.Clear(_flagPending);
+        Array.Fill(_tifrFirst, ulong.MaxValue);
+        _tifrNext = ulong.MaxValue;
         _cpu.Mmio.Data[_config.TCNT1] = 0;
         _cpu.Mmio.Data[_config.OCR1A] = 0;
         _cpu.Mmio.Data[_config.OCR1B] = 0;
@@ -588,6 +659,8 @@ public class AttinyTimer1Peripheral
 
     public void Count(bool reschedule)
     {
+        // A host that looks at Mmio.Data sees the flags that have arrived by the timer's last event
+        SettleFlags();
         var now = _clock.Cycles * _cycleUnits;
         var clockNow = false;
         ulong pending = 0;
@@ -604,17 +677,10 @@ public class AttinyTimer1Peripheral
             // A CPU write to TCNT1 has priority over the counts that go by until it lands
             if (!landing)
             {
-                // The count before the clock of this cycle is what TCNT1 reads in it, see SynchronisedTcnt
-                if (clockNow)
-                {
-                    Advance(clocks - 1, from);
-                    _beforeNow = _tcnt;
-                    Advance(1, _lastUnit - _clockUnits);
-                }
-                else
-                {
-                    Advance(clocks, from);
-                }
+                Advance(clocks, from);
+                // The count before the clock of this cycle, what TCNT1 reads in it on CK (see SynchronisedTcnt): on CK
+                // that clock moved the counter by one, or wrapped it to BOTTOM
+                if (clockNow) _beforeNow = _tcnt == 0 && _wrapUnit == now ? _wrapFrom : _tcnt - 1;
             }
         }
 
@@ -693,6 +759,8 @@ public class AttinyTimer1Peripheral
             clocks -= toWrap + 1;
             unit += (toWrap + 1) * _clockUnits;
             _tcnt = 0;
+            _wrapFrom = wrapAt;
+            _wrapUnit = unit;
             Wrap(unit, wrapAt == 0xff);
 
             // Two whole periods from BOTTOM change nothing: skip pairs, but walk the last two
