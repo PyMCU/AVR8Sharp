@@ -432,6 +432,260 @@ public class SerialPins : AvrTestBase
 		}
 	}
 
+	// ── SPI ──────────────────────────────────────────────────────────────────
+
+	[Test (Description = "SPI master: MISO is an input whatever DDRB4 holds, MOSI and SCK follow DDRB, SCK idles at CPOL")]
+	public void Spi_Master_PinDirections ()
+	{
+		Cpu.WriteData (DDRB, (1 << MISO) | (1 << MOSI));
+		Cpu.WriteData (SPCR, SPE | MSTR | CPOL);
+
+		Assert.That (_portB.GetPinState (MISO), Is.EqualTo (PinState.Input));
+		Assert.That (_portB.GetPinState (MOSI), Is.EqualTo (PinState.Low));
+		Assert.That (_portB.GetPinState (SCK), Is.EqualTo (PinState.Input), "SCK follows DDRB5");
+
+		Cpu.WriteData (DDRB, (1 << MISO) | (1 << MOSI) | (1 << SCK) | (1 << SS));
+		Assert.That (_portB.GetPinState (SCK), Is.EqualTo (PinState.High), "idle at CPOL = 1");
+		Assert.That (_portB.GetPinState (SS), Is.EqualTo (PinState.Low), "SS is a general output: PORTB2");
+
+		Cpu.WriteData (SPCR, SPE | MSTR);
+		Assert.That (_portB.GetPinState (SCK), Is.EqualTo (PinState.Low), "idle at CPOL = 0");
+
+		Cpu.WriteData (SPCR, 0);
+		Assert.That (_portB.GetPinState (MISO), Is.EqualTo (PinState.Low), "back to DDRB4 and PORTB4");
+	}
+
+	[Test (Description = "SPI slave: MOSI, SCK and SS are inputs; MISO follows DDRB4 while SS is low and is an input while SS is high")]
+	public void Spi_Slave_PinDirections ()
+	{
+		Cpu.WriteData (DDRB, 0x3c);
+		_portB.SetPinValue (SS, true);
+		Cpu.WriteData (SPCR, SPE);
+
+		Assert.That (_portB.GetPinState (MOSI), Is.EqualTo (PinState.Input));
+		Assert.That (_portB.GetPinState (SCK), Is.EqualTo (PinState.Input));
+		Assert.That (_portB.GetPinState (SS), Is.EqualTo (PinState.Input));
+		Assert.That (_portB.GetPinState (MISO), Is.EqualTo (PinState.Input));
+
+		_portB.SetPinValue (SS, false);
+		Assert.That (_portB.GetPinState (MISO), Is.EqualTo (PinState.Low));
+
+		Cpu.WriteData (DDRB, 0x2c);
+		Assert.That (_portB.GetPinState (MISO), Is.EqualTo (PinState.Input), "DDRB4 clear");
+	}
+
+	[Test (Description = "SPI master, mode 0: MOSI is set up at the SPDR write, SCK rises in mid-bit and falls at its end, SPIF after eight periods")]
+	public void Spi_Master_Mode0_EdgesAtTheClockRate ()
+	{
+		Cpu.WriteData (DDRB, (1 << SCK) | (1 << MOSI) | (1 << SS));
+		Cpu.WriteData (SPCR, SPE | MSTR); // f/4: 4 cycles per bit
+		var mosiAtRise = new List<bool> ();
+		_portB.AddListener ((value, previous) => {
+			if (((value ^ previous) & (1 << SCK)) == 0) return;
+			_edges.Add ((Cpu.Cycles, (value & (1 << SCK)) != 0));
+			if ((value & (1 << SCK)) != 0) mosiAtRise.Add ((value & (1 << MOSI)) != 0);
+		});
+		Run (3);
+		var start = Cpu.Cycles;
+
+		Cpu.WriteData (SPDR, 0xA5);
+		Assert.That (_portB.GetPinState (MOSI), Is.EqualTo (PinState.High), "bit 7 before the first edge");
+		Run (31);
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.Zero);
+		Run (1);
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.EqualTo (SPIF));
+
+		var expected = Enumerable.Range (0, 8).SelectMany (i => new[] { (start + (ulong)(4 * i + 2), true), (start + (ulong)(4 * i + 4), false) });
+		Assert.That (_edges, Is.EqualTo (expected));
+		Assert.That (mosiAtRise, Is.EqualTo (new[] { true, false, true, false, false, true, false, true }));
+		Assert.That (Cpu.Mmio.Data[SPDR], Is.EqualTo (0x00), "no device: shifted in from a floating MISO");
+	}
+
+	[Test (Description = "SPI master, mode 3, LSB first: SCK idles high, falls at the SPDR write and rises in mid-bit, SPIF half a period after the last edge")]
+	public void Spi_Master_Mode3_LsbFirst ()
+	{
+		Cpu.WriteData (DDRB, (1 << SCK) | (1 << MOSI) | (1 << SS));
+		Record (_portB, SCK);
+		Cpu.WriteData (SPCR, SPE | MSTR | CPOL | CPHA | DORD);
+		Assert.That (_edges, Is.EqualTo (new[] { (Cpu.Cycles, true) }), "SCK goes to its idle level");
+		_edges.Clear ();
+		_spi.OnTransfer = _ => 0x3C;
+		var mosiAtRise = new List<bool> ();
+		_portB.AddListener ((value, previous) => {
+			if (((value ^ previous) & (1 << SCK)) != 0 && (value & (1 << SCK)) != 0) mosiAtRise.Add ((value & (1 << MOSI)) != 0);
+		});
+		Run (3);
+		var start = Cpu.Cycles;
+
+		Cpu.WriteData (SPDR, 0x35);
+		Run (31);
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.Zero);
+		Run (1);
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.EqualTo (SPIF));
+
+		var expected = Enumerable.Range (0, 8).SelectMany (i => new[] { (start + (ulong)(4 * i), false), (start + (ulong)(4 * i + 2), true) });
+		Assert.That (_edges, Is.EqualTo (expected));
+		Assert.That (mosiAtRise, Is.EqualTo (new[] { true, false, true, false, true, true, false, false }));
+		Assert.That (Cpu.Mmio.Data[SPDR], Is.EqualTo (0x3C), "the byte-level device answers");
+	}
+
+	[Test (Description = "SPI master without a byte-level device: the byte is shifted in from MISO on the sampling edges")]
+	public void Spi_Master_ShiftsInFromMiso ()
+	{
+		Cpu.WriteData (DDRB, (1 << SCK) | (1 << MOSI) | (1 << SS));
+		Cpu.WriteData (SPCR, SPE | MSTR | SPR0);
+		const int reply = 0x96;
+		var bit = 0;
+		_portB.SetPinValue (MISO, (reply & 0x80) != 0);
+		// The device sets up its next bit on the trailing (falling) edge
+		_portB.AddListener ((value, previous) => {
+			if (((value ^ previous) & (1 << SCK)) != 0 && (value & (1 << SCK)) == 0 && ++bit < 8)
+				_portB.SetPinValue (MISO, (reply & (0x80 >> bit)) != 0);
+		});
+
+		Cpu.WriteData (SPDR, 0x00);
+		Run (_spi.TransferCycles);
+
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.EqualTo (SPIF));
+		Assert.That (Cpu.Mmio.Data[SPDR], Is.EqualTo (reply));
+	}
+
+	[Test (Description = "SPI master with a byte-level device and nothing listening to the port: one event per byte, SCK stays idle")]
+	public void Spi_Master_NotObserved_OneEventPerByte ()
+	{
+		Cpu.WriteData (DDRB, (1 << SCK) | (1 << MOSI) | (1 << SS));
+		Cpu.WriteData (SPCR, SPE | MSTR);
+		_spi.OnTransfer = _ => 0x42;
+
+		Cpu.WriteData (SPDR, 0x11);
+		Run (2);
+		Assert.That (Cpu.Mmio.Data[PINB] & (1 << SCK), Is.Zero);
+		Run (_spi.TransferCycles - 3);
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.Zero);
+		Run (1);
+
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.EqualTo (SPIF));
+		Assert.That (Cpu.Mmio.Data[SPDR], Is.EqualTo (0x42));
+	}
+
+	[Test (Description = "SPI master: a stopped clock (PRSPI) holds SCK where it is, and the byte carries on when the clock runs again")]
+	public void Spi_Master_FrozenByItsClock ()
+	{
+		Cpu.WriteData (DDRB, (1 << SCK) | (1 << MOSI) | (1 << SS));
+		Cpu.WriteData (SPCR, SPE | MSTR);
+		Record (_portB, SCK);
+		Run (3);
+		var start = Cpu.Cycles;
+
+		Cpu.WriteData (SPDR, 0xFF);
+		Run (3);
+		_spi.ClockGate.PowerReduced = true;
+		Run (100);
+		_spi.ClockGate.PowerReduced = false;
+		Run (29);
+
+		Assert.That (_edges[0], Is.EqualTo ((start + 2, true)));
+		Assert.That (_edges[1], Is.EqualTo ((start + 100 + 4, false)));
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.EqualTo (SPIF));
+		Assert.That (_edges[^1], Is.EqualTo ((start + 100 + 32, false)));
+	}
+
+	[Test (Description = "SPI master: SS as an input driven low clears MSTR and sets SPIF, also during a transfer, which is dropped")]
+	public void Spi_Master_ModeFault ()
+	{
+		Cpu.WriteData (DDRB, (1 << SCK) | (1 << MOSI));
+		_portB.SetPinValue (SS, true);
+		Cpu.WriteData (SPCR, SPE | MSTR);
+		Cpu.WriteData (SPDR, 0x55);
+		Run (5);
+
+		_portB.SetPinValue (SS, false);
+
+		Assert.That (Cpu.Mmio.Data[SPCR] & MSTR, Is.Zero);
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.EqualTo (SPIF));
+		Assert.That (_portB.GetPinState (SCK), Is.EqualTo (PinState.Input), "a slave: SCK and MOSI become inputs");
+		Assert.That (_portB.GetPinState (MOSI), Is.EqualTo (PinState.Input));
+		Cpu.ReadData (SPSR);
+		Cpu.ReadData (SPDR);
+		Run (_spi.TransferCycles);
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.Zero, "the dropped transfer does not complete");
+
+		// Setting MSTR again while SS is held low faults again at once
+		Cpu.WriteData (SPCR, SPE | MSTR);
+		Assert.That (Cpu.Mmio.Data[SPCR] & MSTR, Is.Zero);
+	}
+
+	[Test (Description = "SPI master: SS as an output, or an input nothing drives, does not affect the SPI")]
+	public void Spi_Master_NoModeFault ()
+	{
+		Cpu.WriteData (DDRB, (1 << SCK) | (1 << MOSI) | (1 << SS));
+		Cpu.WriteData (SPCR, SPE | MSTR);
+		_portB.SetPinValue (SS, false);
+		Cpu.WriteData (PORTB, 0);
+		Assert.That (Cpu.Mmio.Data[SPCR] & MSTR, Is.EqualTo (MSTR));
+
+		_portB.ReleasePin (SS);
+		Cpu.WriteData (DDRB, (1 << SCK) | (1 << MOSI));
+		Assert.That (Cpu.Mmio.Data[SPCR] & MSTR, Is.EqualTo (MSTR), "floating, not driven low");
+	}
+
+	[Test (Description = "SPI slave on the pins: with SS low, SCK edges from outside shift MOSI in and MISO out, SPIF after eight bits, and a high SS drops a partial byte")]
+	public void Spi_Slave_ClockedFromThePins ()
+	{
+		Cpu.WriteData (DDRB, 1 << MISO);
+		_portB.SetPinValue (SS, true);
+		_portB.SetPinValue (SCK, false);
+		var selects = new List<byte> ();
+		_spi.OnSlaveSelect = level => selects.Add (level);
+		Cpu.WriteData (SPCR, SPE | SPIE);
+		Cpu.WriteData (SPDR, 0xC3);
+
+		int Exchange (int mosi, int bits = 8)
+		{
+			var miso = 0;
+			for (var i = 0; i < bits; i++) {
+				_portB.SetPinValue (MOSI, (mosi & (0x80 >> i)) != 0);
+				if ((Cpu.Mmio.Data[PINB] & (1 << MISO)) != 0) miso |= 0x80 >> i;
+				_portB.SetPinValue (SCK, true); // leading edge: sample
+				_portB.SetPinValue (SCK, false); // trailing edge: set up
+			}
+			return miso;
+		}
+
+		_portB.SetPinValue (SS, false);
+		Assert.That (Exchange (0x5A, 7), Is.EqualTo (0xC2));
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.Zero);
+		Exchange (0, 1);
+		Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.EqualTo (SPIF));
+		Assert.That (Cpu.Mmio.Data[SPDR], Is.EqualTo (0x5A));
+
+		Exchange (0xFF, 3);
+		_portB.SetPinValue (SS, true);
+		Assert.That (_portB.GetPinState (MISO), Is.EqualTo (PinState.Input), "MISO released");
+		_portB.SetPinValue (SS, false);
+		Assert.That (Exchange (0x11), Is.EqualTo (0x5A), "the byte received before, as the byte-level slave sends");
+		Assert.That (Cpu.Mmio.Data[SPDR], Is.EqualTo (0x11), "the three bits before SS went high were dropped");
+		Assert.That (selects, Is.EqualTo (new byte[] { 0, 1, 0 }));
+
+		_portB.SetPinValue (SS, true);
+		Assert.That (Exchange (0x22), Is.Zero, "a deselected slave ignores the clock");
+		Assert.That (Cpu.Mmio.Data[SPDR], Is.EqualTo (0x11));
+	}
+
+	[Test (Description = "SPI: a configuration without pins leaves SS, SCK, MOSI and MISO to DDRB and PORTB")]
+	public void Spi_ConfigWithoutPins_LeavesThePortAlone ()
+	{
+		var cpu = new AVR8Sharp.Core.Cpu (new ushort[512], 2048);
+		var port = new GpioPort (cpu, GpioPort.PortBConfig);
+		_ = new SpiPeripheral (cpu, new SpiConfig { SpiInterrupt = 0x22, SPCR = 0x4c, SPSR = 0x4d, SPDR = 0x4e }, DefaultFreq);
+
+		cpu.WriteData (DDRB, 1 << MISO);
+		cpu.WriteData (SPCR, SPE | MSTR | CPOL);
+
+		Assert.That (port.GetPinState (MISO), Is.EqualTo (PinState.Low));
+		Assert.That (cpu.Mmio.Data[SPCR] & MSTR, Is.EqualTo (MSTR));
+	}
+
 	// ── Open drain ───────────────────────────────────────────────────────────
 
 	[Test (Description = "Open drain: a high output that releases the line reads what the bus holds, high from the pull-up or low from a device that pulls it")]
@@ -506,5 +760,33 @@ public class SerialPins : AvrTestBase
 
 		Assert.That (received, Is.EqualTo (1064));
 		Assert.That (edges, Is.EqualTo (10 * 1064), "ten edges for a frame of 0x55");
+	}
+
+	[Test (Description = "Allocations: an SPI master byte bit by bit and a slave byte clocked on the pins do not allocate")]
+	public void Spi_PinTransfers_DoNotAllocate ()
+	{
+		Cpu.WriteData (DDRB, (1 << SCK) | (1 << MOSI) | (1 << SS));
+		Cpu.WriteData (SPCR, SPE | MSTR);
+		var edges = 0;
+		_portB.AddListener ((_, _) => edges++);
+		Allocations.AssertNoAllocations (() => {
+			Cpu.WriteData (SPDR, 0x5A);
+			Run (_spi.TransferCycles);
+		});
+		Assert.That (edges, Is.GreaterThanOrEqualTo (16 * 1064));
+
+		Cpu.WriteData (DDRB, 1 << MISO);
+		Cpu.WriteData (SPCR, SPE);
+		_portB.SetPinValue (SS, false);
+		var bytes = 0;
+		_spi.OnSlaveTransfer = _ => bytes++;
+		Allocations.AssertNoAllocations (() => {
+			for (var i = 0; i < 8; i++) {
+				_portB.SetPinValue (MOSI, (i & 1) != 0);
+				_portB.SetPinValue (SCK, true);
+				_portB.SetPinValue (SCK, false);
+			}
+		});
+		Assert.That (bytes, Is.EqualTo (1064));
 	}
 }

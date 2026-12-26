@@ -25,7 +25,13 @@ public class SpiPeripheral
 		
 		SPCR = 0x4c,
 		SPSR = 0x4d,
-		SPDR = 0x4e
+		SPDR = 0x4e,
+
+		Port = 0x25, // PORTB
+		SsPin = 2,
+		MosiPin = 3,
+		MisoPin = 4,
+		SckPin = 5
 	};
 	
 	/// <summary>ATmega2560 SPI: same registers as the ATmega328P; SPI STC is vector 24 -> word 0x30.</summary>
@@ -34,10 +40,21 @@ public class SpiPeripheral
 
 		SPCR = 0x4c,
 		SPSR = 0x4d,
-		SPDR = 0x4e
+		SPDR = 0x4e,
+
+		Port = 0x25, // PORTB
+		SsPin = 0,
+		SckPin = 1,
+		MosiPin = 2,
+		MisoPin = 3
 	};
 
 	readonly Cpu _cpu;
+	// Transfers take their time on this clock, which the sleep modes that stop clkI/O hold
+	readonly ClockGate _clock;
+
+	/// <summary>The SPI's clock, for the power reduction register (PRSPI).</summary>
+	public ClockGate ClockGate => _clock;
 	readonly SpiConfig _config;
 	readonly uint _freqHz;
 	
@@ -51,6 +68,20 @@ public class SpiPeripheral
 	readonly Action?[] _completeTransferActions = new Action?[256];
 
 	readonly InterruptConfig _spi;
+
+	readonly Func<byte, int> _noDevice = _ => 0;
+	GpioPort? _port;
+	readonly Action _masterEdgeAction;
+	readonly Action<bool> _ssEdgeAction;
+	readonly Action<bool> _sckEdgeAction;
+	ulong _transferStart;
+	int _halfPeriod;
+	int _edge;
+	byte _masterOut;
+	int _masterIn;
+	bool _sampleMiso;
+	int _slaveBits;
+	int _slaveIn;
 
 	public Func<byte, int> OnTransfer { get; set; }
 	public Action<byte> OnByte { get; set; }
@@ -106,6 +137,7 @@ public class SpiPeripheral
 		_cpu = cpu;
 		_config = config;
 		_freqHz = freqHz;
+		_clock = cpu.CreateClockGate (ClockKind.Io);
 		
 		_spi = new InterruptConfig (
 			address: _config.SpiInterrupt,
@@ -116,11 +148,20 @@ public class SpiPeripheral
 		);
 		
 		OnByte = value => {
+			var device = OnTransfer != null && OnTransfer != _noDevice;
+			// Bit by bit only when it can be seen: a listener on the port, or MISO to sample
+			if (_port != null && (!device || _port.HasListeners)) {
+				StartMasterPins (value, device);
+				return;
+			}
 			var valueIn = OnTransfer?.Invoke(value) ?? 0;
-			_transferEvent = _cpu.ScheduleClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), TransferCycles);
+			_transferEvent = _cpu.ScheduleClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), TransferCycles, _clock);
 		};
 		
-		OnTransfer = _ => 0;
+		OnTransfer = _noDevice;
+		_masterEdgeAction = MasterEdge;
+		_ssEdgeAction = SsEdge;
+		_sckEdgeAction = SckEdge;
 		
 		cpu.Mmio.RegisterWrite(_config.SPDR, (value,_ ,_ ,_ ) => {
 			if ((_cpu.Mmio.Data[_config.SPCR] & SPCR_SPE) == 0) {
@@ -134,6 +175,7 @@ public class SpiPeripheral
 				// loaded before the firmware has seen SPIF does not hide the byte that flag announces.
 				_shiftRegister = value;
 				ClearFlagsSeenInSpsr ();
+				if (_slaveBits == 0 && SlaveSelected) SlaveOutput ();
 				return true;
 			}
 			
@@ -164,13 +206,15 @@ public class SpiPeripheral
 		});
 
 		cpu.Mmio.RegisterWrite(_config.SPCR, (value, _, _, _) => {
+			_cpu.Mmio.Data[_config.SPCR] = value;
 			_cpu.UpdateInterruptEnable (_spi, value);
 			// With SPE cleared the SPI is off: the byte being shifted is lost and SPIF is not set
 			if (_transmissionActive && (value & SPCR_SPE) == 0) {
 				_cpu.CancelClockEvent (_transferEvent);
 				_transmissionActive = false;
 			}
-			return false;
+			UpdatePins ();
+			return true;
 		});
 
 		cpu.Mmio.RegisterWrite(_config.SPSR, (value, _, _, _) =>
@@ -186,7 +230,138 @@ public class SpiPeripheral
 			_shiftRegister = 0;
 			_spsrReadWithSpif = false;
 			_spsrReadWithWcol = false;
+			_slaveBits = 0;
+			_slaveIn = 0;
+			UpdatePins ();
 		};
+	}
+
+	bool SlaveSelected => _port != null && (_cpu.Mmio.Data[_config.SPCR] & (SPCR_SPE | SPCR_MSTR)) == SPCR_SPE && !_port.ReadPin (_config.SsPin);
+
+	int BitMask (int bit) => (_cpu.Mmio.Data[_config.SPCR] & SPCR_DORD) != 0 ? 1 << bit : 0x80 >> bit;
+
+	// The port overrides of SPI Pin Overrides (datasheet, Table 18-1) and Alternate Functions of Port B
+	void UpdatePins ()
+	{
+		if (_config.Port == 0) return;
+		if (_port == null) {
+			_port = _cpu.GpioByPort.GetValueOrDefault (_config.Port);
+			if (_port == null) return;
+			_port.AddPinInputListener (_config.SsPin, _ssEdgeAction);
+			_port.AddPinInputListener (_config.SckPin, _sckEdgeAction);
+		}
+		var ss = (byte)(1 << _config.SsPin);
+		var sck = (byte)(1 << _config.SckPin);
+		var mosi = (byte)(1 << _config.MosiPin);
+		var miso = (byte)(1 << _config.MisoPin);
+		var all = (byte)(ss | sck | mosi | miso);
+		var spcr = _cpu.Mmio.Data[_config.SPCR];
+		if ((spcr & SPCR_SPE) == 0) {
+			_port.OverridePins (all, 0, 0, 0);
+		} else if ((spcr & SPCR_MSTR) != 0) {
+			if (!_transmissionActive) _port.SetAlternateValue (_config.SckPin, (spcr & SPCR_CPOL) != 0);
+			_port.OverridePins (all, miso, 0, (byte)(sck | mosi));
+			// A master whose SS is an input held low by another device turns slave (datasheet, SS Pin Functionality)
+			if (!_port.IsDdrOutput (_config.SsPin) && _port.IsDrivenLow (_config.SsPin)) ModeFault ();
+		} else {
+			var selected = !_port.ReadPin (_config.SsPin);
+			if (selected) SlaveOutput ();
+			_port.OverridePins (all, (byte)(ss | sck | mosi | (selected ? 0 : miso)), 0, selected ? miso : (byte)0);
+		}
+	}
+
+	void ModeFault ()
+	{
+		_cpu.Mmio.Data[_config.SPCR] &= unchecked((byte)~SPCR_MSTR);
+		_cpu.CancelClockEvent (_transferEvent);
+		_transmissionActive = false;
+		_cpu.SetInterruptFlag (_spi);
+		UpdatePins ();
+	}
+
+	void SsEdge (bool level)
+	{
+		var spcr = _cpu.Mmio.Data[_config.SPCR];
+		if ((spcr & SPCR_SPE) == 0) return;
+		if ((spcr & SPCR_MSTR) != 0) {
+			if (!level && !_port!.IsDdrOutput (_config.SsPin) && _port.IsDrivenLow (_config.SsPin)) ModeFault ();
+			return;
+		}
+		// A high SS resets the slave logic, drops a partial byte and releases MISO (datasheet, SS Pin Functionality)
+		_slaveBits = 0;
+		_slaveIn = 0;
+		UpdatePins ();
+		OnSlaveSelect?.Invoke (level ? (byte)1 : (byte)0);
+	}
+
+	void SckEdge (bool level)
+	{
+		if (!SlaveSelected || !_clock.Running) return;
+		var spcr = _cpu.Mmio.Data[_config.SPCR];
+		var leading = level != ((spcr & SPCR_CPOL) != 0);
+		// CPHA = 0 samples on the leading edge and sets up on the trailing one, CPHA = 1 the other way round (datasheet, Table 18-2)
+		if (leading == ((spcr & SPCR_CPHA) == 0)) {
+			if (_port!.ReadPin (_config.MosiPin)) _slaveIn |= BitMask (_slaveBits);
+			if (++_slaveBits < BitsPerByte) return;
+			_slaveBits = 0;
+			_shiftRegister = (byte)_slaveIn;
+			_cpu.Mmio.Data[_config.SPDR] = _shiftRegister;
+			_slaveIn = 0;
+			OnSlaveTransfer?.Invoke (_shiftRegister);
+			_cpu.SetInterruptFlag (_spi);
+		} else {
+			SlaveOutput ();
+		}
+	}
+
+	void SlaveOutput ()
+	{
+		_port!.SetAlternateValue (_config.MisoPin, (_shiftRegister & BitMask (_slaveBits)) != 0);
+	}
+
+	void StartMasterPins (byte value, bool device)
+	{
+		_masterOut = value;
+		_sampleMiso = !device;
+		_masterIn = device ? OnTransfer!.Invoke (value) & 0xff : 0;
+		_transferStart = _clock.Cycles;
+		_halfPeriod = ClockDivider / 2;
+		_edge = 0;
+		if ((_cpu.Mmio.Data[_config.SPCR] & SPCR_CPHA) == 0) {
+			_port!.SetAlternateValue (_config.MosiPin, (value & BitMask (0)) != 0);
+			_transferEvent = _cpu.ScheduleClockEvent (_masterEdgeAction, _halfPeriod, _clock);
+		} else {
+			MasterEdge ();
+		}
+	}
+
+	// Edge 2n is the leading edge of bit n; the byte is complete after the 16th edge, eight SCK periods after the SPDR write
+	void MasterEdge ()
+	{
+		var spcr = _cpu.Mmio.Data[_config.SPCR];
+		var cpha = (spcr & SPCR_CPHA) != 0;
+		while (true) {
+			if (_edge == 2 * BitsPerByte) {
+				CompleteTransfer (_masterIn);
+				return;
+			}
+			var leading = (_edge & 1) == 0;
+			var bit = _edge >> 1;
+			_port!.SetAlternateValue (_config.SckPin, leading != ((spcr & SPCR_CPOL) != 0));
+			if (leading != cpha) {
+				if (_sampleMiso && _port.ReadPin (_config.MisoPin)) _masterIn |= BitMask (bit);
+			} else {
+				var next = cpha ? bit : bit + 1;
+				if (next < BitsPerByte) _port.SetAlternateValue (_config.MosiPin, (_masterOut & BitMask (next)) != 0);
+			}
+			_edge++;
+			var offset = _edge == 2 * BitsPerByte || cpha ? _edge * _halfPeriod : (_edge + 1) * _halfPeriod;
+			var due = _transferStart + (ulong)offset;
+			if (due > _clock.Cycles) {
+				_transferEvent = _cpu.ScheduleClockEvent (_masterEdgeAction, (int)(due - _clock.Cycles), _clock);
+				return;
+			}
+		}
 	}
 
 	void ClearFlagsSeenInSpsr ()
@@ -253,6 +428,13 @@ public class SpiConfig
 	public byte SPCR { get; set; }
 	public byte SPSR { get; set; }
 	public byte SPDR { get; set; }
+
+	/// <summary>PORTx address of the port that holds SS, SCK, MOSI and MISO, or 0 when the pins are not modelled.</summary>
+	public ushort Port { get; set; }
+	public byte SsPin { get; set; }
+	public byte SckPin { get; set; }
+	public byte MosiPin { get; set; }
+	public byte MisoPin { get; set; }
 }
 
 public enum SpiDataOrder
