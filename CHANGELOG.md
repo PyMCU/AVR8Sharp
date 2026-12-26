@@ -574,9 +574,9 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   time. `WithFrequency` called after construction did not reach the watchdog or the EEPROM.
 - **The ATtiny13 and ATtiny24/44/84 presets had no fuses or signature.** `boot.h` reads them, and
   SPM works with SELFPRGEN programmed. The ATtiny13A has no way to read its signature.
-- **The fuses were only values to read.** CKDIV8 sets the reset value of CLKPR and WDTON keeps
-  the watchdog on in reset mode. The presets keep both unprogrammed. OSCCAL holds the
-  calibration byte after a reset.
+- **The fuses were only values to read.** CKDIV8 sets the reset value of CLKPR, WDTON keeps the
+  watchdog on in reset mode, and SUT and CKSEL set the start-up time from power-down. The
+  presets keep CKDIV8 and WDTON unprogrammed. OSCCAL holds the calibration byte after a reset.
 
 ### New: fidelity additions
 

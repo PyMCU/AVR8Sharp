@@ -43,6 +43,45 @@ public class SelfProgrammingPeripheral
     /// Fuses as on an Arduino Uno (low 0xFF, high 0xDE, extended 0xFD, lock 0x0F, which reads 0xCF),
     /// except BOOTRST, which starts unprogrammed (high 0xDF) so a reset starts at address 0.
     /// </summary>
+    // "Start-up Time from Power-down" of a crystal or a ceramic resonator, by CKSEL0 and SUT1:0: the same
+    // table in every datasheet (ATmega328P "Start-up Times for the Low Power Crystal Oscillator Clock Selection")
+    private static int CrystalStartUp(int low) => (low & 1, low >> 4 & 3) switch
+    {
+        (0, 0) or (0, 1) => 258,
+        (0, _) or (1, 0) => 1024,
+        _ => 16384,
+    };
+
+    /// <summary>
+    /// ATmega48/88/168/328 and ATmega640/1280/2560, SUT1:0 in bits 5:4 and CKSEL3:0 in bits 3:0 of the low fuse:
+    /// a crystal 258, 1K or 16K CK; a 32 kHz crystal 1K CK (CKSEL 0100) or 32K CK (0101); the internal
+    /// oscillators and an external clock 6 CK.
+    /// </summary>
+    public static int MegaStartUpCycles(byte lowFuse, uint frequencyHz) => (lowFuse & 0x0f) switch
+    {
+        >= 6 => CrystalStartUp(lowFuse),
+        5 => 32768,
+        4 => 1024,
+        _ => 6,
+    };
+
+    /// <summary>
+    /// ATtiny25/45/85 and ATtiny24/44/84: a crystal (CKSEL 1000 to 1111) as on the megas; the 32 kHz crystal
+    /// (0110) 1K CK, or 32K CK with SUT = 10; the ATtiny85's PLL clock (0001) "14CK + 1K (1024) CK + 4 ms", with
+    /// 16K for SUT0 and 64 ms for SUT1; the internal oscillators and an external clock 6 CK.
+    /// </summary>
+    public static int AttinyStartUpCycles(byte lowFuse, uint frequencyHz)
+    {
+        var sut = lowFuse >> 4 & 3;
+        return (lowFuse & 0x0f) switch
+        {
+            >= 8 => CrystalStartUp(lowFuse),
+            6 => sut == 2 ? 32768 : 1024,
+            1 => 14 + ((sut & 1) != 0 ? 16384 : 1024) + (int)(frequencyHz / 1000 * ((sut & 2) != 0 ? 64u : 4u)),
+            _ => 6,
+        };
+    }
+
     public static readonly SelfProgrammingConfig Atmega328PConfig = new SelfProgrammingConfig
     {
         SpmReadyInterrupt = 0x32,
@@ -56,6 +95,7 @@ public class SelfProgrammingPeripheral
         ExtendedFuse = 0xfd,
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x95, 0xff, 0x0f],
+        StartUpCycles = MegaStartUpCycles,
         Osccal = 0x66,
     };
 
@@ -77,6 +117,7 @@ public class SelfProgrammingPeripheral
         ExtendedFuse = 0xfd,
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x98, 0xff, 0x01],
+        StartUpCycles = MegaStartUpCycles,
         Osccal = 0x66,
     };
 
@@ -98,6 +139,7 @@ public class SelfProgrammingPeripheral
         ExtendedFuse = 0xff,
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x93, 0x80, 0x0b],
+        StartUpCycles = AttinyStartUpCycles,
         Osccal = 0x51,
     };
 
@@ -123,6 +165,8 @@ public class SelfProgrammingPeripheral
         LockBits = 0xff,
         // "The calibration data for 4.8 MHz operation is located in the high byte at address 0x01"
         SignatureRow = [0x1e, 0x80, 0x90, 0x80, 0x07],
+        // An external clock and the three internal oscillators: "6 CK" from power-down for every one
+        StartUpCycles = (_, _) => 6,
         Osccal = 0x51,
         SpmcsrBits = 0x1f,
         Ckdiv8Bit = 4,
@@ -162,6 +206,7 @@ public class SelfProgrammingPeripheral
         LockBits = 0xff,
         // Address 0x03 is "Reserved for internal use" (Device Signature Imprint Table)
         SignatureRow = [0x1e, 0x80, signature1, 0xff, signature2],
+        StartUpCycles = AttinyStartUpCycles,
         Osccal = 0x51,
     };
 
@@ -198,6 +243,8 @@ public class SelfProgrammingPeripheral
             var old = Fuses;
             _lowFuse = value;
             ApplyFuses(old);
+            // "The start-up time is defined by the SUT and CKSEL Fuses" (Sleep Modes, Power-down)
+            if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(value, FrequencyHz);
         }
     }
 
@@ -308,6 +355,7 @@ public class SelfProgrammingPeripheral
         // Constructing the peripheral models the power-on of the chip; the clock and watchdog start as with every fuse unprogrammed
         if (BootReset) cpu.Pc = BootStart;
         ApplyFuses(0xffffff);
+        if (config.StartUpCycles != null) cpu.OscillatorStartUpCycles = config.StartUpCycles(_lowFuse, FrequencyHz);
         LoadCalibration();
 
         cpu.Mmio.RegisterWrite(config.Spmcsr, (value, oldValue, _, mask) =>
@@ -627,6 +675,12 @@ public class SelfProgrammingConfig
     // Fuse bit positions in the fuse word: low fuse bits 0-7, high fuse 8-15, extended fuse 16-23
     /// <summary>Position of CKDIV8 in the fuse word (low fuse bit 7 on all but the ATtiny13).</summary>
     public int Ckdiv8Bit { get; set; } = 7;
+    /// <summary>
+    /// The start-up time from power-down, in CPU cycles, that the clock fuses select: the low fuse and the
+    /// CPU frequency in Hz go in. It sets <see cref="Cpu.OscillatorStartUpCycles"/> whenever the low fuse is
+    /// set. Null leaves that value to the board.
+    /// </summary>
+    public Func<byte, uint, int>? StartUpCycles { get; set; }
     /// <summary>Position of WDTON in the fuse word (high fuse bit 4 on all but the ATtiny13).</summary>
     public int WdtonBit { get; set; } = 8 + 4;
     /// <summary>Position of SELFPRGEN in the fuse word, used on parts without a boot section (extended fuse bit 0 on the ATtiny85).</summary>

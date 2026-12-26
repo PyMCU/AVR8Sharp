@@ -64,10 +64,11 @@ chips leave the factory with it programmed (low fuse 0x62, or 0x6A on the ATtiny
 
 Some fuse bits change what the emulator does: BOOTRST and BOOTSZ in the high fuse of the megas,
 the boot lock bits, SELFPRGEN on the ATtinies, CKDIV8, which makes CLKPR start at divide by 8,
-and WDTON, which keeps the watchdog on in reset mode. The others only describe the chip to the
-firmware: the clock source comes from `WithFrequency`, the wake-up time from
-`Cpu.OscillatorStartUpCycles`. After a reset OSCCAL holds the calibration byte, which has no
-effect on the clock.
+WDTON, which keeps the watchdog on in reset mode, and SUT and CKSEL in the low fuse, which set
+the start-up time from power-down (`Cpu.OscillatorStartUpCycles`) by the tables of each
+datasheet: 16K CK for the crystal of an Uno, 6 CK for an internal oscillator. The others only
+describe the chip to the firmware: the frequency of the clock comes from `WithFrequency`. After
+a reset OSCCAL holds the calibration byte.
 
 ```csharp
 var uno = new ArduinoUnoSimulation();

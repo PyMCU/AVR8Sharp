@@ -266,6 +266,37 @@ public class SelfProgramming
 		Assert.That (_cpu.Mmio.Data[16], Is.EqualTo (expected));
 	}
 
+	// "The start-up time is defined by the SUT and CKSEL Fuses": the tables of each datasheet's clock chapter
+	[TestCase ("m328", 0xff, 16384, TestName = "ATmega328P, crystal, slowly rising power (the Uno): 16K CK")]
+	[TestCase ("m328", 0xf7, 16384, TestName = "ATmega328P, full swing crystal: 16K CK")]
+	[TestCase ("m328", 0xce, 258, TestName = "ATmega328P, ceramic resonator, fast rising power: 258 CK")]
+	[TestCase ("m328", 0xee, 1024, TestName = "ATmega328P, ceramic resonator, BOD enabled: 1K CK")]
+	[TestCase ("m328", 0xcf, 1024, TestName = "ATmega328P, ceramic resonator, slowly rising power: 1K CK")]
+	[TestCase ("m328", 0x62, 6, TestName = "ATmega328P, internal RC as shipped: 6 CK")]
+	[TestCase ("m328", 0xe0, 6, TestName = "ATmega328P, external clock: 6 CK")]
+	[TestCase ("m328", 0xe4, 1024, TestName = "ATmega328P, 32 kHz crystal: 1K CK")]
+	[TestCase ("m328", 0xe5, 32768, TestName = "ATmega328P, 32 kHz crystal, stable at start-up: 32K CK")]
+	[TestCase ("t85", 0xe2, 6, TestName = "ATtiny85, internal RC: 6 CK")]
+	[TestCase ("t85", 0xff, 16384, TestName = "ATtiny85, crystal: 16K CK")]
+	[TestCase ("t85", 0xe6, 32768, TestName = "ATtiny85, 32 kHz crystal with SUT = 10: 32K CK")]
+	[TestCase ("t85", 0xc6, 1024, TestName = "ATtiny85, 32 kHz crystal with SUT = 00: 1K CK")]
+	[TestCase ("t85", 0xc1, 14 + 1024 + 64000, TestName = "ATtiny85, PLL clock at 16 MHz: 14CK + 1K CK + 4 ms")]
+	[TestCase ("t85", 0xf1, 14 + 16384 + 1024000, TestName = "ATtiny85, PLL clock with SUT = 11: 14CK + 16K CK + 64 ms")]
+	[TestCase ("t13", 0x7a, 6, TestName = "ATtiny13A: 6 CK")]
+	public void Clock_Fuses_Set_The_StartUp_Time (string chip, int lowFuse, int cycles)
+	{
+		var config = chip switch {
+			"m328" => SelfProgrammingPeripheral.Atmega328PConfig,
+			"t85" => SelfProgrammingPeripheral.Attiny85Config,
+			_ => SelfProgrammingPeripheral.Attiny13Config,
+		};
+		Build (config, chip == "m328" ? 0x4000 : 0x1000);
+
+		_spm.LowFuse = (byte)lowFuse;
+
+		Assert.That (_cpu.OscillatorStartUpCycles, Is.EqualTo (cycles));
+	}
+
 	[Test (Description = "The megas' lock bits start unprogrammed, as on a chip programmed without its boot loader: nothing is restricted until the host programs them")]
 	public void Lock_Bits_Start_Unprogrammed ()
 	{
