@@ -1,0 +1,225 @@
+using AVR8Sharp.Core.Decoders;
+using AVR8Sharp.Core.Peripherals;
+using AVR8Sharp.Core.Utils;
+using Avr8Sharp.Tests.Utils;
+
+namespace Avr8Sharp.Tests;
+
+[TestFixture]
+public class WatchdogFidelity : AvrTestBase
+{
+	const int MCUSR = 0x54;
+	const int WDRF = 1 << 3;
+
+	const int WDTCSR = 0x60;
+	const int WDP0 = 1 << 0;
+	const int WDP1 = 1 << 1;
+	const int WDP2 = 1 << 2;
+	const int WDE = 1 << 3;
+	const int WDCE = 1 << 4;
+	const int WDP3 = 1 << 5;
+	const int WDIE = 1 << 6;
+
+	const int CLKPR = 0x61;
+	const int CLKPCE = 0x80;
+
+	// 2K cycles of the 128 kHz oscillator at 16 MHz
+	const int Timeout16Ms = 256_000;
+
+	WatchdogPeripheral _watchdog;
+
+	// Each test builds its own watchdog: two on one register would both handle every write
+	void Create (ClockPeripheral? clock = null, WatchdogConfig? config = null)
+	{
+		_watchdog = new WatchdogPeripheral (Cpu, config ?? WatchdogPeripheral.WatchdogConfig, clock ?? Clock);
+	}
+
+	void WatchdogResetOnce ()
+	{
+		Create ();
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, WDE | WDP2 | WDP1); // 128K oscillator cycles: 16,384,000 CPU cycles
+		Cpu.Cycles += 16_384_000;
+		Cpu.Tick ();
+		Assert.That (Cpu.ReadData (MCUSR) & WDRF, Is.EqualTo (WDRF), "the watchdog reset the CPU");
+	}
+
+	// avr-gcc -Os -mmcu=atmega328p of:
+	//   #define STARTS (*(volatile unsigned char *)0x0700)
+	//   int main(void) { STARTS++; if (!(MCUSR & _BV(WDRF))) wdt_enable(WDTO_15MS); for (;;); }
+	const string WdtLoopHex = @"
+:100000000C9434000C943E000C943E000C943E0082
+:100010000C943E000C943E000C943E000C943E0068
+:100020000C943E000C943E000C943E000C943E0058
+:100030000C943E000C943E000C943E000C943E0048
+:100040000C943E000C943E000C943E000C943E0038
+:100050000C943E000C943E000C943E000C943E0028
+:100060000C943E000C943E0011241FBECFEFD8E04C
+:10007000DEBFCDBF0E9440000C9453000C940000E2
+:10008000809100078F5F8093000704B603FC0AC0CD
+:1000900088E198E00FB6F894A895809360000FBEB1
+:0A00A00090936000FFCFF894FFCFAB
+:00000001FF";
+
+	[Test (Description = "Firmware that never clears WDRF is reset by the watchdog every 16 ms")]
+	public void FirmwareThatLeavesWdrfSetKeepsResetting ()
+	{
+		Create ();
+		var flash = new byte[Cpu.ProgBytes.Length];
+		Assert.That (IntelHex.Parse (WdtLoopHex, flash).Errors, Is.Empty);
+		Cpu.LoadProgram (flash);
+		var decoder = new NativeLutDecoder ();
+
+		while (Cpu.Cycles < 16_000_000 / 5) { // 200 ms
+			decoder.Decode (Cpu);
+			Cpu.Tick ();
+		}
+
+		// First start, then one start per 16 ms timeout
+		Assert.That (Cpu.Mmio.Data[0x700], Is.InRange (12, 13));
+	}
+
+	[Test (Description = "After a watchdog reset WDE reads one and the watchdog runs at the shortest timeout")]
+	public void WatchdogResetLeavesWdeSetAtShortestTimeout ()
+	{
+		WatchdogResetOnce ();
+
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (WDTCSR), Is.EqualTo (WDE));
+			Assert.That (_watchdog.Enabled, Is.True);
+			Assert.That (_watchdog.Prescaler, Is.EqualTo (2048));
+		});
+
+		Cpu.Pc = 0x10;
+		Cpu.Cycles += Timeout16Ms - 1;
+		Cpu.Tick ();
+		Assert.That (Cpu.Pc, Is.EqualTo (0x10), "not yet");
+		Cpu.Cycles += 1;
+		Cpu.Tick ();
+		Assert.That (Cpu.Pc, Is.Zero, "16 ms after the reset");
+	}
+
+	[Test (Description = "WDE cannot be cleared while WDRF is set, and can once WDRF is cleared")]
+	public void WdeClearsOnlyAfterWdrf ()
+	{
+		WatchdogResetOnce ();
+
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, 0);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (WDTCSR) & WDE, Is.EqualTo (WDE));
+			Assert.That (_watchdog.Enabled, Is.True);
+		});
+
+		Cpu.WriteData (MCUSR, 0);
+		Assert.That (Cpu.ReadData (WDTCSR) & WDE, Is.EqualTo (WDE), "clearing WDRF does not clear WDE");
+
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, 0);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (WDTCSR) & WDE, Is.Zero);
+			Assert.That (_watchdog.Enabled, Is.False);
+		});
+	}
+
+	[Test (Description = "An external reset with WDRF still set leaves the watchdog running")]
+	public void ExternalResetWithWdrfSetKeepsWatchdog ()
+	{
+		WatchdogResetOnce ();
+		Cpu.Reset ();
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (MCUSR) & WDRF, Is.EqualTo (WDRF));
+			Assert.That (Cpu.ReadData (WDTCSR), Is.EqualTo (WDE));
+			Assert.That (_watchdog.Enabled, Is.True);
+		});
+	}
+
+	[Test (Description = "1 MHz, WDTO_1S: 128K cycles of the 128 kHz oscillator are 1,024,000 CPU cycles")]
+	public void TimeoutIsExactAtOneMegahertz ()
+	{
+		Create (new ClockPeripheral (Cpu, 1_000_000, ClockPeripheral.ClockConfig));
+		Cpu.Pc = 0x10;
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, WDE | WDP2 | WDP1);
+		Assert.That (_watchdog.Prescaler, Is.EqualTo (128 * 1024));
+
+		Cpu.Cycles += 1_024_000 - 1;
+		Cpu.Tick ();
+		Assert.That (Cpu.Pc, Is.EqualTo (0x10), "not yet");
+		Cpu.Cycles += 1;
+		Cpu.Tick ();
+		Assert.That (Cpu.Pc, Is.Zero);
+	}
+
+	[Test (Description = "Safety level 1: WDE is set without the timed sequence, the prescaler still needs it")]
+	public void WdeSetsWithoutTimedSequence ()
+	{
+		Create ();
+		Cpu.WriteData (WDTCSR, WDE | WDP3);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (WDTCSR), Is.EqualTo (WDE));
+			Assert.That (_watchdog.Enabled, Is.True);
+			Assert.That (_watchdog.Prescaler, Is.EqualTo (2048));
+		});
+
+		Cpu.Pc = 0x10;
+		Cpu.Cycles += Timeout16Ms;
+		Cpu.Tick ();
+		Assert.That (Cpu.Pc, Is.Zero);
+	}
+
+	[Test (Description = "Safety level 1: clearing WDE without the timed sequence is ignored")]
+	public void WdeDoesNotClearWithoutTimedSequence ()
+	{
+		Create ();
+		Cpu.WriteData (WDTCSR, WDE);
+		Cpu.WriteData (WDTCSR, 0);
+		Assert.That (_watchdog.Enabled, Is.True);
+	}
+
+	[Test (Description = "Halving the CPU clock mid-count halves the CPU cycles left to the timeout")]
+	public void ClockPrescalerChangeRescalesTimeout ()
+	{
+		Create ();
+		Cpu.Pc = 0x10;
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, WDE);
+		Cpu.Cycles += Timeout16Ms / 2;
+		Cpu.Tick ();
+
+		Cpu.WriteData (CLKPR, CLKPCE);
+		Cpu.WriteData (CLKPR, 1); // 8 MHz: 8 ms left are 64,000 cycles
+		Cpu.Cycles += Timeout16Ms / 4 - 1;
+		Cpu.Tick ();
+		Assert.That (Cpu.Pc, Is.EqualTo (0x10), "not yet");
+		Cpu.Cycles += 1;
+		Cpu.Tick ();
+		Assert.That (Cpu.Pc, Is.Zero);
+	}
+
+	[TestCase (0x0C, Description = "ATtiny85: WDTCR at 0x41, WDT vector 12")]
+	[TestCase (0x08, Description = "ATtiny13: WDTCR at 0x41, WDT vector 8")]
+	[TestCase (0x04, Description = "ATtiny84: WDTCSR at 0x41, WDT vector 4")]
+	public void AttinyWatchdogConfigs (int vector)
+	{
+		var config = vector switch {
+			0x0C => WatchdogPeripheral.Tiny85WatchdogConfig,
+			0x08 => WatchdogPeripheral.Tiny13WatchdogConfig,
+			_ => WatchdogPeripheral.TinyX4WatchdogConfig,
+		};
+		Create (config: config);
+		Assert.Multiple (() => {
+			Assert.That (config.WDTCSR, Is.EqualTo (0x41));
+			Assert.That (config.MCUSR, Is.EqualTo (0x54));
+		});
+
+		Cpu.Pc = 0x20;
+		Cpu.Mmio.Data[SREG] = SREG_I;
+		Cpu.WriteData (0x41, WDIE);
+		Assert.That (_watchdog.Enabled, Is.True);
+		Cpu.Cycles += Timeout16Ms;
+		Cpu.Tick ();
+		Cpu.Tick ();
+		Assert.That (Cpu.Pc, Is.EqualTo (vector));
+	}
+}

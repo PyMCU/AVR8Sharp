@@ -39,6 +39,33 @@ public class WatchdogPeripheral
         WDTCSR = 0x60
     };
 
+    /// <summary>ATtiny25/45/85: WDTCR is I/O 0x21 (data 0x41), MCUSR I/O 0x34; WDT is vector 12, one word per vector.</summary>
+    public static readonly WatchdogConfig Tiny85WatchdogConfig = new WatchdogConfig
+    {
+        WatchdogInterrupt = 0x0c,
+
+        MCUSR = 0x54,
+        WDTCSR = 0x41
+    };
+
+    /// <summary>ATtiny13: WDTCR is I/O 0x21 (data 0x41), MCUSR I/O 0x34; WDT is vector 8.</summary>
+    public static readonly WatchdogConfig Tiny13WatchdogConfig = new WatchdogConfig
+    {
+        WatchdogInterrupt = 0x08,
+
+        MCUSR = 0x54,
+        WDTCSR = 0x41
+    };
+
+    /// <summary>ATtiny24/44/84: WDTCSR is I/O 0x21 (data 0x41), MCUSR I/O 0x34; WDT is vector 4.</summary>
+    public static readonly WatchdogConfig TinyX4WatchdogConfig = new WatchdogConfig
+    {
+        WatchdogInterrupt = 0x04,
+
+        MCUSR = 0x54,
+        WDTCSR = 0x41
+    };
+
     readonly long _clockFrequency = 128_000;
 
     private readonly Cpu _cpu;
@@ -49,10 +76,21 @@ public class WatchdogPeripheral
     private ulong _watchdogTimeout = 0;
     private bool _enabledValue = false;
     private bool _watchdogReset = false;
+    // CPU frequency _watchdogTimeout was computed at
+    private uint _timeoutFrequency;
 
     private readonly InterruptConfig _watchdog;
     private readonly Action _checkWatchdogAction;
     private ClockEventHandle _checkWatchdogEvent;
+
+    /// <summary>
+    /// Models a board whose bootloader runs first after every reset, clears MCUSR and turns the
+    /// watchdog off before it starts the sketch, as Optiboot on an Arduino Uno and the stk500v2
+    /// bootloader of a Mega 2560 do. The sketch then finds MCUSR at 0 and the watchdog off, so a
+    /// sketch that resets itself through the watchdog restarts once instead of for ever. Off by
+    /// default, which is the chip on its own.
+    /// </summary>
+    public bool BootloaderClearsReset { get; set; }
 
     public bool Enabled
     {
@@ -88,6 +126,7 @@ public class WatchdogPeripheral
 
         _cpu.OnWatchdogReset = ResetWatchdog;
         _checkWatchdogAction = CheckWatchdog;
+        _clock.FrequencyChanged += RescaleTimeout;
 
         // MCUSR is owned here because the watchdog is the peripheral that reports reset causes.
         // Constructing the peripheral models the power-on of the chip, so PORF starts set.
@@ -105,9 +144,17 @@ public class WatchdogPeripheral
         _cpu.PreserveOnReset(config.MCUSR);
         _cpu.OnPeripheralReset += () =>
         {
-            // WDTCSR was zeroed by Cpu.Reset: the watchdog is off and its timer event is gone
-            _enabledValue = false;
-            if (!_watchdogReset) _cpu.Mmio.Data[config.MCUSR] |= MCUSR_EXTRF;
+            // WDTCSR was zeroed by Cpu.Reset; a clock reset handler may have rescheduled the check already
+            _cpu.CancelClockEvent(_checkWatchdogEvent);
+            _cpu.Mmio.Data[config.MCUSR] |= (byte)(_watchdogReset ? MCUSR_WDRF : MCUSR_EXTRF);
+            // The bootloader ran before the sketch: it cleared MCUSR, which lets it turn the watchdog off
+            if (BootloaderClearsReset) _cpu.Mmio.Data[config.MCUSR] = 0;
+            // WDE is always set while WDRF is set (datasheet, WDTCSR), with the prescaler at its reset value
+            _enabledValue = (_cpu.Mmio.Data[config.MCUSR] & MCUSR_WDRF) != 0;
+            if (!_enabledValue) return;
+            _cpu.Mmio.Data[config.WDTCSR] = WDTCSR_WDE;
+            ResetWatchdog();
+            _checkWatchdogEvent = _cpu.ScheduleClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
         };
 
         _cpu.Mmio.RegisterWrite(config.WDTCSR, (value, oldValue, _, _) =>
@@ -115,21 +162,18 @@ public class WatchdogPeripheral
             // WDIF is cleared by writing a one (at the end of this hook); writing zero keeps it.
             var written = value;
             value = (byte)((value & ~WDTCSR_WDIF) | (oldValue & WDTCSR_WDIF));
-            if ((value & WDTCSR_WDCE) != 0 && (value & WDTCSR_WDE) != 0)
+            var opensWindow = (value & WDTCSR_WDCE) != 0 && (value & WDTCSR_WDE) != 0;
+            // Clearing WDE or changing WDP needs the timed sequence; setting WDE does not (datasheet, WDCE)
+            if (opensWindow || _cpu.Cycles >= _changeEnabledCycles)
             {
-                _changeEnabledCycles = _cpu.Cycles + 4;
-                value = (byte)(value & ~WDTCSR_PROTECT_MASK);
+                value = (byte)((value & ~WDTCSR_PROTECT_MASK) | (oldValue & WDTCSR_PROTECT_MASK) | (value & WDTCSR_WDE));
             }
-            else
-            {
-                if (_cpu.Cycles >= _changeEnabledCycles)
-                {
-                    value = (byte)((value & ~WDTCSR_PROTECT_MASK) | (oldValue & WDTCSR_PROTECT_MASK));
-                }
+            if (opensWindow) _changeEnabledCycles = _cpu.Cycles + 4;
+            value &= ~WDTCSR_WDCE & 0xff;
+            if ((_cpu.Mmio.Data[config.MCUSR] & MCUSR_WDRF) != 0) value |= WDTCSR_WDE;
 
-                _enabledValue = (value & WDTCSR_WDE) != 0 || (value & WDTCSR_WDIE) != 0;
-                _cpu.Mmio.Data[config.WDTCSR] = value;
-            }
+            _enabledValue = (value & WDTCSR_WDE) != 0 || (value & WDTCSR_WDIE) != 0;
+            _cpu.Mmio.Data[config.WDTCSR] = value;
 
             _cpu.CancelClockEvent(_checkWatchdogEvent);
             if (Enabled)
@@ -155,8 +199,19 @@ public class WatchdogPeripheral
 
     private void ResetWatchdog()
     {
-        var cycles = (int)Math.Floor((_clock.Frequency / _clockFrequency) * Prescaler);
-        _watchdogTimeout = _cpu.Cycles + (ulong)cycles;
+        // The timeout is counted on the 128 kHz oscillator, whatever the CPU clock
+        _timeoutFrequency = _clock.Frequency;
+        _watchdogTimeout = _cpu.Cycles + (ulong)Prescaler * _timeoutFrequency / (ulong)_clockFrequency;
+    }
+
+    private void RescaleTimeout(uint frequency)
+    {
+        if (!Enabled || _timeoutFrequency == 0) return;
+        var left = _watchdogTimeout > _cpu.Cycles ? _watchdogTimeout - _cpu.Cycles : 0;
+        _watchdogTimeout = _cpu.Cycles + left * frequency / _timeoutFrequency;
+        _timeoutFrequency = frequency;
+        _cpu.CancelClockEvent(_checkWatchdogEvent);
+        _checkWatchdogEvent = _cpu.ScheduleClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
     }
 
     private void CheckWatchdog()
@@ -181,7 +236,6 @@ public class WatchdogPeripheral
                     _watchdogReset = true;
                     try { _cpu.Reset(); }
                     finally { _watchdogReset = false; }
-                    _cpu.Mmio.Data[_config.MCUSR] |= MCUSR_WDRF;
                     return;
                 }
             }

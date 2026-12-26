@@ -180,8 +180,8 @@ public class Reset : AvrTestBase
 		Assert.That(Cpu.ReadData(MCUSR) & 1, Is.EqualTo(1), "PORF survives the reset");
 	}
 
-	[Test(Description = "A watchdog reset sets WDRF, not EXTRF, and leaves the watchdog disabled")]
-	public void WatchdogResetKeepsMcusrAndClearsWatchdog()
+	[Test(Description = "A watchdog reset sets WDRF, not EXTRF, and WDRF keeps the watchdog running")]
+	public void WatchdogResetKeepsMcusrAndTheWatchdog()
 	{
 		Cpu.WriteData(MCUSR, 0);
 		Cpu.WriteData(WDTCSR, WDCE | WDE);
@@ -196,6 +196,25 @@ public class Reset : AvrTestBase
 			Assert.That(Cpu.ReadData(MCUSR) & WDRF, Is.EqualTo(WDRF));
 			Assert.That(Cpu.ReadData(MCUSR) & EXTRF, Is.EqualTo(0));
 			Assert.That(Cpu.ReadData(DDRB), Is.EqualTo(0));
+			Assert.That(_watchdog.Enabled, Is.True, "WDE is always set while WDRF is set");
+		});
+	}
+
+	[Test(Description = "A board with a bootloader: the sketch finds MCUSR at 0 and the watchdog off after a watchdog reset")]
+	public void WatchdogResetBehindABootloaderLeavesTheWatchdogOff()
+	{
+		_watchdog.BootloaderClearsReset = true;
+		Cpu.WriteData(MCUSR, 0);
+		Cpu.WriteData(WDTCSR, WDCE | WDE);
+		Cpu.WriteData(WDTCSR, WDE);
+
+		Cpu.Cycles += 16000 * 20;
+		Cpu.Tick();
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(Cpu.ReadData(MCUSR), Is.EqualTo(0));
+			Assert.That(Cpu.ReadData(WDTCSR), Is.EqualTo(0));
 			Assert.That(_watchdog.Enabled, Is.False);
 		});
 	}
