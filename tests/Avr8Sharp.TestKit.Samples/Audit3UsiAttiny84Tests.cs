@@ -447,4 +447,39 @@ public class Audit3UsiAttiny84Tests
         tiny.RunCycles(50);
         Assert.That(tiny.Data[22], Is.EqualTo(1));
     }
+
+    [Test(Description = "14.5.4 USIOIE: \"If there is a pending interrupt and USIOIE and the Global Interrupt Enable Flag are set to one the interrupt will be executed immediately\"")]
+    public void PendingOverflowTakesTheVectorWhenEnabled()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        tiny.WithAsm(@"
+            rjmp main
+            .org 0x20
+            inc r21
+            ldi r17, 0x40
+            out 0x0E, r17
+            reti
+        main:
+            ldi r16, 0x0F
+            out 0x0E, r16
+            ldi r16, 0x02          ; USICLK: overflow, USIOIF pending
+            out 0x0D, r16
+            sei
+            nop
+            nop
+            mov r22, r21           ; 0: not yet enabled
+            ldi r16, 0x40
+            out 0x0D, r16
+            nop
+            mov r23, r21
+        loop:
+            rjmp loop
+        ");
+        tiny.RunCycles(100);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Data[22], Is.Zero);
+            Assert.That(tiny.Data[23], Is.EqualTo(1));
+        });
+    }
 }
