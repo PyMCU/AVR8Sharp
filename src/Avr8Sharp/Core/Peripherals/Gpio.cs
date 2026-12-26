@@ -361,6 +361,10 @@ public class GpioPort
 			}).ToList ();
 			
 			AssignExternalInterrupts (portConfig.ExternalInterrupts);
+			if (portConfig.ExternalInterrupts.Any (external => external is { EdgeNeedsIoClock: false })) {
+				cpu.OnSleep += ClampInputs;
+				cpu.Woken += ReleaseClamp;
+			}
 		}
 		
 		_pcint = portConfig.PinChange != null ? new InterruptConfig (
@@ -931,6 +935,41 @@ public class GpioPort
 		return disabled;
 	}
 
+	// "The signal denoted SLEEP in the figure, is set by the MCU Sleep Controller in Power-down mode, Power-save mode,
+	// and Standby mode ... SLEEP is overridden for port pins enabled as external interrupt pins" (Digital Input Enable
+	// and Sleep Modes): the input of a masked external interrupt pin reads 0 meanwhile
+	private static bool ClampsInputs (SleepMode mode) => mode is SleepMode.PowerDown or SleepMode.PowerSave or SleepMode.Standby;
+
+	// The pins that read high when the clamp began
+	private byte _highAtClamp;
+
+	private void ClampInputs (byte modeBits)
+	{
+		if (ClampsInputs (_cpu.SleepMode)) _highAtClamp = _lastPin;
+	}
+
+	// "If a logic high level ("one") is present on an asynchronous external interrupt pin configured as "Interrupt on
+	// Rising Edge, Falling Edge, or Any Logic Change on Pin" while the external interrupt is not enabled, the
+	// corresponding External Interrupt Flag will be set when resuming from the above mentioned Sleep mode, as the
+	// clamping in these sleep mode produces the requested logic change": falling as the clamp begins, rising as it ends
+	private void ReleaseClamp ()
+	{
+		if (!ClampsInputs (_cpu.SleepMode)) return;
+		for (byte index = 0; index < _externalInts.Count; index++) {
+			var externalConfig = GetExternalInterrupt (index);
+			if (externalConfig == null || externalConfig.EdgeNeedsIoClock) continue;
+			if ((_cpu.Mmio.Data[externalConfig.EIMSK] & (1 << externalConfig.Index)) != 0) continue;
+			var mask = 1 << index;
+			var edge = (InterruptMode)((_cpu.Mmio.Data[externalConfig.EICR] >> externalConfig.IscOffset) & 0x3) switch {
+				InterruptMode.RisingEdge => _lastPin & mask,
+				InterruptMode.FallingEdge => _highAtClamp & mask,
+				InterruptMode.Change => (_lastPin | _highAtClamp) & mask,
+				_ => 0,
+			};
+			if (edge != 0) _cpu.SetInterruptFlag (_externalInts[index]!);
+		}
+	}
+
 	private void ToggleInterrupt (byte index, bool risingEdge, ulong from)
 	{
 		var external = GetExternalInterruptConfig (index);
@@ -941,8 +980,9 @@ public class GpioPort
 			var configuration = (InterruptMode)((_cpu.Mmio.Data[externalConfig.EICR] >> externalConfig.IscOffset) & 0x3);
 			// "Recognition of falling or rising edge interrupts ... requires the presence of an I/O clock", which
 			// "is halted in all sleep modes except Idle mode": such an edge is not seen at all
-			if (configuration != InterruptMode.LowLevel && externalConfig.EdgeNeedsIoClock &&
-			    _cpu.IsSleeping && _cpu.SleepMode != SleepMode.Idle) {
+			// A masked pin is clamped in the deeper sleep modes, and the edges in front of the clamp are not seen either
+			if (configuration != InterruptMode.LowLevel && _cpu.IsSleeping &&
+			    (externalConfig.EdgeNeedsIoClock ? _cpu.SleepMode != SleepMode.Idle : !enabled && ClampsInputs (_cpu.SleepMode))) {
 				// The pin change interrupt of the same pin needs no clock
 				TogglePinChangeInterrupt (index, from);
 				return;

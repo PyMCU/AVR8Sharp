@@ -288,6 +288,36 @@ loop:   SLEEP
 		});
 	}
 
+	// "If a logic high level ("one") is present on an asynchronous external interrupt pin configured as "Interrupt on
+	// Rising Edge, Falling Edge, or Any Logic Change on Pin" while the external interrupt is not enabled, the
+	// corresponding External Interrupt Flag will be set when resuming from the above mentioned Sleep mode, as the
+	// clamping in these sleep mode produces the requested logic change" (ATmega328P, 14.2.5): power-down, power-save
+	// and standby clamp the input, idle does not
+	[TestCase (SE | SM_POWER_DOWN, 0x03, true, false, 1, TestName = "A high level on INT0 (rising, masked) sets INTF0 on waking from power-down")]
+	[TestCase (SE | SM_STANDBY, 0x02, true, false, 1, TestName = "A high level on INT0 (falling, masked) sets INTF0 on waking from standby")]
+	[TestCase (SE, 0x03, true, false, 0, TestName = "A high level on INT0 (rising, masked) sets no flag on waking from idle")]
+	[TestCase (SE | SM_POWER_DOWN, 0x03, false, true, 0, TestName = "A pulse on a clamped INT0 (rising, masked) sets no flag")]
+	[TestCase (SE, 0x03, false, true, 1, TestName = "A pulse on INT0 (rising, masked) in idle sets INTF0")]
+	public void ClampedExternalInterruptPin (int smcr, int eicra, bool high, bool pulse, int intf0)
+	{
+		var cpu = Build (VectorFirmware (), smcr);
+		var port = PortDWithInt0 (cpu, edgeNeedsIoClock: false);
+		cpu.Mmio.Data[HostInterrupt.EnableRegister] = 1;
+		port.SetPinValue (2, high);
+		cpu.WriteData (EICRA, (byte)eicra);
+		cpu.WriteData (EIFR, 0x01);
+		Step (cpu, 100);
+		Assert.That (cpu.IsSleeping, Is.True);
+		if (pulse) {
+			port.SetPinValue (2, true);
+			port.SetPinValue (2, false);
+		}
+
+		cpu.SetInterruptFlag (HostInterrupt);
+		StepUntilAwake (cpu);
+		Assert.That (cpu.Mmio.Data[EIFR] & 1, Is.EqualTo (intf0), "INTF0 after the wake-up");
+	}
+
 	[TestCase (true, TestName = "A low level held through the start-up time is served")]
 	[TestCase (false, TestName = "A low level that ends during the start-up time wakes the CPU without an interrupt")]
 	public void LowLevelDuringTheStartUp (bool held)

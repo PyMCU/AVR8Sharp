@@ -164,11 +164,15 @@ public unsafe partial class Cpu
 		}
 	}
 
+	/// <summary>Raised as a sleep ends, once the clocks are back, with <see cref="SleepMode"/> still the mode it was in.</summary>
+	internal event Action? Woken;
+
 	private void StartClocksAfterSleep ()
 	{
 		foreach (var gate in _clockGates) {
 			if (gate.StoppedBySleep) gate.SetStoppedBySleep (false);
 		}
+		Woken?.Invoke ();
 	}
 
 	private void ResetClocks ()
