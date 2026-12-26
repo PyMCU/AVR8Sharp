@@ -267,6 +267,76 @@ loop:   SLEEP
 		Assert.That (timer.DebugTCNT, Is.InRange (before + 49, before + 51));
 	}
 
+	[Test (Description = "Power-save: Timer2 on its crystal keeps running and wakes the CPU, Timer0 on clkI/O stands still")]
+	public void PowerSave_AsynchronousTimer2Wakes ()
+	{
+		const string firmware = @"
+        RJMP main
+.org 0x24               ; TIMER2 OVF
+        INC r21
+        RETI
+main:   LDI r16, 0x20   ; ASSR = AS2
+        STS 0xb6, r16
+        LDI r16, 0x01
+        STS 0xb1, r16   ; TCCR2B: the 32,768 Hz crystal undivided, an overflow every 125,000 cycles
+        STS 0x70, r16   ; TIMSK2 = TOIE2
+        OUT 0x25, r16   ; TCCR0B: clk/1
+        LDI r16, 0x07   ; SMCR = SE, power-save
+        OUT 0x33, r16
+        SEI
+loop:   SLEEP
+        INC r20
+        RJMP loop
+";
+		var cpu = new AvrCpu (new AsmProgram (firmware).Compile ().Program, 8192);
+		var timer0 = new TimerPeripheral (cpu, TimerPeripheral.Timer0Config);
+		_ = new TimerPeripheral (cpu, TimerPeripheral.Timer2Config);
+
+		new NativeLutDecoder ().RunUntil (cpu, 1_010_000);
+
+		Assert.Multiple (() => {
+			Assert.That (cpu.Mmio.Data[R21], Is.EqualTo (8), "eight overflows of Timer2 in a million cycles");
+			Assert.That (cpu.Mmio.Data[R20], Is.EqualTo (8));
+			Assert.That (cpu.SleepMode, Is.EqualTo (SleepMode.PowerSave));
+			Assert.That (timer0.ClockGate.Cycles, Is.LessThan (400), "clkI/O ran only while the CPU was awake");
+		});
+	}
+
+	[Test (Description = "Idle with Timer0 switched off in PRR: its overflow no longer wakes the CPU")]
+	public void Idle_WithTimer0PowerReduced_SleepsThroughItsOverflows ()
+	{
+		const string firmware = @"
+        RJMP main
+.org 0x40               ; TIMER0 OVF
+        INC r21
+        RETI
+main:   LDI r16, 0x01
+        OUT 0x25, r16   ; TCCR0B: clk/1
+        STS 0x6e, r16   ; TIMSK0 = TOIE0
+        OUT 0x33, r16   ; SMCR = SE, idle
+        LDI r16, 0x20
+        STS 0x64, r16   ; PRR = PRTIM0
+        SEI
+loop:   SLEEP
+        INC r20
+        RJMP loop
+";
+		var cpu = new AvrCpu (new AsmProgram (firmware).Compile ().Program, 8192);
+		var timer0 = new TimerPeripheral (cpu, TimerPeripheral.Timer0Config);
+		_ = new PowerReductionPeripheral (cpu, PowerReductionPeripheral.MegaPrr, null, null, null, null, null, timer0.ClockGate);
+
+		new NativeLutDecoder ().RunUntil (cpu, 10_000);
+
+		Assert.Multiple (() => {
+			Assert.That (cpu.IsSleeping, Is.True);
+			Assert.That (cpu.Mmio.Data[R21], Is.Zero);
+		});
+
+		cpu.WriteData (0x64, 0);   // the clock comes back, as power_timer0_enable() does from an ISR
+		new NativeLutDecoder ().RunUntil (cpu, 10_600);
+		Assert.That (cpu.Mmio.Data[R21], Is.GreaterThanOrEqualTo (1));
+	}
+
 	[Test (Description = "Timer 0 overflow wakes an idle CPU every 256 cycles, the same in every decoder and in RunUntil")]
 	public void Idle_TimerInterruptWakes_TheSameInEveryRunLoop ()
 	{

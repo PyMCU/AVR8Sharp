@@ -33,7 +33,8 @@ public sealed class ClockGate
 		Kind = kind;
 	}
 
-	public ClockKind Kind { get; }
+	/// <summary>Which clock this is. A peripheral that can change its clock source (Timer/Counter2 with AS2) sets it while awake.</summary>
+	public ClockKind Kind { get; set; }
 
 	public bool Running => !StoppedBySleep && !_powerReduced;
 

@@ -28,6 +28,49 @@ public class SleepFirmwareTests
         :00000001FF
         """;
 
+    // avr-gcc 8.5 -Os for the ATmega328P:
+    //   ISR(WDT_vect) { GPIOR0++; }   ISR(TIMER0_OVF_vect) { GPIOR1++; }
+    //   TCCR0B = clk/64; TIMSK0 = TOIE0;                        // Timer0 as the Arduino core leaves it
+    //   MCUSR = 0; WDTCSR = WDCE | WDE; WDTCSR = WDIE | WDP2 | WDP1;   // watchdog interrupt every second
+    //   set_sleep_mode(SLEEP_MODE_PWR_DOWN); sei();
+    //   for (;;) { sleep_mode(); (*(volatile unsigned int *)0x0700)++; }
+    private const string SleepPowerDown = """
+        :100000000C9434000C943E000C943E000C943E0082
+        :100010000C943E000C943E000C9440000C943E0066
+        :100020000C943E000C943E000C943E000C943E0058
+        :100030000C943E000C943E000C943E000C943E0048
+        :100040000C944A000C943E000C943E000C943E002C
+        :100050000C943E000C943E000C943E000C943E0028
+        :100060000C943E000C943E0011241FBECFEFD8E04C
+        :10007000DEBFCDBF0E9454000C9476000C940000AB
+        :100080008F938FB78F938EB38F5F8EBB8F918FBF00
+        :100090008F9118958F938FB78F938AB58F5F8ABD95
+        :1000A0008F918FBF8F91189583E085BD81E08093FC
+        :1000B0006E0014BE88E18093600086E48093600047
+        :1000C00083B7817F846083BF789483B7816083BF67
+        :1000D000889583B78E7F83BF809100079091010739
+        :1000E00001969093010780930007EFCFF894FFCF1C
+        :00000001FF
+        """;
+
+    [Test]
+    public void SleepMode_PowerDown_OnlyTheWatchdogWakesTheChip()
+    {
+        var uno = new ArduinoUnoSimulation();
+        uno.WithHex(SleepPowerDown);
+
+        uno.RunMilliseconds(3500);
+
+        var passes = uno.Data[0x700] | uno.Data[0x701] << 8;
+        Assert.Multiple(() =>
+        {
+            Assert.That(uno.Data[0x3E], Is.EqualTo(3), "watchdog interrupts, one a second");
+            Assert.That(passes, Is.EqualTo(3), "the Timer0 tick did not wake the chip");
+            Assert.That(uno.Data[0x4A], Is.Zero, "Timer0 stood still: its clock stops in power-down");
+            Assert.That(uno.Cpu.SleepMode, Is.EqualTo(AVR8Sharp.Core.SleepMode.PowerDown));
+        });
+    }
+
     [Test]
     public void SleepMode_Idle_OnePassPerTimerInterrupt()
     {

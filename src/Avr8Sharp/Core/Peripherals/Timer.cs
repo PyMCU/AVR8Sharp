@@ -407,6 +407,11 @@ public class TimerPeripheral
     ];
 
     private readonly Cpu _cpu;
+    // The timer counts in the cycles of this clock and schedules on it, so it stands still where the chip stops it
+    private readonly ClockGate _clock;
+
+    /// <summary>The timer's clock, for the power reduction register (PRTIMn).</summary>
+    public ClockGate ClockGate => _clock;
     private readonly TimerConfig _config;
 
     private readonly int _max;
@@ -524,10 +529,10 @@ public class TimerPeripheral
     }
 
     // Timer time: CPU cycles, or in asynchronous mode units of 1 / (ClockFrequency * CrystalFrequency) s
-    private ulong Now => (_cpu.Cycles - _timeBase) * _timeScale;
+    private ulong Now => (_clock.Cycles - _timeBase) * _timeScale;
 
     // CPU cycles from now to the first CPU cycle at or after timer time t
-    private int CyclesUntil(ulong t) => (int)(_timeBase + (t + _timeScale - 1) / _timeScale - _cpu.Cycles);
+    private int CyclesUntil(ulong t) => (int)(_timeBase + (t + _timeScale - 1) / _timeScale - _clock.Cycles);
 
     public byte TCCRA
     {
@@ -601,6 +606,7 @@ public class TimerPeripheral
     public TimerPeripheral(Cpu cpu, TimerConfig config)
     {
         _cpu = cpu;
+        _clock = cpu.CreateClockGate(ClockKind.Io);
         _config = config;
 
         _max = config.Bits == 16 ? 0xffff : 0xff;
@@ -780,7 +786,7 @@ public class TimerPeripheral
             });
         }
 
-        _prescalerEpoch = cpu.Cycles;
+        _prescalerEpoch = _clock.Cycles;
         cpu.OnPeripheralReset += ResetFromCpu;
         TryAttachIcp();
     }
@@ -807,7 +813,7 @@ public class TimerPeripheral
         TryAttachIcp();
         _updateDivider = true;
         _cpu.CancelClockEvent(_countEvent);
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
         UpdateWgmConfig();
     }
 
@@ -822,7 +828,7 @@ public class TimerPeripheral
         if ((_cpu.Mmio.Data[_config.Assr] & UpdateBusy[index]) == 0)
         {
             _cpu.Mmio.Data[_config.Assr] |= UpdateBusy[index];
-            _asyncLatchEvents[index] = _cpu.ScheduleClockEvent(_asyncLatchActions![index], CyclesUntil(ToscEdge(2)));
+            _asyncLatchEvents[index] = _cpu.ScheduleClockEvent(_asyncLatchActions![index], CyclesUntil(ToscEdge(2)), _clock);
         }
 
         return true;
@@ -886,7 +892,9 @@ public class TimerPeripheral
             _cpu.CancelClockEvent(_asyncPrescalerResetEvent);
         }
 
-        _timeBase = _async ? _cpu.Cycles : 0;
+        // The crystal on TOSC1 keeps running where the I/O clock stops (power-save, ADC noise reduction)
+        _clock.Kind = _async ? ClockKind.Asynchronous : ClockKind.Io;
+        _timeBase = _async ? _clock.Cycles : 0;
         _timeScale = _async ? _crystalFrequency : 1UL;
         _prescalerTick = _async ? _clockFrequency : 1UL;
         _prescalerEpoch = Now;
@@ -894,7 +902,7 @@ public class TimerPeripheral
         _lastCycle = 0;
         _updateDivider = true;
         _cpu.CancelClockEvent(_countEvent);
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
     }
 
     private static void WriteGtccr(Cpu cpu, List<TimerPeripheral> timers, ushort address, byte value)
@@ -921,7 +929,7 @@ public class TimerPeripheral
     {
         _cpu.CancelClockEvent(_asyncPrescalerResetEvent);
         _asyncPrescalerResetEpoch = ToscEdge(1);
-        _asyncPrescalerResetEvent = _cpu.ScheduleClockEvent(_asyncPrescalerResetAction!, CyclesUntil(_asyncPrescalerResetEpoch));
+        _asyncPrescalerResetEvent = _cpu.ScheduleClockEvent(_asyncPrescalerResetAction!, CyclesUntil(_asyncPrescalerResetEpoch), _clock);
     }
 
     private void AsyncPrescalerReset()
@@ -941,7 +949,7 @@ public class TimerPeripheral
         _prescalerHeld = hold;
         _updateDivider = true;
         _cpu.CancelClockEvent(_countEvent);
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
     }
 
     /// <summary>
@@ -960,7 +968,8 @@ public class TimerPeripheral
         _timeBase = 0;
         _timeScale = 1;
         _prescalerTick = 1;
-        _prescalerEpoch = _cpu.Cycles;
+        _clock.Kind = ClockKind.Io;
+        _prescalerEpoch = _clock.Cycles;
         _comparatorCapture = false;
         _prescalerHeld = false;
         _highByteTemp = 0;
@@ -1024,6 +1033,7 @@ public class TimerPeripheral
 
     private void CaptureInputChanged(bool level)
     {
+        if (!_clock.Running) return;
         if ((_cpu.Mmio.Data[_config.TCCRB] & 0x80) == 0)
         {
             if (level == _icpFiltered) return;
@@ -1036,7 +1046,7 @@ public class TimerPeripheral
 
         // ICNCn: the edge detector sees the pin once four successive samples agree
         _cpu.CancelClockEvent(_icncEvent);
-        if (level != _icpFiltered) _icncEvent = _cpu.ScheduleClockEvent(_icncAction!, 4);
+        if (level != _icpFiltered) _icncEvent = _cpu.ScheduleClockEvent(_icncAction!, 4, _clock);
     }
 
     private void IcncElapsed()
@@ -1078,7 +1088,7 @@ public class TimerPeripheral
         _countingUp = true;
         _tcntUpdated = true;
         _cpu.CancelClockEvent(_countEvent);
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
         if (_divider != 0)
         {
             TimerUpdated(_tcntNext, _tcntNext, 0);
@@ -1152,7 +1162,7 @@ public class TimerPeripheral
             Sync();
             _boring = 0;
             _cpu.CancelClockEvent(_countEvent);
-            _countEvent = _cpu.ScheduleClockEvent(_countAction, CyclesUntil(_lastCycle + _divider));
+            _countEvent = _cpu.ScheduleClockEvent(_countAction, CyclesUntil(_lastCycle + _divider), _clock);
         }
 
         _divider = 0;
@@ -1453,7 +1463,7 @@ public class TimerPeripheral
         _boring = EagerScheduling ? 0 : BoringClocks();
         var cycles = CyclesUntil(_lastCycle + (ulong)(_boring + 1) * _divider);
         if (replace) _cpu.CancelClockEvent(_countEvent);
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, cycles);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, cycles, _clock);
     }
 
     /// <summary>
@@ -1579,7 +1589,7 @@ public class TimerPeripheral
     {
         var i = (int)name;
         if (_cpu.IsClockEventPending(_flagEvents[i])) return;
-        _flagEvents[i] = _cpu.ScheduleClockEvent(_flagActions![i], CyclesUntil(_lastCycle + _divider) + 3);
+        _flagEvents[i] = _cpu.ScheduleClockEvent(_flagActions![i], CyclesUntil(_lastCycle + _divider) + 3, _clock);
     }
 
     private void RaiseFlag(InterruptConfig flag, TimerEvent name)
@@ -1590,7 +1600,8 @@ public class TimerPeripheral
 
     private void ExternalClockCallback(bool value)
     {
-        if (value == _externalClockRisingEdge)
+        // The Tn pin is sampled with the I/O clock: no clock, no count
+        if (value == _externalClockRisingEdge && _clock.Running)
         {
             Count(false, true);
         }

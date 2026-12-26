@@ -40,6 +40,10 @@ public class UsiPeripheral
     private readonly InterruptConfig _overflow;
 
     private readonly Cpu _cpu;
+    private readonly ClockGate _clock;
+
+    /// <summary>The USI's clock, for the power reduction register (PRUSI). The start detector needs no clock and works in every sleep mode.</summary>
+    public ClockGate ClockGate => _clock;
     private readonly UsiConfig _config;
     private readonly GpioPort _port;
     private readonly ushort _pin;
@@ -90,6 +94,7 @@ public class UsiPeripheral
     private UsiPeripheral(Cpu cpu, UsiConfig config, GpioPort port, TimerPeripheral? timer0)
     {
         _cpu = cpu;
+        _clock = cpu.CreateClockGate(ClockKind.Io);
         _config = config;
         _port = port;
         _pin = (ushort)(config.PORT - 2);
@@ -147,7 +152,7 @@ public class UsiPeripheral
 
     private void DataPinChanged(bool high)
     {
-        if ((_cpu.Mmio.Data[_config.USICR] & USIWM1) == 0 || !ClockLevel) return;
+        if (_clock.PowerReduced || (_cpu.Mmio.Data[_config.USICR] & USIWM1) == 0 || !ClockLevel) return;
         if (!high)
         {
             _cpu.SetInterruptFlag(_start);
@@ -162,6 +167,7 @@ public class UsiPeripheral
 
     private void ClockPinChanged(bool high)
     {
+        if (_clock.PowerReduced) return;
         var control = _cpu.Mmio.Data[_config.USICR];
         if ((control & USIWM1) == 0)
         {
@@ -191,7 +197,7 @@ public class UsiPeripheral
 
     private void Timer0Event(TimerEvent timerEvent)
     {
-        if (timerEvent != TimerEvent.CompareA || (_cpu.Mmio.Data[_config.USICR] & (USICS1 | USICS0)) != USICS0) return;
+        if (timerEvent != TimerEvent.CompareA || _clock.PowerReduced || (_cpu.Mmio.Data[_config.USICR] & (USICS1 | USICS0)) != USICS0) return;
         Shift(DataInput);
         Count();
         UpdateOutputs();
