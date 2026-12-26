@@ -176,6 +176,25 @@ public class Audit4Attiny84PortAndSleepTermTests
         });
     }
 
+    [TestCase(6)]
+    [TestCase(4)]
+    [Description("Tables 10-4 (PA6) and 10-5 (PA4) give PUOE = 0, but 14.5.4 Table 14-1, USIWM = 10: \"Pull-ups on the SDA and SCL port pin are disabled in " +
+                 "Two-wire mode\": the emulator follows the USI chapter (a choice), so with DDAn clear and PORTAn set the pin floats in two-wire mode")]
+    public void TwoWireModeTurnsThePullUpsOff(int pin)
+    {
+        var sim = ATtinyX4Simulation.ATtiny84();
+        var cpu = sim.Cpu;
+        cpu.WriteData(PORTA, (byte)(1 << pin));
+        var before = sim.PortA.GetPinState((byte)pin);
+        cpu.WriteData(USICR, 0x20);
+        var twoWire = sim.PortA.GetPinState((byte)pin);
+        Assert.Multiple(() =>
+        {
+            Assert.That(before, Is.EqualTo(PinState.InputPullup));
+            Assert.That(twoWire, Is.EqualTo(PinState.Input));
+        });
+    }
+
     [Test(Description = "Table 10-4 PA5: PVOE = (/USIWM1 • USIWM0) + OC1B enable, PVOV = /USIWM1 • USIWM0 • DO + (USIWM1 + /USIWM0) • OC1B: each " +
                         "source keeps its own term, so the pin goes DO, then OC1B when the USI leaves three-wire mode, then PORTA5 when OC1B is disconnected")]
     public void Pa5GivesTheValueBackSourceBySource()
