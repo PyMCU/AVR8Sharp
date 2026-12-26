@@ -789,4 +789,25 @@ public class TimerFidelity : AvrTestBase
 		RunTo (Cpu.Cycles + 3);
 		Assert.That (ReadTcnt1 (), Is.EqualTo (102));
 	}
+
+	[TestCase (0, TestName = "Com1a01LeavesOc1aDisconnectedInMode8")]
+	[TestCase (WGM11, TestName = "Com1a01LeavesOc1aDisconnectedInMode10")]
+	[Description ("ATmega328P Table 16-3, COM1A1:0 = 01: \"WGM13:0 = 9 or 11: Toggle OC1A on Compare Match, OC1B " +
+	              "disconnected (normal port operation). For all other WGM1 settings, normal port operation, OC1A/OC1B " +
+	              "disconnected.\" In modes 8 and 10 PB1 follows PORTB1")]
+	public void Com1a01LeavesOc1aDisconnectedWithIcrTop (int wgmA)
+	{
+		Cpu.WriteData (DDRB, 1 << 1);
+		Cpu.WriteData (0x25, 1 << 1);                  // PORTB1
+		Cpu.WriteData (TCCR1A, (byte)((1 << 6) | wgmA)); // COM1A0
+		Cpu.WriteData (TCCR1B, WGM13);
+		WriteIcr1 (20);
+		Cpu.WriteData (OCR1AH, 0);
+		Cpu.WriteData (OCR1AL, 5);
+		Cpu.WriteData (TCCR1B, WGM13 | CS10);
+		for (var i = 0; i < 100; i++) {
+			RunTo (Cpu.Cycles + 1);
+			Assert.That (_portB.GetPinState (1), Is.EqualTo (PinState.High));
+		}
+	}
 }

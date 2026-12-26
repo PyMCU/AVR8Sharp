@@ -81,7 +81,7 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
         externalClockPort: 0x3B, externalClockPin: 4,
         icpPort: 0x3B, icpPin: 7,
         tov: 1, ocfa: 2, ocfb: 4, icf: 0x20,
-        toie: 1, ociea: 2, ocieb: 4, icie: 0x20) { Gtccr = 0x43 };
+        toie: 1, ociea: 2, ocieb: 4, icie: 0x20) { Gtccr = 0x43, Wgm13TogglesOcaInDualSlopeModes = true };
 
     // EECR 0x3C, EEDR 0x3D, EEARL 0x3E, EEARH 0x3F (iotnx4.h:226-240); EE_RDY vector 14 (iotnx4.h:464)
     private static readonly EepromConfig EepromConfig = new(

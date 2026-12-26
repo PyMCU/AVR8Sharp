@@ -1353,6 +1353,10 @@ public class TimerPeripheral
                       _timerMode == TimerMode.PWMPhaseCorrect ||
                       _timerMode == TimerMode.PWMPhaseFrequencyCorrect;
 
+        // The ATtiny84's Table 12-4 gives the toggle of OC1A for "WGM13=1" in the dual-slope modes: 8 and 10 as well
+        if (_config.Wgm13TogglesOcaInDualSlopeModes && _timerMode is TimerMode.PWMPhaseCorrect or TimerMode.PWMPhaseFrequencyCorrect &&
+            (WGM & 8) != 0) flags |= OC_TOGGLE;
+
         var prevCompA = _compA;
         _compA = (byte)((TCCRA >> 6) & 0x3);
         if (_compA == 1 && pwmMode && (flags & OC_TOGGLE) == 0)
@@ -2356,6 +2360,14 @@ public class TimerConfig
     /// </summary>
     public bool SleepWithinTosc1CycleLosesInterrupt { get; init; }
 
+    /// <summary>
+    /// COM1A1:0 = 01 toggles OC1A on compare match in every phase correct and phase and frequency correct mode with
+    /// WGM13 set (8, 9, 10 and 11), as the ATtiny84's Table 12-4 has it: "WGM13=1: Toggle OC1A on Compare Match, OC1B
+    /// Reserved". Clear, as on the ATmega328P and ATmega2560 ("WGM13:0 = 9 or 11: Toggle OC1A on Compare Match"), only
+    /// in modes 9 and 11.
+    /// </summary>
+    public bool Wgm13TogglesOcaInDualSlopeModes { get; init; }
+
     /// <summary>The timer is clocked by the Timer/Counter2 prescaler, reset by PSRASY, instead of the synchronous one reset by PSRSYNC.</summary>
     public bool AsyncPrescaler { get; init; }
 
@@ -2490,7 +2502,8 @@ public class TimerConfig
         ushort? icpPort = null,
         byte? icpPin = null,
         char? modulatorChannel = null,
-        bool? sleepWithinTosc1CycleLosesInterrupt = null)
+        bool? sleepWithinTosc1CycleLosesInterrupt = null,
+        bool? wgm13TogglesOcaInDualSlopeModes = null)
     {
         return new TimerConfig(
             bits: bits ?? Bits,
@@ -2532,7 +2545,8 @@ public class TimerConfig
             icpPin: icpPin ?? IcpPin
         ) { Gtccr = Gtccr, GtccrShared = GtccrShared, AsyncPrescaler = AsyncPrescaler, Assr = Assr,
             ModulatorChannel = modulatorChannel ?? ModulatorChannel,
-            SleepWithinTosc1CycleLosesInterrupt = sleepWithinTosc1CycleLosesInterrupt ?? SleepWithinTosc1CycleLosesInterrupt };
+            SleepWithinTosc1CycleLosesInterrupt = sleepWithinTosc1CycleLosesInterrupt ?? SleepWithinTosc1CycleLosesInterrupt,
+            Wgm13TogglesOcaInDualSlopeModes = wgm13TogglesOcaInDualSlopeModes ?? Wgm13TogglesOcaInDualSlopeModes };
     }
 }
 
