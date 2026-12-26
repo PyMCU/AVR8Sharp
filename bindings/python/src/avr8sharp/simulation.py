@@ -68,7 +68,10 @@ class Cpu:
         return self.read(index)
 
     def read(self, address: int) -> int:
-        return self._sim._lib.a8s_read_data(self._sim._h, address)
+        lib = self._sim._lib
+        rc = lib.a8s_read_data(self._sim._h, address)
+        _check(lib, self._sim._h, rc, "read_data")
+        return rc
 
     def write(self, address: int, value: int) -> None:
         lib = self._sim._lib

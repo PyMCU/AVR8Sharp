@@ -375,8 +375,9 @@ public static unsafe class Exports
     public static int GpioPin(IntPtr h, int portIdx, int pin)
     {
         if (Get(h) is not { } s) return ErrBadHandle;
-        if (portIdx < 0 || portIdx >= s.Ports.Count) return ErrBadIndex;
-        return (int)s.Ports[portIdx].GetPinState((byte)pin);
+        if (portIdx < 0 || portIdx >= s.Ports.Count || pin is < 0 or > 7) return ErrBadIndex;
+        try { return (int)s.Ports[portIdx].GetPinState((byte)pin); }
+        catch (Exception e) { s.LastError = e.Message; return ErrException; }
     }
 
     /// <summary>Drives <paramref name="pin"/> on port <paramref name="portIdx"/> from the outside
@@ -419,17 +420,23 @@ public static unsafe class Exports
     [UnmanagedCallersOnly(EntryPoint = "a8s_cpu_sreg")]
     public static int CpuSreg(IntPtr h) => Get(h) is { } s ? s.Sim.Cpu.Sreg : ErrBadHandle;
 
-    /// <summary>Reads data-space byte at <paramref name="addr"/> (registers, I/O, SRAM), or -1.</summary>
+    /// <summary>
+    /// Reads the data-space byte at <paramref name="addr"/> (registers, I/O, SRAM), or a negative error code: an
+    /// address past the data space returns <c>ErrException</c> with the reason in <c>a8s_last_error</c>. An exception
+    /// must not leave an [UnmanagedCallersOnly] method, which would end the host process.
+    /// </summary>
     [UnmanagedCallersOnly(EntryPoint = "a8s_read_data")]
     public static int ReadData(IntPtr h, int addr)
     {
         if (Get(h) is not { } s) return ErrBadHandle;
-        return s.Sim.Cpu.ReadData((ushort)addr);
+        if (addr is < 0 or > 0xFFFF) return ErrBadIndex;
+        try { return s.Sim.Cpu.ReadData((ushort)addr); }
+        catch (Exception e) { s.LastError = e.Message; return ErrException; }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "a8s_write_data")]
     public static int WriteData(IntPtr h, int addr, byte value)
-        => Run(h, s => s.Sim.Cpu.WriteData((ushort)addr, value));
+        => addr is < 0 or > 0xFFFF ? ErrBadIndex : Run(h, s => s.Sim.Cpu.WriteData((ushort)addr, value));
 
     // ── Reset / snapshot (mirrors PyMCU's SimSession fast-reset) ───────────────
 
