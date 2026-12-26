@@ -849,6 +849,22 @@ public class GpioPort
 	// The same for a peripheral of the chip, which is not someone watching the port from outside
 	internal void AddPeripheralInput (byte pin, Action<bool> listener) => _inputListeners[pin] += listener;
 
+	// What drives a pin from outside changed (SetPinValue, ReleasePin), whether its level changed or not: for a peripheral
+	// that looks at who drives a pin, as the SPI does at SS, and not at its edges
+	private Action?[]? _driveListeners;
+
+	internal void AddOutsideDriveListener (byte pin, Action listener)
+	{
+		_driveListeners ??= new Action?[8];
+		_driveListeners[pin] += listener;
+	}
+
+	private void OutsideDriveChanged (byte index, int before)
+	{
+		var mask = 1 << index;
+		if (_driveListeners != null && (before & mask) != ((_driven & ~_pinValue) & mask)) _driveListeners[index]?.Invoke ();
+	}
+
 	public void RemovePinInputListener (byte pin, Action<bool> listener)
 	{
 		var before = _inputListeners[pin];
@@ -892,6 +908,7 @@ public class GpioPort
 	// The level reaches the pin at the start of cycle from - 1 and PINx at from
 	private void SetPinLevel (byte index, bool value, ulong from)
 	{
+		var drivenLow = _driven & ~_pinValue;
 		var bitMask = 1 << index;
 		_pinValue &= ~bitMask;
 		if (value) {
@@ -899,6 +916,7 @@ public class GpioPort
 		}
 		_driven |= bitMask;
 		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], from);
+		OutsideDriveChanged (index, drivenLow);
 	}
 
 	// Levels the host has dated ahead of this CPU, in the order it gave them
@@ -964,9 +982,11 @@ public class GpioPort
 	/// <param name="index">Pin index to release from 0 to 7</param>
 	public void ReleasePin (byte index)
 	{
+		var drivenLow = _driven & ~_pinValue;
 		var bitMask = 1 << index;
 		_driven &= ~bitMask;
 		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
+		OutsideDriveChanged (index, drivenLow);
 	}
 	
 	// The synchroniser in front of PINx (ATmega328P datasheet 14.2.4, ATmega2560 13.2.4). Mmio.Data[PINx] holds the

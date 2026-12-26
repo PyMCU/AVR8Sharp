@@ -167,6 +167,7 @@ public class SpiPeripheral
 		_masterEdgeAction = MasterEdge;
 		_ssEdgeAction = SsEdge;
 		_ssCheckAction = () => SsLevel (_port!.ReadPin (_config.SsPin));
+		_masterSsCheckAction = MasterSsCheck;
 		_sckEdgeAction = SckEdge;
 		
 		// "The current state of the peripheral is frozen and the I/O registers can not be read or written" (Power
@@ -272,6 +273,15 @@ public class SpiPeripheral
 			if (_port == null) return;
 			_port.AddPeripheralInput (_config.SsPin, _ssEdgeAction);
 			_port.AddPeripheralInput (_config.SckPin, _sckEdgeAction);
+			// SS is a level for a master: "If the SS pin is driven low by peripheral circuitry when the SPI is configured
+			// as a Master with the SS pin defined as an input" (Master Mode). It becomes so without an edge when the outside
+			// starts driving an SS that already reads low, or when DDRx makes an SS driven low from outside an input.
+			_port.AddOutsideDriveListener (_config.SsPin, _masterSsCheckAction);
+			// DDRx is the address below PORTx on these chips; the port's own hook has stored the value by now
+			_cpu.Mmio.RegisterWrite ((ushort)(_config.Port - 1), (value, oldValue, _, mask) => {
+				if (((value ^ oldValue) & mask & (1 << _config.SsPin)) != 0) MasterSsCheck ();
+				return false;
+			});
 		}
 		var ss = (byte)(1 << _config.SsPin);
 		var sck = (byte)(1 << _config.SckPin);
@@ -292,6 +302,20 @@ public class SpiPeripheral
 			_port.OverridePins (all, (byte)(ss | sck | mosi | (selected ? 0 : miso)), 0, selected ? miso : (byte)0);
 		}
 	}
+
+	// A master whose SS is an input driven low from outside turns slave. A floating input that merely reads 0 is driven
+	// by nothing: no fault until something drives it low.
+	void MasterSsCheck ()
+	{
+		if ((_cpu.Mmio.Data[_config.SPCR] & (SPCR_SPE | SPCR_MSTR)) != (SPCR_SPE | SPCR_MSTR)) return;
+		if (!_clock.Running) {
+			if (!_cpu.IsClockEventPending (_ssCheckEvent)) _ssCheckEvent = _cpu.ScheduleClockEvent (_ssCheckAction, 0, _clock);
+			return;
+		}
+		if (!_port!.IsDdrOutput (_config.SsPin) && _port.IsDrivenLow (_config.SsPin)) ModeFault ();
+	}
+
+	readonly Action _masterSsCheckAction;
 
 	void ModeFault ()
 	{
