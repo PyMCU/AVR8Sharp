@@ -889,6 +889,7 @@ public class AttinyTimer1Peripheral
         _ocrC = 0xff;
         Array.Clear(_wave);
         Array.Clear(_connected);
+        Array.Clear(_outputConfig);
         _oc = 0;
         _riseUnit[0] = _riseUnit[1] = ulong.MaxValue;
         _matchWaveUnit = ulong.MaxValue;
@@ -962,6 +963,8 @@ public class AttinyTimer1Peripheral
         {
             var divider = _config.Dividers.Length > CS ? _config.Dividers[CS] : 0;
             ulong clockUnits = 1;
+            var oldCycleUnits = _cycleUnits;
+            var oldTckUnits = _tckUnits;
             _cycleUnits = 1;
             if (_attiny15)
             {
@@ -979,10 +982,15 @@ public class AttinyTimer1Peripheral
 
             _tckUnits = clockUnits;
             _clockUnits = clockUnits * (ulong)divider;
-            // shortcut: an edge still held back by the dead time or the match lands at once when the clock changes
-            ApplyMatchWave(ulong.MaxValue - 1);
-            ApplyRise(0, ulong.MaxValue - 1);
-            ApplyRise(1, ulong.MaxValue - 1);
+            // The dead time generator counts the Timer/Counter1 clock itself, "PCK or CK" ahead of CS13:0 (14.1.1), so a new
+            // clock select leaves an edge it holds back to come on time. shortcut: when PCKE, LSM or the ATtiny15 mode change
+            // the clock itself, an edge still held back by the dead time or the match lands at once
+            if (_cycleUnits != oldCycleUnits || _tckUnits != oldTckUnits)
+            {
+                ApplyMatchWave(ulong.MaxValue - 1);
+                ApplyRise(0, ulong.MaxValue - 1);
+                ApplyRise(1, ulong.MaxValue - 1);
+            }
             // The prescaler is one free-running counter and CS13:0 pick a tap of it: a write to TCCR1 does not
             // restart it, so the next count comes on the next edge of the tap, counted from the last reset
             var epoch = _prescalerEpoch * _cycleUnits;
@@ -1281,9 +1289,18 @@ public class AttinyTimer1Peripheral
         Connect(port, 1, _config.ComparatorPinB, ComB != 0);
         Connect(port, 2, _config.ComparatorPinAInverted, PwmA && ComA == 1);
         Connect(port, 3, _config.ComparatorPinBInverted, PwmB && ComB == 1);
-        ApplyPwmLevel(true);
-        ApplyPwmLevel(false);
+        // Only a channel whose PWM1x or COM1x changed takes the waveform's level anew: a write that leaves both as they
+        // were leaves an edge the dead time generator holds back to come when "the counter has counted to zero" (14)
+        var a = (PwmA ? 4 : 0) | ComA;
+        var b = (PwmB ? 4 : 0) | ComB;
+        if (a != _outputConfig[0]) ApplyPwmLevel(true);
+        if (b != _outputConfig[1]) ApplyPwmLevel(false);
+        _outputConfig[0] = a;
+        _outputConfig[1] = b;
     }
+
+    // PWM1x and COM1x of each channel as UpdateCompConfig last applied them
+    private readonly int[] _outputConfig = new int[2];
 
     /// <summary>Hands a pin to the timer or back to PORTB, only when that changes, so the output level survives other writes.</summary>
     private void Connect(GpioPort port, int output, byte pin, bool connected)

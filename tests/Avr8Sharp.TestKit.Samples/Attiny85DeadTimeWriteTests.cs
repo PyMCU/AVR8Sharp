@@ -63,4 +63,39 @@ public class Attiny85DeadTimeWriteTests
             Assert.That(sim.Cpu.Mmio.Data[21] & 0x03, Is.EqualTo(0x02), "IN PINB in B + 2: OC1A high");
         });
     }
+
+    [Test, Description("14: inverted OC1A \"is delayed until the counter has counted to zero\", the counter loaded with DT1AL " +
+                       "at the edge and clocked by the dead time prescaler from the Timer/Counter1 clock (Figure 14-2); " +
+                       "nothing in GTCCR reaches the generator. DT1AL = 15 at /1: inverted OC1A rises at M + 15 though GTCCR " +
+                       "is written by OUT or STS in M + 3, with 0 (TSM, PWM1B, COM1B, FOC1x, PSR1, PSR0 all zero, as they " +
+                       "were), with PSR0 (Timer/Counter0's prescaler reset, 11.9.2 / 15.4.1) or with PSR1, which resets \"the Timer/Counter " +
+                       "prescaler\" (12.3.2), not the dead time prescaler ahead of it")]
+    public void GtccrWrittenDuringTheDeadTimeLeavesIt([Values(0x00, 0x01, 0x02)] int gtccr, [Values(false, true)] bool sts)
+    {
+        var p = new DeadTimeFirmware.Program();
+        var s = Setup(p, 0x0F);
+        var m = s + 3 + Ocr;
+        p.PadTo(m + 3 - (sts ? 2 : 1));
+        Assert.That(p.Write(DeadTimeFirmware.GTCCR, gtccr, sts, "r17"), Is.EqualTo(m + 3));
+        var edges = DeadTimeFirmware.Run(p, m + 40, out _);
+        var rise = edges.First(e => e.Pin == 0 && e.High && (long)e.Cycle >= m);
+        Assert.That((long)rise.Cycle - m, Is.EqualTo(15));
+    }
+
+    [Test, Description("14: inverted OC1A \"is delayed until the counter has counted to zero\"; 14.1.1: the dead time " +
+                       "prescaler divides \"the Timer/Counter1 clock (PCK or CK)\", ahead of the CS13:0 prescaler. DT1AL = 15 " +
+                       "at /1 on CK: inverted OC1A rises at M + 15 though TCCR1 is written by OUT or STS in M + 3, with the " +
+                       "value it holds (0x51) or with CK/2 in place of CK/1 (0x52): neither changes the clock the generator " +
+                       "counts nor its counter")]
+    public void Tccr1WrittenDuringTheDeadTimeLeavesIt([Values(0x51, 0x52)] int tccr1, [Values(false, true)] bool sts)
+    {
+        var p = new DeadTimeFirmware.Program();
+        var s = Setup(p, 0x0F);
+        var m = s + 3 + Ocr;
+        p.PadTo(m + 3 - (sts ? 2 : 1));
+        Assert.That(p.Write(DeadTimeFirmware.TCCR1, tccr1, sts, "r17"), Is.EqualTo(m + 3));
+        var edges = DeadTimeFirmware.Run(p, m + 40, out _);
+        var rise = edges.First(e => e.Pin == 0 && e.High && (long)e.Cycle >= m);
+        Assert.That((long)rise.Cycle - m, Is.EqualTo(15));
+    }
 }
