@@ -111,7 +111,6 @@ public class Mega328InterruptResponseCycleTests<TDecoder> where TDecoder : struc
     [Description("7.7.1, through the run loop the presets use (NativeLutDecoder.RunUntil): the vector is reached four cycles after the instruction")]
     public void RunLoop_ServesTheRequestAtTheSameCycle(string name, ushort[] words, int clocks, int next)
     {
-        if (typeof(TDecoder) != typeof(NativeLutDecoder)) Assert.Ignore("the run loop is NativeLutDecoder's");
         for (var arrival = 1; arrival <= clocks; arrival++)
         {
             Load(words);

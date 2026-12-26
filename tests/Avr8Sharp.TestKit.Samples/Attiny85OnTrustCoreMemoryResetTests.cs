@@ -708,6 +708,8 @@ public class Attiny85OnTrustCoreMemoryResetTests
             ldi r19, 0x33
             rcall write
             break
+        done:
+            rjmp done
         write:
             sbic 0x1c, 1
             rjmp write

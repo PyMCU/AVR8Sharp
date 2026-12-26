@@ -503,7 +503,8 @@ public class Audit4Attiny84PortsTests
 
     [TestCase((byte)0xE2, 0x03, Description = "Table 10-9 with the RC oscillator: DIEOE PCINT8 • PCIE1 / PCINT9 • PCIE1, DIEOV (/EXT_CLOCK • /EXT_OSC • " +
                                               "PCINT8 • PCIE1) and (/EXT_OSC • PCINT9 • PCIE1): PB0 and PB1 are PCINT8 and PCINT9, and PINB reads them")]
-    [TestCase((byte)0xE0, 0x02, Description = "Table 10-9 with an external clock: PB1 (EXT_OSC = 0) is PCINT9 and reads in PINB1")]
+    [TestCase((byte)0xE0, 0x03, Description = "Table 10-9 with an external clock: PB1 (EXT_OSC = 0) is PCINT9 and reads in PINB1, and PB0, whose " +
+                                              "DIEOV is EXT_CLOCK • /PWR_DOWN, keeps its input while awake: it carries the clock, reads in PINB0 and is PCINT8")]
     [TestCase((byte)0xFF, 0x00, Description = "Table 10-9 with a crystal: DIEOE = EXT_OSC = 1 and DIEOV = 0 on both pins: the digital input is off, PINB1:0 " +
                                               "read 0 and a level change sets no PCIF1, whatever PCMSK1 and PCIE1 say")]
     public void ClockSourceTakesTheInputsOfPb0AndPb1(byte lowFuse, int seen)
