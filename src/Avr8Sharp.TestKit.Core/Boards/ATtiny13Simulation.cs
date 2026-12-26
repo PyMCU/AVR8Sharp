@@ -79,6 +79,9 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
     // The low I/O space holds ADC/USI/timer registers here, so a missing ATmega port is not detectable.
     protected override bool ChecksUnmountedPorts => false;
 
+    /// <summary>Analog comparator (ACSR at 0x28): AIN0 is PB0, AIN1 is PB1. Set its input voltages on it.</summary>
+    public AnalogComparatorPeripheral Comparator { get; }
+
     public ATtiny13Simulation() : base(Flash, Sram)
     {
         WithFrequency(Frequency);
@@ -93,5 +96,9 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
         AddEeprom(EepromConfig, out var eeprom, 64); Eeprom = eeprom;
         AddAdc(AdcPeripheral.Attiny13AdcConfig, out var adc); Adc = adc;
         AddWatchdog(WatchdogPeripheral.Tiny13WatchdogConfig, out var watchdog); Watchdog = watchdog;
+
+        Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.Attiny13Config, adc);
+        // PRR (ATtiny13A): PRADC, PRTIM0
+        _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Attiny13Prr, adc.ClockGate, t0.ClockGate);
     }
 }

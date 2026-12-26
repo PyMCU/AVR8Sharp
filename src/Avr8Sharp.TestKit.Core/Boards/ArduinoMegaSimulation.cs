@@ -101,6 +101,15 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
     /// <summary>Watchdog timer. It also owns MCUSR, which reads PORF (0x01) after construction.</summary>
     public WatchdogPeripheral Watchdog { get; }
 
+    /// <summary>Analog comparator (ACSR at 0x50): AIN0 is PE2, AIN1 is PE3. Set its input voltages on it.</summary>
+    public AnalogComparatorPeripheral Comparator { get; }
+
+    /// <summary>
+    /// Flash self-programming, fuses, lock bits and signature. BOOTRST starts unprogrammed; to run a
+    /// bootloader, load it beside the sketch, set <c>HighFuse = 0xD8</c> and reset.
+    /// </summary>
+    public SelfProgrammingPeripheral SelfProgramming { get; }
+
     public ArduinoMegaSimulation() : base(Flash, Sram)
     {
         WithFrequency(Frequency);
@@ -135,7 +144,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         AddUsart(UsartPeripheral.Mega2560Usart2Config, out var s2); Serial2 = s2;
         AddUsart(UsartPeripheral.Mega2560Usart3Config, out var s3); Serial3 = s3;
 
-        AddClock(ClockPeripheral.ClockConfig, out _);
+        AddClock(ClockPeripheral.ClockConfig, out var clock);
         AddEeprom(EepromPeripheral.Mega2560EepromConfig, out var eeprom, EepromSize); Eeprom = eeprom;
 
         AddSpi(SpiPeripheral.Mega2560SpiConfig, out var spi); Spi = spi;
@@ -149,5 +158,19 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         AddAdc(AdcPeripheral.Mega2560AdcConfig, out var adc); Adc = adc;
 
         AddWatchdog(WatchdogPeripheral.Mega2560WatchdogConfig, out var watchdog); Watchdog = watchdog;
+
+        Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.Mega2560Config, adc, t1);
+        SelfProgramming = new SelfProgrammingPeripheral(Cpu, SelfProgrammingPeripheral.Atmega2560Config, Frequency);
+        // PRR0: PRADC, PRUSART0, PRSPI, PRTIM1, -, PRTIM0, PRTIM2, PRTWI
+        _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.MegaPrr,
+            adc.ClockGate, s0.Usart.ClockGate, spi.ClockGate, t1.ClockGate, null, t0.ClockGate, t2.ClockGate, twi.ClockGate);
+        // PRR1: PRUSART1, PRUSART2, PRUSART3, PRTIM3, PRTIM4, PRTIM5
+        _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Mega2560Prr1,
+            s1.Usart.ClockGate, s2.Usart.ClockGate, s3.Usart.ClockGate, t3.ClockGate, t4.ClockGate, t5.ClockGate);
+        clock.FrequencyChanged += hz =>
+        {
+            t2.ClockFrequency = hz;
+            SelfProgramming.FrequencyHz = hz;
+        };
     }
 }

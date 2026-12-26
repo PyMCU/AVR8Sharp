@@ -16,6 +16,9 @@ public class SerialProbe
     private ReadOnlyCollection<string>? _linesCache;
     private string? _textCache;
 
+    /// <summary>The USART behind the probe: its registers, its pins and its clock.</summary>
+    public UsartPeripheral Usart => _usart;
+
     internal SerialProbe(UsartPeripheral usart)
     {
         _usart = usart;

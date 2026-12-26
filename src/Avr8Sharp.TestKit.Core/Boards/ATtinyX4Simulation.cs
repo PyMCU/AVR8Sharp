@@ -108,6 +108,12 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
     // The low I/O space holds ADC/USI/timer registers here, so a missing ATmega port is not detectable.
     protected override bool ChecksUnmountedPorts => false;
 
+    /// <summary>USI: DI/SDA on PA6, DO on PA5, USCK/SCL on PA4. The other side of the bus is played through the pins.</summary>
+    public UsiPeripheral Usi { get; }
+
+    /// <summary>Analog comparator (ACSR at 0x28): AIN0 is PA1, AIN1 is PA2. Set its input voltages on it.</summary>
+    public AnalogComparatorPeripheral Comparator { get; }
+
     public ATtinyX4Simulation(int flash, int sram) : base(flash, sram)
     {
         WithFrequency(Frequency);
@@ -125,6 +131,12 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
         AddEeprom(EepromConfig, out var eeprom, (uint)Math.Max(flash / 16, 1)); Eeprom = eeprom;
         AddAdc(AdcPeripheral.AttinyX4AdcConfig, out var adc); Adc = adc;
         AddWatchdog(WatchdogPeripheral.TinyX4WatchdogConfig, out var watchdog); Watchdog = watchdog;
+
+        Usi = new UsiPeripheral(Cpu, UsiPeripheral.AttinyX4UsiConfig, t0);
+        Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.AttinyX4Config, adc, t1);
+        // PRR: PRADC, PRUSI, PRTIM0, PRTIM1
+        _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.AttinyX4Prr,
+            adc.ClockGate, Usi.ClockGate, t0.ClockGate, t1.ClockGate);
     }
 
     /// <summary>ATtiny84 — 8 KB flash, 512 B SRAM, 512 B EEPROM.</summary>

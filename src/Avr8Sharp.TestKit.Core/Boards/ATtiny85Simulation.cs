@@ -119,6 +119,15 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     // The low I/O space holds ADC/USI/timer registers here, so a missing ATmega port is not detectable.
     protected override bool ChecksUnmountedPorts => false;
 
+    /// <summary>USI: DI/SDA on PB0, DO on PB1, USCK/SCL on PB2. The other side of the bus is played through the pins.</summary>
+    public UsiPeripheral Usi { get; }
+
+    /// <summary>Analog comparator (ACSR at 0x28): AIN0 is PB0, AIN1 is PB1. Set its input voltages on it.</summary>
+    public AnalogComparatorPeripheral Comparator { get; }
+
+    /// <summary>Flash self-programming (with SELFPRGEN), fuses, lock bits and signature.</summary>
+    public SelfProgrammingPeripheral SelfProgramming { get; }
+
     public ATtiny85Simulation() : base(Flash, Sram)
     {
         WithFrequency(Frequency);
@@ -134,5 +143,13 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         AddEeprom(Tiny85EepromConfig, out var eeprom, 512); Eeprom = eeprom;
         AddAdc(AdcPeripheral.Attiny85AdcConfig, out var adc); Adc = adc;
         AddWatchdog(WatchdogPeripheral.Tiny85WatchdogConfig, out var watchdog); Watchdog = watchdog;
+
+        Usi = new UsiPeripheral(Cpu, UsiPeripheral.Attiny85UsiConfig, t0);
+        Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.Attiny85Config, adc);
+        SelfProgramming = new SelfProgrammingPeripheral(Cpu, SelfProgrammingPeripheral.Attiny85Config, Frequency);
+        clock.FrequencyChanged += hz => SelfProgramming.FrequencyHz = hz;
+        // PRR: PRADC, PRUSI, PRTIM0, PRTIM1
+        _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Attiny85Prr,
+            adc.ClockGate, Usi.ClockGate, t0.ClockGate, Timer1.ClockGate);
     }
 }

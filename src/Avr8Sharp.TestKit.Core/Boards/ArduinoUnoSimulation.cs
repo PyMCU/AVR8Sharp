@@ -74,6 +74,15 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
     /// <summary>Watchdog timer. It also owns MCUSR, which reads PORF (0x01) after construction.</summary>
     public WatchdogPeripheral Watchdog { get; }
 
+    /// <summary>Analog comparator (ACSR at 0x50): AIN0 is PD6, AIN1 is PD7. Set its input voltages on it.</summary>
+    public AnalogComparatorPeripheral Comparator { get; }
+
+    /// <summary>
+    /// Flash self-programming, fuses, lock bits and signature. BOOTRST starts unprogrammed; to run a
+    /// bootloader, load it beside the sketch, set <c>HighFuse = 0xDE</c> and reset.
+    /// </summary>
+    public SelfProgrammingPeripheral SelfProgramming { get; }
+
     public ArduinoUnoSimulation() : base(Flash, Sram)
     {
         WithFrequency(Frequency);
@@ -95,7 +104,7 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
 
         AddUsart(UsartPeripheral.Usart0Config, out var serial); Serial = serial;
 
-        AddClock(ClockPeripheral.ClockConfig, out _);
+        AddClock(ClockPeripheral.ClockConfig, out var clock);
         AddEeprom(EepromPeripheral.EepromConfig, out var eeprom); Eeprom = eeprom;
 
         AddSpi(SpiPeripheral.SpiConfig, out var spi); Spi = spi;
@@ -109,5 +118,16 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
         AddAdc(AdcPeripheral.AdcConfig, out var adc); Adc = adc;
 
         AddWatchdog(WatchdogPeripheral.WatchdogConfig, out var watchdog); Watchdog = watchdog;
+
+        Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.Atmega328Config, adc, t1);
+        SelfProgramming = new SelfProgrammingPeripheral(Cpu, SelfProgrammingPeripheral.Atmega328PConfig, Frequency);
+        // PRR: PRADC, PRUSART0, PRSPI, PRTIM1, -, PRTIM0, PRTIM2, PRTWI
+        _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.MegaPrr,
+            adc.ClockGate, serial.Usart.ClockGate, spi.ClockGate, t1.ClockGate, null, t0.ClockGate, t2.ClockGate, twi.ClockGate);
+        clock.FrequencyChanged += hz =>
+        {
+            t2.ClockFrequency = hz;
+            SelfProgramming.FrequencyHz = hz;
+        };
     }
 }
