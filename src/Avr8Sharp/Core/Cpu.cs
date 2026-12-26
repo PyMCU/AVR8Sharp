@@ -61,7 +61,8 @@ public unsafe partial class Cpu
 	/// Raised by <see cref="Reset"/> for every peripheral to return to its reset state. With a reset time-out
 	/// (<see cref="ResetDelayCycles"/>) it is raised twice for one reset, when the reset is asserted and again when
 	/// it is released, so that every time base starts at the release: a handler has to give the same state both
-	/// times. <see cref="InReset"/> is true during the first call and false during the second.
+	/// times. <see cref="InReset"/> does not tell the two calls apart: the hold begins after the first and is
+	/// over at the second.
 	/// </summary>
 	public event Action? OnPeripheralReset;
 	/// <summary>
@@ -139,7 +140,8 @@ public unsafe partial class Cpu
 	/// <summary>
 	/// The cycle on which what is happening now happens. In the callback of a clock event, and in what it
 	/// calls (a pin listener, a flag notification), that is the cycle the event was due on: the cycle
-	/// counter may be past it by up to an instruction, because events are served between instructions.
+	/// counter may be past it by up to an instruction, because events are served between instructions
+	/// (and, inside a load, a store, SBI or CBI, before the register access of its second cycle).
 	/// Anywhere else it is <see cref="Cycles"/>. A host that measures or forwards pin edges dates them
 	/// with this.
 	/// </summary>

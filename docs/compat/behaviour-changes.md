@@ -9,6 +9,18 @@ and the other API changes are in `CHANGELOG.md`.
 
 - **Interrupt entry** takes 4 cycles, 5 on parts with a 22-bit PC (the Mega), instead of 3.
   Every ISR timing moves by one cycle, two on the Mega.
+- **A store writes in its second cycle.** What `ST`, `STD` and `STS` write to a register takes
+  effect one cycle later against the instruction stream than it did: the pin edge of a PORTx
+  write, the start bit of a UDRn write, the START of a TWCR write, the new division of a CLKPR
+  write. That is every write to the megas' registers above 0x5F (the USART, the TWI, the
+  16-bit timers, Timer2, the ADC), which only these instructions reach. `OUT` is where it was;
+  `SBI` and `CBI` already wrote in their second cycle for PINx, and now do for every register.
+- **A clock event due on the second cycle of a load or store comes before its access.** `LDS`
+  on a flag reads it set on the cycle it is set, as `IN` does, where it read it one loop
+  iteration later at one alignment in every period. A host's own clock event may therefore run
+  inside such an instruction, before its access; `Cpu.Pc` is then still on that instruction.
+  An event that calls `Cpu.Reset()` or moves `Cpu.Pc` there ends the instruction without its
+  access.
 - **One instruction after SEI and RETI** always runs before a pending interrupt is served.
 - **A compare match acts one timer clock later**: OCFnx is set, and OCnx moves in the non-PWM
   modes, on the clock that takes the counter past OCRnx, and in CTC mode on the clock that

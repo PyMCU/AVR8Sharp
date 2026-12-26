@@ -70,13 +70,16 @@ uno.RunMilliseconds(20);
 ### Two chips talking to each other
 
 Wire TXD of each chip to RXD of the other, and step both chips in slices. A listener is told
-of an edge at the end of the instruction in which it happened, and a chip that runs second
+of an edge up to an instruction after it happened (clock events are served between
+instructions, and before the register access of a load or store), and a chip that runs second
 would get all the edges of a slice at once, at the start of its own. So the host dates each
 edge and hands it over with its date:
 
 - `Cpu.EventCycle`, read in a listener, is the cycle the edge happened on.
 - `SetPinValue(pin, value, atCycle)` makes the pin take the value on that cycle of the
-  receiving chip.
+  receiving chip. The dated levels of a port are applied in the order of their cycles,
+  whatever the order of the calls, so several chips can drive pins of one port, each handing
+  over its own edges of the slice.
 
 ```csharp
 var a = new ArduinoUnoSimulation();

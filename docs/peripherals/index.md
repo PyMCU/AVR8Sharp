@@ -84,7 +84,9 @@ reset.
 **Reading a pin back.** PINx is behind a synchroniser, as on the chip: a value the firmware
 writes to PORTx or DDRx is read from PINx one clock after the next instruction starts, so
 `out PORTB, r16` followed at once by `in r17, PINB` reads the old level, and the datasheet's
-`nop` between them the new one. A level from outside reads from the next cycle, and the pin
+`nop` between them the new one. `SBI`, `CBI`, `ST`, `STD` and `STS` write in their second
+cycle ("The internal data SRAM access is performed in two clkCPU cycles"), and read back the
+same way from there. A level from outside reads from the next cycle, and the pin
 change flag rises three clocks after the pin moves. What a host observes is the pin itself:
 `GetPinState`, the listeners and `Data[PINx]` change at once.
 

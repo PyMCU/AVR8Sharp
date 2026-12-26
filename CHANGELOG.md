@@ -906,6 +906,23 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **A call in the last words of flash stored an address the program counter cannot hold**, and
   a two-word instruction in the last word threw. "The Program Counter (PC) is 14 bits wide":
   the word after the last one is word 0, for the return address and for the second word.
+- **`ST`, `STD` and `STS` wrote in their first cycle.** "The internal data SRAM access is
+  performed in two clkCPU cycles" (Data Memory Access Times): a store writes in its second
+  cycle, as a load reads in its second. A register written by a store took effect one cycle
+  too early against an `OUT` in the same place, so on the megas, where only stores reach the
+  registers above 0x5F, every USART, TWI, 16-bit timer, Timer2 and ADC write did. `SBI` and
+  `CBI` read in their first cycle and write in their second for every register, not only for
+  PINx.
+- **A clock event due on the second cycle of a load or store ran after its access**, where it
+  runs before the access of `IN` or `OUT` in that cycle: `LDS` on a flag read it one loop
+  iteration later than `IN` at one alignment in every period, and a store's hook ran before
+  the timer clock or the pin edge of its own cycle. The register access of a second cycle now
+  comes after the events due by it. An event that resets the chip or moves the program counter
+  there ends the instruction without its access.
+- **Dated pin levels came out one clock event apart.** Several levels given to
+  `GpioPort.SetPinValue` with cycles inside one instruction, or two pins dated on one cycle,
+  reached the pins a cycle apart, and a level dated before one already queued waited behind
+  it. Each is now applied on its own cycle, in the order of the cycles.
 - **Clock events due during an interrupt entry ran after the routine's first instruction.** They
   run when the entry is over, so that instruction, and a host reading the registers, see them.
 - **A read of TCNTn by the host on the cycle of a TCCRnB write moved the first count.** A read
