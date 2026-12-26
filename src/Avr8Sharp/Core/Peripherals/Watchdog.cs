@@ -45,6 +45,7 @@ public class WatchdogPeripheral
     {
         WatchdogInterrupt = 0x0c,
         ClearsWdieAtTimeout = true,
+        ReservedPrescalerIsValid = true,
 
         MCUSR = 0x54,
         WDTCSR = 0x41
@@ -64,6 +65,7 @@ public class WatchdogPeripheral
     {
         WatchdogInterrupt = 0x04,
         ClearsWdieAtTimeout = true,
+        ReservedPrescalerIsValid = true,
 
         MCUSR = 0x54,
         WDTCSR = 0x41
@@ -136,6 +138,9 @@ public class WatchdogPeripheral
         {
             var wdtcsr = _cpu.Mmio.Data[_config.WDTCSR];
             var value = ((wdtcsr & WDTCSR_WDP3) >> 2) | (wdtcsr & WDTCSR_WDP210);
+            // ATtiny25/45/85, ATtiny24/44/84: "If selected, one of the valid settings below 0b1010 will be used". Which one
+            // is not said; the longest, 1001, is a choice
+            if (value > 9 && _config.ReservedPrescalerIsValid) value = 9;
             return 2048 << value;
         }
     }
@@ -350,4 +355,12 @@ public class WatchdogConfig
     /// ATmega328P, ATmega2560 and ATtiny13A: "Executing the corresponding interrupt vector will clear WDIE and WDIF".
     /// </summary>
     public bool ClearsWdieAtTimeout { get; set; }
+
+    /// <summary>
+    /// WDP3:0 = 1010 to 1111 select a valid prescaler: "If selected, one of the valid settings below 0b1010 will be used"
+    /// (ATtiny25/45/85 and ATtiny24/44/84, Table 8-3, note 1). The note does not say which; the emulator takes the longest,
+    /// 1001 (1024K cycles). False, the default, for the ATmega328P, ATmega2560 and ATtiny13A, whose tables only mark the
+    /// values "Reserved": there the time-out goes on doubling, 2048 &lt;&lt; WDP3:0.
+    /// </summary>
+    public bool ReservedPrescalerIsValid { get; set; }
 }

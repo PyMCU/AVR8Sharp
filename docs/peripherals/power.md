@@ -291,7 +291,10 @@ The watchdog counts periods of its 128 kHz oscillator, so its timeout is exact a
 clock and follows CLKPR. Setting WDE needs no timed sequence; clearing it or changing the
 prescaler does. Only WDR restarts the count: a write of WDTCSR starts it when the
 watchdog was stopped and otherwise leaves it where it is, with the time-out moved to the
-prescaler now selected, so a shorter one whose time has already passed times out at once.
+prescaler now selected, so a shorter one whose time has already passed times out at once. On the
+ATtiny85 and ATtiny24/44/84 the reserved prescaler values 1010 to 1111 select the longest valid
+one, 1024K cycles, as their note "one of the valid settings below 0b1010 will be used" allows;
+on the megas and the ATtiny13A, whose tables only say "Reserved", the time-out goes on doubling.
 
 In interrupt and system reset mode (WDIE and WDE both set) the first time-out raises the
 interrupt and the next one resets. On the ATmega328P, ATmega2560 and ATtiny13A WDIE stays set
