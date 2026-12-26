@@ -220,7 +220,9 @@ and the other API changes are in `CHANGELOG.md`.
   _BV(WDP1)`, which left the time-out at 16 ms, now sets one second.
 - **Write times on the megas.** OSCCAL now stretches or shortens the EEPROM write, the page
   erase and the page write on the ATmega328P and ATmega2560, by the typical curve of each
-  datasheet, as on the ATtinies; the system clock stays on the crystal.
+  datasheet, as on the ATtinies, and the system clock stays on the crystal. With the low fuse
+  set to the calibrated RC oscillator (CKSEL = 0010) OSCCAL moves the megas' system clock as
+  well, and the write times stay the same in CPU cycles.
 - **ATtiny24/44/84 Timer1.** COM1A1:0 = 01 toggles OC1A in modes 8 and 10 as well, as its table
   says.
 - **Reserved bits read as zero** on the presets, in every I/O register: a test that wrote 0xFF

@@ -52,8 +52,10 @@ Known limitations:
   delay on SDA in front of the USI's start detector, the set-up and hold times of the buses.
 - The fuses that act are BOOTRST, BOOTSZ, the boot lock bits, SELFPRGEN, CKDIV8, WDTON, SUT
   with CKSEL for the start-up time after a sleep and the time-out after a reset, and RSTDISBL,
-  CKSEL and CKOUT for the pins they take from the ports; the frequency of the clock is the
-  board's (`WithFrequency`), whatever CKSEL says.
+  CKSEL and CKOUT for the pins they take from the ports. The frequency of the clock is the
+  board's (`WithFrequency`) whatever crystal or external clock CKSEL selects; with the
+  calibrated RC oscillator selected it is the frequency at the calibration value, and OSCCAL
+  moves it.
 - Reserved bits read as zero: each preset declares, from the Register Summary of its
   datasheet, which bits of every I/O register exist, and a write never stores a bit that does
   not exist or passes it to a peripheral. A custom board does the same with

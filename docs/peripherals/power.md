@@ -273,14 +273,14 @@ tiny.RunMilliseconds(100);   // 100 ms at whatever clock the firmware selects
 a preset sets `BaseFrequency`. A CLKPR write inside the last 100 microseconds of a timed run can
 make the run overshoot by up to that much.
 
-**OSCCAL.** The ATtinies run from their calibrated RC oscillator, and a write to OSCCAL moves
-its frequency: the model follows the typical curve of each datasheet's figure, with its two
+**OSCCAL.** While the low fuse selects the calibrated RC oscillator (the ATtinies' factory
+setting, CKSEL = 0010 on the megas), a write to OSCCAL moves its frequency and the CPU clock's: the model follows the typical curve of each datasheet's figure, with its two
 overlapping ranges, relative to the frequency at the calibration byte
 (`ClockPeripheral.OscillatorCalibration`, which OSCCAL holds after a reset). `Frequency` and
 `FrequencyChanged` report the result, and timed runs follow it. With a crystal or an external
-clock selected by the low fuse, or `InternalOscillator` cleared, OSCCAL does not move the CPU
-clock; nor does it on the megas, whose presets have a crystal and whose clock is the board's
-whatever CKSEL says. Every chip times its EEPROM and flash writes with the RC oscillator,
+clock selected by the low fuse (the Uno and Mega presets' crystal), or `InternalOscillator`
+cleared, OSCCAL does not move the CPU clock. The frequency a host gives with `WithFrequency` is
+the clock's at the calibration value. Every chip times its EEPROM and flash writes with the RC oscillator,
 whatever the clock is ("these write times will be affected accordingly"): on the oscillator a
 write lasts the same number of CPU cycles at any OSCCAL, and on a crystal or an external clock
 it lasts longer as OSCCAL slows the oscillator (`ClockPeripheral.RcOscillatorFactor`, from each

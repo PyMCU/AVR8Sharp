@@ -8,15 +8,15 @@ public class ClockPeripheral
 
     // The megas' OSCCAL (data 0x66) moves the calibrated RC oscillator, which times the EEPROM and flash writes ("Note
     // that this oscillator is used to time EEPROM and Flash write accesses, and these write times will be affected
-    // accordingly"), and not the system clock: the presets run from crystals, and the clock is the board's whatever
-    // CKSEL says. The curves are typical data at 25 °C read off each datasheet's figure "Calibrated 8 MHz RC Oscillator
-    // Frequency vs. OSCCAL Value", with its two overlapping ranges.
+    // accordingly"), and the system clock too while the low fuse selects that oscillator. A mega starts as on a crystal
+    // until its fuses say otherwise, as the presets do. The curves are typical data at 25 °C read off each datasheet's
+    // figure "Calibrated 8 MHz RC Oscillator Frequency vs. OSCCAL Value", with its two overlapping ranges.
 
     /// <summary>ATmega328P: CLKPR at 0x61, OSCCAL at 0x66 (Figure 31-370 for the curve).</summary>
     public static readonly ClockConfig ClockConfig = new ClockConfig(0x61)
     {
         Osccal = 0x66,
-        OsccalMovesClock = false,
+        StartsOnRcOscillator = false,
         OscillatorCurve =
         [
             (0, 4.25), (32, 4.95), (64, 5.9), (96, 7.15), (127, 9.2),
@@ -28,7 +28,7 @@ public class ClockPeripheral
     public static readonly ClockConfig Mega2560ClockConfig = new ClockConfig(0x61)
     {
         Osccal = 0x66,
-        OsccalMovesClock = false,
+        StartsOnRcOscillator = false,
         OscillatorCurve =
         [
             (0, 4.3), (32, 5.0), (64, 5.95), (96, 7.3), (127, 9.4),
@@ -242,7 +242,7 @@ public class ClockPeripheral
         _oscillatorCalibration = clockConfig.Calibration;
         if (clockConfig.OscillatorCurve != null && clockConfig.Osccal != 0)
         {
-            _internalOscillator = true;
+            _internalOscillator = clockConfig.StartsOnRcOscillator;
             cpu.Mmio.Data[clockConfig.Osccal] = _oscillatorCalibration;
             cpu.Mmio.RegisterWrite(clockConfig.Osccal, (value, _, _, _) =>
             {
@@ -309,7 +309,7 @@ public class ClockPeripheral
     {
         var curve = _config.OscillatorCurve;
         if (curve == null || _config.Osccal == 0) return;
-        var factor = _internalOscillator && _config.OsccalMovesClock ? RcOscillatorFactor : 1;
+        var factor = _internalOscillator ? RcOscillatorFactor : 1;
         SetFrequency(_baseFreqHz, _prescalerValue, factor);
         RcOscillatorChanged?.Invoke();
     }
@@ -373,8 +373,9 @@ public class ClockConfig(byte clkpr)
     public (byte Value, double MHz)[]? OscillatorCurve { get; init; }
 
     /// <summary>
-    /// OSCCAL moves the system clock while the chip runs from its RC oscillator (the ATtinies). False on the megas,
-    /// whose OSCCAL moves only the oscillator that times the EEPROM and flash writes. True by default.
+    /// The chip runs from its calibrated RC oscillator until a low fuse says otherwise, so that OSCCAL moves the system
+    /// clock (<see cref="ClockPeripheral.InternalOscillator"/>): true for the ATtinies, whose factory fuses select it;
+    /// false for the megas, which start as on a crystal, as the presets are. True by default.
     /// </summary>
-    public bool OsccalMovesClock { get; init; } = true;
+    public bool StartsOnRcOscillator { get; init; } = true;
 }
