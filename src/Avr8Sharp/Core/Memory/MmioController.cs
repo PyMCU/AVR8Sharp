@@ -90,7 +90,8 @@ public unsafe class MmioController
     private void WriteHooked(ushort address, byte value, byte mask)
     {
         ref var chain = ref _writeHookChains[address];
-        var oldValue = Data[address];
+        // A hooked address beyond Data (external memory) has no old value; if no hook takes the write, the store below throws
+        var oldValue = address < Data.Length ? Data[address] : (byte)0;
 
         if (chain.Count > 0)
         {

@@ -366,6 +366,38 @@ public class Allocations : AvrTestBase
 		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (2 * (Warmup + Repetitions) & 0xff));
 	}
 
+	[Test (Description = "External memory: STS and LDS on external addresses, and SRE and XMM written again, do not allocate")]
+	public void ExternalMemoryAccess ()
+	{
+		const int XMCRA = 0x74;
+		const int XMCRB = 0x75;
+		const int SRE = 0x80;
+		var cpu = new AVR8Sharp.Core.Cpu (new ushort[512], 0x2100);
+		_ = new GpioPort (cpu, GpioPort.Mega2560PortAConfig);
+		_ = new GpioPort (cpu, GpioPort.Mega2560PortCConfig);
+		_ = new GpioPort (cpu, GpioPort.Mega2560PortGConfig);
+		var xmem = new ExternalMemoryPeripheral (cpu, ExternalMemoryPeripheral.Atmega2560Config);
+		cpu.WriteData (XMCRA, SRE); // installs the hooks, once
+		cpu.LoadProgram (new AVR8Sharp.Core.Utils.AvrAssembler ().Assemble ("sts 0x8000, r16\nlds r17, 0xff00"));
+		var decoder = new AVR8Sharp.Core.Decoders.SwitchDecoder ();
+		byte value = 0;
+		var matched = 0;
+		AssertNoAllocations (() => {
+			cpu.Mmio.Data[16] = ++value;
+			xmem.Memory[0xff00] = value;
+			cpu.Pc = 0;
+			decoder.Decode (cpu);
+			decoder.Decode (cpu);
+			if (xmem.Memory[0x8000] == value && cpu.Mmio.Data[17] == value) matched++;
+			cpu.WriteData (XMCRB, 2);
+			cpu.WriteData (XMCRB, 0);
+			cpu.WriteData (XMCRA, 0);
+			cpu.WriteData (XMCRA, SRE | 0x45);
+		});
+
+		Assert.That (matched, Is.EqualTo (Warmup + Repetitions));
+	}
+
 	// ── Overlapping events ────────────────────────────────────────────────────────────────
 	// These pass with or without the cached callbacks. They fail if a cache shares one set of
 	// values between events that are pending at the same time.
