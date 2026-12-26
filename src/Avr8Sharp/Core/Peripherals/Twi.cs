@@ -5,17 +5,18 @@ namespace AVR8Sharp.Core.Peripherals;
 /// <summary>
 /// The 2-wire Serial Interface. With TWEN set it takes SDA and SCL as open-drain pins, as the chip does ("the
 /// TWI takes control over the I/O pins connected to the SCL and SDA pins"); the PORT bits still switch the
-/// pull-ups. When the pins carry the bus:
+/// pull-ups. The bus is on the pins until a host takes it over, by installing an <see cref="EventHandler"/> other
+/// than <see cref="NoopTwiEventHandler"/> or by calling a SimulateIncoming method (<see cref="BusOnPins"/>):
 /// <list type="bullet">
-/// <item>As a master, with no byte-level <see cref="EventHandler"/> (the default <see cref="NoopTwiEventHandler"/>),
-/// every START, bit, repeated START and STOP is driven on the pins at the bit rate and the bus is read from them:
-/// ACK, received data, clock stretching by a slave and lost arbitration. <see cref="EmulateBusTiming"/> does
-/// not apply, the pins set the pace.</item>
-/// <item>With a handler installed, the handler answers each event as before. While something watches the port
-/// the TWI also drives its own side of each event on the pins, with the timing of <see cref="EmulateBusTiming"/>;
-/// with nothing watching it the pins stay still and an event costs one clock event, as before.</item>
-/// <item>As a slave it always listens to the pins: a START, the address, data in both directions, a repeated
-/// START and a STOP on them drive the same states as the SimulateIncoming calls, which keep working.</item>
+/// <item>While <see cref="BusOnPins"/> is true the master drives every START, bit, repeated START and STOP on the
+/// pins at the bit rate and reads the bus from them: ACK, received data, clock stretching by a slave and lost
+/// arbitration. <see cref="EmulateBusTiming"/> does not apply, the pins set the pace. The slave listens to the
+/// pins: a START, the address, data in both directions, a repeated START and a STOP drive the same states as
+/// the SimulateIncoming calls.</item>
+/// <item>Once a host has the bus, its handler answers the master's events and its SimulateIncoming calls drive
+/// the slave; the slave does not listen to the pins. While something watches the port the master still drives
+/// its own side of each event on the pins, with the timing of <see cref="EmulateBusTiming"/>; with nothing
+/// watching it the pins stay still and an event costs one clock event.</item>
 /// </list>
 /// </summary>
 public class TwiPeripheral
@@ -204,7 +205,43 @@ public class TwiPeripheral
     private bool _slaveSdaLow;
     private bool _slaveHold;
 
-    public ITwiEventHandler EventHandler { get; set; }
+    /// <summary>
+    /// The byte-level model of the rest of the bus. Installing one other than <see cref="NoopTwiEventHandler"/>
+    /// hands the bus to the host (<see cref="BusOnPins"/> becomes false); installing the NoopTwiEventHandler
+    /// gives it back to the pins.
+    /// </summary>
+    public ITwiEventHandler EventHandler
+    {
+        get => _eventHandler;
+        set
+        {
+            _eventHandler = value;
+            BusOnPins = value is NoopTwiEventHandler;
+        }
+    }
+    private ITwiEventHandler _eventHandler = null!;
+
+    /// <summary>
+    /// True while the bus is on SDA and SCL: the master drives and reads it there and the slave listens to the
+    /// pins. It becomes false when a host takes the bus over, by installing an <see cref="EventHandler"/> other
+    /// than <see cref="NoopTwiEventHandler"/> or by calling a SimulateIncoming method; a host can also set it.
+    /// While it is false the slave ignores the pins, and the master leaves them still unless the port is watched,
+    /// where it shows its own side of each event.
+    /// </summary>
+    public bool BusOnPins
+    {
+        get => _busOnPins;
+        set
+        {
+            _busOnPins = value;
+            if (value) return;
+            // What the slave was doing on the pins is over: it lets go of both lines
+            _slavePins = SlavePins.Idle;
+            _slaveSdaLow = _slaveHold = _wonByOther = false;
+            ApplyPins();
+        }
+    }
+    private bool _busOnPins = true;
 
     /// <summary>
     /// When true (default), each bus event (START, address, data byte, STOP) takes its wire
@@ -435,12 +472,24 @@ public class TwiPeripheral
         _busy = true;
         _awaitingCompletion = true;
         _eventStartCycle = _clock.Cycles;
-        _onPins = _pinsTaken && EventHandler is NoopTwiEventHandler;
+        var onPins = _pinsTaken && BusOnPins;
+        _onPins = onPins;
         // On the pins the Complete call comes when the last edge is done: no wire time to add
-        _eventWireCycles = EmulateBusTiming && !_onPins ? (ulong)sclPeriods * (ulong)SclPeriodCycles : 0;
-        if (_onPins || (_pinsTaken && EmulateBusTiming && _port!.HasListeners))
-            WireBegin(wire, data, ack, _onPins);
-        return _onPins;
+        _eventWireCycles = EmulateBusTiming && !onPins ? (ulong)sclPeriods * (ulong)SclPeriodCycles : 0;
+        if (onPins || (_pinsTaken && EmulateBusTiming && _port!.HasListeners))
+        {
+            WireBegin(wire, data, ack, onPins);
+        }
+        else if (_wire != Wire.None || _masterSdaLow || _masterSclLow)
+        {
+            // The pins stopped showing the bus in the middle of a transaction: the master lets go of them
+            _cpu.CancelClockEvent(_wireEvent);
+            _wire = Wire.None;
+            _waitSclHigh = false;
+            _masterSdaLow = _masterSclLow = false;
+            ApplyPins();
+        }
+        return onPins;
     }
 
     /// <summary>
@@ -638,6 +687,7 @@ public class TwiPeripheral
     /// </summary>
     public bool SimulateIncomingAddress (byte address, bool isWrite)
     {
+        BusOnPins = false;
         // The address watch works in every sleep mode, but not with the TWI switched off in PRR
         if (IsClockStretched || _clock.PowerReduced)
             return false;
@@ -694,6 +744,7 @@ public class TwiPeripheral
     /// a receiver or still holds SCL (<see cref="IsClockStretched"/>), in which cases nothing changes.</returns>
     public bool SimulateIncomingData (byte data)
     {
+        BusOnPins = false;
         if (IsClockStretched || _slaveRole is not (SlaveRole.Receiver or SlaveRole.GeneralCallReceiver))
             return false;
 
@@ -723,6 +774,7 @@ public class TwiPeripheral
     /// </summary>
     public void SimulateIncomingStop ()
     {
+        BusOnPins = false;
         if (!IsClockStretched)
             BusStop ();
     }
@@ -753,6 +805,7 @@ public class TwiPeripheral
     /// </summary>
     public void SimulateIncomingAck (bool ack)
     {
+        BusOnPins = false;
         if (!IsClockStretched && _slaveRole == SlaveRole.Transmitter)
             TransmitAcked (ack);
     }
@@ -782,6 +835,9 @@ public class TwiPeripheral
 
     private void TwcrPins(byte value, bool clearInt)
     {
+        // "TWSTA must be cleared by software when the START condition has been transmitted": written zero
+        // before that, the START that waits for the bus is withdrawn
+        if ((value & TWCR_TWSTA) == 0) _startPending = false;
         var enable = (value & TWCR_TWEN) != 0;
         if (enable != _pinsTaken)
         {
@@ -878,8 +934,10 @@ public class TwiPeripheral
                 // "if the bus is not free, the TWI waits until a STOP condition is detected" (TWCR, TWSTA)
                 if (sample && _busBusy)
                 {
+                    // Nothing in flight meanwhile: the slave keeps answering, and a TWCR write may withdraw it
                     _wire = Wire.None;
                     _startPending = true;
+                    _busy = _awaitingCompletion = _onPins = false;
                     return;
                 }
                 StartCondition();
@@ -1104,7 +1162,7 @@ public class TwiPeripheral
     private void SdaChanged(bool high)
     {
         // SDA moving while SCL is high is a START (falling) or a STOP (rising)
-        if (!_pinsTaken || _clock.PowerReduced || !SclLevel) return;
+        if (!_pinsTaken || !BusOnPins || _clock.PowerReduced || !SclLevel) return;
         _busBusy = !high;
         if (_wire != Wire.None) return;
         if (InsideFrame && _clock.Running)
@@ -1119,10 +1177,14 @@ public class TwiPeripheral
         _slaveShift = 0;
         _slaveSdaLow = false;
         _wonByOther = false;
+        // The waiting START goes out only while TWSTA is still set and TWINT is clear: "TWI operation" waits on
+        // TWINT, and with 0xA0 raised here "a START condition will be transmitted when the bus becomes free" once
+        // the firmware writes TWINT with TWSTA (Slave Receiver status codes)
         if (high && _startPending)
         {
             _startPending = false;
-            StartCondition();
+            if ((_cpu.Mmio.Data[_config.TWCR] & (TWCR_TWSTA | TWCR_TWINT)) == TWCR_TWSTA && !BeginEvent(START_SCL_PERIODS, Wire.Start))
+                EventHandler.Start(false);
         }
         ApplyPins();
     }
@@ -1139,7 +1201,7 @@ public class TwiPeripheral
             MasterRise();
             return;
         }
-        if (_wire != Wire.None || _clock.PowerReduced) return;
+        if (_wire != Wire.None || !BusOnPins || _clock.PowerReduced) return;
         // Only the address match runs on the bus clock: the bits of a data byte need clkI/O, which sleep stops
         if (!_clock.Running && _slavePins is not (SlavePins.Address or SlavePins.AddressAck)) return;
 

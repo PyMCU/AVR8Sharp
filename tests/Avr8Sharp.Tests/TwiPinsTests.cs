@@ -723,6 +723,149 @@ public class TwiPins : AvrTestBase
         Assert.That(Status, Is.EqualTo(0x00));
     }
 
+    // ── Who has the bus ──────────────────────────────────────────────────────
+
+    [Test(Description = "BusOnPins: true by default and with the NoopTwiEventHandler, false once a host installs a handler or calls a SimulateIncoming method, and settable")]
+    public void BusOnPins_FollowsTheHost()
+    {
+        Assert.That(_twi.BusOnPins, Is.True);
+        _twi.EventHandler = new AckAll(_twi);
+        Assert.That(_twi.BusOnPins, Is.False);
+        _twi.EventHandler = new NoopTwiEventHandler(_twi);
+        Assert.That(_twi.BusOnPins, Is.True);
+        _twi.SimulateIncomingStop();
+        Assert.That(_twi.BusOnPins, Is.False);
+        _twi.BusOnPins = true;
+        Assert.That(_twi.BusOnPins, Is.True);
+    }
+
+    [Test(Description = "Slave driven by events: SDA falling while SCL is high on the pins is not a repeated START, and the host's next byte is taken")]
+    public void Slave_DrivenByEvents_IgnoresThePins()
+    {
+        SlaveListening();
+        Assert.That(_twi.SimulateIncomingAddress(0x42, true), Is.True);
+        Cpu.WriteData(TWCR, TWINT | TWEA | TWEN);
+        Assert.That(_twi.SimulateIncomingData(0x11), Is.True);
+        Cpu.WriteData(TWCR, TWINT | TWEA | TWEN);
+
+        // The host copies the bus levels onto the pins
+        _portC.SetPinValue(SDA, false);
+        Run(4);
+        _portC.SetPinValue(SDA, true);
+        Run(4);
+
+        Assert.That(TwintSet, Is.False);
+        Assert.That(_portC.GetPinState(SCL), Is.Not.EqualTo(PinState.Low));
+        Assert.That(_twi.SimulateIncomingData(0x22), Is.True);
+        Assert.That(Status, Is.EqualTo(0x80));
+    }
+
+    [Test(Description = "Slave with a byte-level handler installed: an address on the pins is not acknowledged")]
+    public void Slave_WithAHandler_DoesNotListen()
+    {
+        _twi.EventHandler = new AckAll(_twi);
+        SlaveListening();
+        BusStart();
+        var (_, ack) = BusByte(0x84);
+        Assert.That(ack, Is.False);
+        Assert.That(TwintSet, Is.False);
+    }
+
+    [Test(Description = "Master: a START drawn on the watched pins, then the watcher removed: the STOP by the handler leaves both lines released")]
+    public void Master_WatcherRemovedMidTransaction_ReleasesTheLines()
+    {
+        _twi.EventHandler = new AckAll(_twi);
+        _portC.SetPinValue(SDA, true);
+        _portC.SetPinValue(SCL, true);
+        Action<bool> watcher = _ => { };
+        _portC.AddPinInputListener(SDA, watcher);
+        Cpu.WriteData(TWCR, TWEN);
+        Command(TWINT | TWSTA | TWEN);
+        RunUntil(() => TwintSet);
+        Assert.That(SdaLine || SclLine, Is.False, "the START drawn");
+
+        _portC.RemovePinInputListener(SDA, watcher);
+        Cpu.WriteData(TWDR, 0xA4);
+        Command(TWINT | TWEN);
+        RunUntil(() => TwintSet);
+        Command(TWINT | TWSTO | TWEN);
+        Run(100);
+
+        Assert.That(Status, Is.EqualTo(0xf8));
+        Assert.That(SdaLine && SclLine, Is.True);
+    }
+
+    [Test(Description = "Master: a handler installed after a START made on the pins: the rest goes through the handler and the lines are released")]
+    public void Master_HandlerInstalledAfterStartOnThePins_ReleasesTheLines()
+    {
+        _portC.SetPinValue(SDA, true);
+        _portC.SetPinValue(SCL, true);
+        Cpu.WriteData(TWCR, TWEN);
+        Command(TWINT | TWSTA | TWEN);
+        RunUntil(() => TwintSet);
+        _twi.EventHandler = new AckAll(_twi);
+
+        Cpu.WriteData(TWDR, 0xA4);
+        Command(TWINT | TWEN);
+        RunUntil(() => TwintSet);
+        Assert.That(Status, Is.EqualTo(0x18), "the handler's ACK");
+        Command(TWINT | TWSTO | TWEN);
+        Run(100);
+
+        Assert.That(SdaLine && SclLine, Is.True);
+    }
+
+    // The test as another master holds the bus; this chip asks for a START, which waits for the STOP
+    private void StartWaitingForTheBus()
+    {
+        SlaveListening();
+        BusStart();
+        Command(TWINT | TWSTA | TWEA | TWEN);
+        Run(100);
+        Assert.That(TwintSet, Is.False);
+    }
+
+    [Test(Description = "Master: a START waiting for the bus is withdrawn when TWSTA is written zero; the STOP then raises 0xA0 and nothing else")]
+    public void Master_PendingStartWithdrawnByTwsta()
+    {
+        StartWaitingForTheBus();
+        BusByte(0x84);
+        Assert.That(Status, Is.EqualTo(0x60));
+        Cpu.WriteData(TWCR, TWINT | TWEA | TWEN); // as Wire's slave interrupt routine: TWSTA clear
+        BusByte(0x11);
+        Assert.That(Status, Is.EqualTo(0x80));
+        Cpu.WriteData(TWCR, TWINT | TWEA | TWEN);
+
+        BusStop();
+        Assert.That(Status, Is.EqualTo(0xA0));
+        Cpu.WriteData(TWCR, TWINT | TWEA | TWEN);
+        Run(200);
+
+        Assert.That(TwintSet, Is.False);
+        Assert.That(SdaLine, Is.True, "no START sent");
+    }
+
+    [Test(Description = "Master: a START still requested when the STOP raises 0xA0 waits while TWINT is set, and goes out when the firmware writes TWINT with TWSTA")]
+    public void Master_PendingStartWaitsForTwint()
+    {
+        StartWaitingForTheBus();
+        BusByte(0x84);
+        Cpu.WriteData(TWCR, TWINT | TWSTA | TWEA | TWEN);
+        BusByte(0x11);
+        Cpu.WriteData(TWCR, TWINT | TWSTA | TWEA | TWEN);
+
+        BusStop();
+        Assert.That(Status, Is.EqualTo(0xA0));
+        Run(200);
+        Assert.That(Status, Is.EqualTo(0xA0), "nothing on the bus while TWINT is set");
+        Assert.That(SdaLine, Is.True);
+
+        // "A START condition will be transmitted when the bus becomes free" (status 0xA0, TWSTA = 1)
+        Command(TWINT | TWSTA | TWEA | TWEN);
+        RunUntil(() => TwintSet);
+        Assert.That(Status, Is.EqualTo(0x08));
+    }
+
     // ── Two chips ────────────────────────────────────────────────────────────
 
     // A chip whose program the test plays by writing its registers

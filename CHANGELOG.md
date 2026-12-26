@@ -612,7 +612,9 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   `ExternalMemory`. Not modelled: the bus cycles on the pins.
 - `TwiPinBus` in the TestKit wires SDA and SCL of several chips as the bus does, low while any
   of them pulls a line low.
-- `UsartConfig.XckPort` and `XckPin`; `TwiConfig` names SDA and SCL.
+- `UsartConfig.XckPort` and `XckPin`; `TwiConfig` names SDA and SCL. `TwiPeripheral.BusOnPins`
+  says whether the bus is on the pins or played by the host: an `EventHandler` or a
+  `SimulateIncoming` call takes it over, as before.
 
 - `Mega2560<Peripheral>Config` in the core: `TimerPeripheral.Mega2560Timer0Config` to
   `Timer5Config`, `UsartPeripheral.Mega2560Usart0Config` to `Usart3Config`, `SpiPeripheral`,

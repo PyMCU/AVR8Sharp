@@ -57,8 +57,9 @@ public class TwiPinsFirmwareTests
         var slave = new ArduinoUnoSimulation();
         master.WithHex(Hex("twi_pins_master.hex"));
         slave.WithHex(Hex("twi_pins_slave.hex"));
-        // No byte-level device: the master reads the bus from its pins
+        // The preset's scripted device would take the bus over: without it both chips have the bus on their pins
         master.Twi.EventHandler = new NoopTwiEventHandler(master.Twi);
+        slave.Twi.EventHandler = new NoopTwiEventHandler(slave.Twi);
         var bus = new TwiPinBus();
         bus.Attach(master.PortC, SDA, SCL);
         bus.Attach(slave.PortC, SDA, SCL);

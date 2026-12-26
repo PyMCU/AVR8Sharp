@@ -37,6 +37,10 @@ data changes on and the edge it is sampled on. In master SPI mode (UMSEL = 11) X
 clock, TXD is MOSI and RXD is MISO, with UCPOL, UCPHA and UDORD; with no `OnSpiTransfer`
 handler the byte comes from RXD.
 
+Two chips wired through XCK, in synchronous or in master SPI mode, have to be stepped in slices
+shorter than half a period of XCK (UBRR + 1 cycles): the slave's answer to a clock edge reaches
+the master one slice late, and a dated edge cannot go back in time.
+
 Not modelled: XCK between frames in synchronous master mode (it runs while a frame shifts, so
 a master receives only while it transmits), and the limit of a quarter of the CPU clock on an
 external XCK.
@@ -180,8 +184,13 @@ With TWEN set the TWI takes SDA and SCL as open-drain pins: PC4 and PC5 on the A
 and PD0 on the ATmega2560. It pulls a line low or lets it go; PORT still switches the pull-ups,
 which `Wire.begin()` turns on.
 
-**Master.** With no byte-level handler (`EventHandler` left at its `NoopTwiEventHandler`) the
-bus runs on the pins: a START, nine clocks a byte at the bit rate TWBR and the prescaler give,
+**Who has the bus.** The bus is on the pins until a host takes it over, by installing an
+`EventHandler` other than `NoopTwiEventHandler` (the presets' `TwiBus` stub does) or by calling
+a `SimulateIncoming` method. `BusOnPins` tells which, and a host can set it. While it is false
+the slave ignores the pins and the handler answers the master.
+
+**Master.** While `BusOnPins` is true the bus runs on the pins: a START, nine clocks a byte at
+the bit rate TWBR and the prescaler give,
 a repeated START and a STOP. The master lets SCL go and waits until it reads high, so a slave
 that holds it low stretches the clock; it reads ACK and data from SDA; and it loses
 arbitration when it sends a one and reads a zero. Both lines have to be pulled up: with SDA and
@@ -189,9 +198,9 @@ SCL low the master waits, as the chip does. With a handler attached, as the pres
 their `TwiBus` stub, the handler answers each byte as before; the pins then show the master's
 side while something watches the port.
 
-**Slave.** It listens to the pins whenever TWEN is set: its address (TWAR, TWAMR, the general
-call), the ACK from TWEA, data in both directions, a repeated START and a STOP. While TWINT is
-set it holds SCL low. An address on the pins wakes the chip from every sleep mode.
+**Slave.** It listens to the pins while `BusOnPins` is true: its address (TWAR, TWAMR, the
+general call), the ACK from TWEA, data in both directions, a repeated START and a STOP. While
+TWINT is set it holds SCL low. An address on the pins wakes the chip from every sleep mode.
 
 ### Two chips on one bus
 
@@ -203,8 +212,9 @@ var slave = new ArduinoUnoSimulation();
 master.WithHex(File.ReadAllText("wire_master.hex"));
 slave.WithHex(File.ReadAllText("wire_slave.hex"));   // Wire.begin(0x42)
 
-// The preset answers the master by bytes with a stub: take it off, so that the pins carry the bus
+// The presets answer by bytes with a stub, which takes the bus over: take it off both chips
 master.Twi.EventHandler = new NoopTwiEventHandler(master.Twi);
+slave.Twi.EventHandler = new NoopTwiEventHandler(slave.Twi);
 
 var bus = new TwiPinBus();
 bus.Attach(master.PortC, sda: 4, scl: 5);
