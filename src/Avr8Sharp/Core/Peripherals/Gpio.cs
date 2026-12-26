@@ -377,10 +377,11 @@ public class GpioPort
 			}).ToList ();
 			
 			AssignExternalInterrupts (portConfig.ExternalInterrupts);
-			if (portConfig.ExternalInterrupts.Any (external => external is { EdgeNeedsIoClock: false })) {
-				cpu.OnSleep += ClampInputs;
-				cpu.Woken += ReleaseClamp;
-			}
+		}
+		// The sleep clamp matters to the asynchronous external interrupts and to the pin change interrupts
+		if (portConfig.PinChange != null || portConfig.ExternalInterrupts?.Any (external => external is { EdgeNeedsIoClock: false }) == true) {
+			cpu.OnSleep += ClampInputs;
+			cpu.Woken += ReleaseClamp;
 		}
 		
 		_pcint = portConfig.PinChange != null ? new InterruptConfig (
@@ -1064,6 +1065,11 @@ public class GpioPort
 	private void ReleaseClamp ()
 	{
 		if (!ClampsInputs (_cpu.SleepMode)) return;
+		// A pin change pin keeps its input while its interrupt is enabled (DIEOE = PCINTn • PCIEx, DIEOV = 1); otherwise
+		// it was clamped, and the pin change logic, which takes that input ("PCINTn INPUT"), saw the clamp fall on a high
+		// pin and rise again under one: as the external interrupt pins, its flag is set when the sleep ends
+		var clamped = ClampedPinChangePins ();
+		if (clamped != 0 && ((_lastPin | _highAtClamp) & clamped) != 0) _cpu.SetInterruptFlag (_pcint!);
 		for (byte index = 0; index < _externalInts.Count; index++) {
 			var externalConfig = GetExternalInterrupt (index);
 			if (externalConfig == null || externalConfig.EdgeNeedsIoClock) continue;
@@ -1131,11 +1137,22 @@ public class GpioPort
 	private bool _pinChangeScheduled;
 	private Action? _setPinChangeFlag;
 
+	// The pins of this port in PCMSK whose group's PCIE is clear: clamped in the deeper sleep modes
+	private int ClampedPinChangePins ()
+	{
+		var pinChange = _portConfig.PinChange;
+		if (_pcint == null || pinChange == null || (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) != 0) return 0;
+		return (_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask;
+	}
+
 	private void TogglePinChangeInterrupt (byte index, ulong from)
 	{
 		if (_pcint != null && _portConfig.PinChange != null && (_portConfig.PinChange.Mask & (1 << index)) != 0) {
 			var pcmsk = _portConfig.PinChange.PCMSK;
 			if ((_cpu.Mmio.Data[pcmsk] & (1 << (index + _portConfig.PinChange.Offset))) != 0) {
+				// Clamped while asleep with PCIEx clear: an edge in front of the clamp is not seen
+				if (_cpu.IsSleeping && ClampsInputs (_cpu.SleepMode) && (_cpu.Mmio.Data[_portConfig.PinChange.PCICR] & (1 << _portConfig.PinChange.PCIE)) == 0)
+					return;
 				// Figure 13-1 "Timing of pin change interrupts": PCIF rises two clocks after pin_sync, the value
 				// PINx reads from cycle from
 				var due = (from == Written ? WrittenFrom : from) + 2;
