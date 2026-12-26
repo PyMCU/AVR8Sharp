@@ -480,6 +480,10 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   a few percent fast is still received.
 - **`BaudRate` ignored CLKPR**, as `SpiPeripheral.SpiFrequency` did: both follow the clock on
   the presets.
+- **XCK did nothing, and the synchronous mode was the asynchronous one with another divisor.**
+  In synchronous mode the direction of XCK selects master or slave and UCPOL the edges; in
+  master SPI mode XCK, TXD and RXD carry the transfer with UCPOL, UCPHA and UDORD, and the byte
+  is read from RXD when no handler supplies it.
 
 **SPI**
 
@@ -521,6 +525,11 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   writes a one to it, and an ISR that returns without doing so is entered again.
 - **Reset values.** TWAR resets to 0xFE and TWDR to 0xFF, and TWCR no longer starts with TWINT
   set.
+- **SDA and SCL did nothing.** With TWEN set they are open-drain pins of the TWI. A master with
+  no byte-level handler runs the bus on them, with the period of the bit rate generator, clock
+  stretching, ACK and data read from SDA, and lost arbitration; a slave listens to them, holds
+  SCL while TWINT is set, and is woken by its address from every sleep mode. Arduino Wire
+  master and slave sketches talk pin to pin between two Unos.
 
 **ADC**
 
@@ -579,6 +588,16 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   presets keep CKDIV8 and WDTON unprogrammed. OSCCAL holds the calibration byte after a reset.
 
 ### New: fidelity additions
+
+- `ExternalMemoryPeripheral`: the external memory interface of the ATmega640/1280/2560. XMCRA
+  and XMCRB, the two sectors with their wait states (an external byte costs 1 + SRW cycles more
+  than an internal one), XMM releasing the top address pins, a 64 KB memory a host can preload
+  or two callbacks for a host that models the device, and the pins the interface owns. The Mega
+  preset mounts it as `ExternalMemory`. Not modelled: the bus cycles on the pins, and a stack in
+  external memory.
+- `TwiPinBus` in the TestKit wires SDA and SCL of several chips as the bus does, low while any
+  of them pulls a line low.
+- `UsartConfig.XckPort` and `XckPin`; `TwiConfig` names SDA and SCL.
 
 - `Mega2560<Peripheral>Config` in the core: `TimerPeripheral.Mega2560Timer0Config` to
   `Timer5Config`, `UsartPeripheral.Mega2560Usart0Config` to `Usart3Config`, `SpiPeripheral`,

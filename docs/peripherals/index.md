@@ -9,13 +9,13 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 
 | Peripheral | Status | Modelled | Not modelled |
 |---|---|---|---|
-| GPIO (I/O ports) | ✅ | Pin-change and external interrupts (an INTn edge sets INTFn while EIMSK masks it); PUD; DIDR; open-drain lines; input listeners; the host drives and releases input pins; the USART, SPI, USI and timer outputs take their pins over through the port | Which INTn sense modes may wake the chip from the deeper sleep modes: an INTn edge wakes it from power-down too |
-| USART | ✅ | Asynchronous and master SPI mode (UMSEL = 11); a two-level receive FIFO plus the shift register; MPCM; 9-bit frames; TXD and RXD on the port, bit by bit | XCK, and the pins in master SPI mode |
+| GPIO (I/O ports) | ✅ | Pin-change and external interrupts (an INTn edge sets INTFn while EIMSK masks it); PUD; DIDR; open-drain lines; input listeners; the host drives and releases input pins; the USART, SPI, USI and timer outputs take their pins over through the port | |
+| USART | ✅ | Asynchronous, synchronous (master and slave) and master SPI mode; a two-level receive FIFO plus the shift register; MPCM; 9-bit frames; TXD, RXD and XCK on the port, bit by bit | XCK between frames in synchronous master mode |
 | Timer 0/2 (8-bit) | ✅ | Normal, CTC, fast PWM, phase-correct PWM; compare outputs drive their pins; one free-running prescaler shared by the timers, GTCCR (PSRSYNC, PSRASY, TSM); Timer/Counter2 on a watch crystal (ASSR) | Asynchronous Timer2: the compare function being disabled while a write is in transfer, the crystal start-up time, and a write while its busy flag is set (the newer value is latched) |
 | Timer 1/3/4/5 (16-bit) | ✅ | As above, plus input capture from the ICPn pin (Uno and Mega) or from the analog comparator (ACIC), the noise canceller (ICNCn), and ICRn as TOP | |
 | ATtiny85 TC1 (8-bit) | ✅ | Normal, CTC1, PWM1A/PWM1B with OCR1C as TOP, prescalers /1 to /16384 on a free-running prescaler; the PLL (PLLCSR, PCK at 64 or 32 MHz); the inverted outputs with dead time (`AttinyTimer1Peripheral`) | The synchronisation delays of the flags and of TCNT1 |
 | SPI | ✅ | Master and slave; SCK, MOSI, MISO and SS on the port; mode fault; the byte-level calls | The delay of the first SCK edge after the SPDR write and MOSI keeping its last bit when idle are not taken from the datasheet |
-| TWI (I²C) | ✅ | Master and slave by bytes; TWWC; lost arbitration and bus errors as host calls | SCL and SDA on the port; an electrical bus; a START requested by an addressed slave is sent at once, where the chip waits for the bus to be free |
+| TWI (I²C) | ✅ | Master and slave, by bytes or on SDA and SCL: clock stretching, arbitration, bus errors, the address match in every sleep mode; TWWC | The spike filter and slew-rate limiter; two masters of different speeds synchronising their clocks |
 | ADC | ✅ | The ATmega328P, ATmega2560 (with the differential channels) and ATtiny layouts; single, free running and auto-triggered conversions; the sample-and-hold moment; the ADCL/ADCH lock; inputs in volts | The extra clock of a differential conversion on the ATmega2560, and the phase of the ADC prescaler |
 | Analog comparator | ✅ | ACSR, the band gap input, the multiplexed negative input, the interrupt edges, ACIC | The interrupt that changing ACD or ACIS can cause, and the settling time of the band gap |
 | EEPROM | ✅ | Read, write, erase, EE_RDY interrupt; the write time follows the CPU clock; the host loads and reads the contents | |
@@ -154,9 +154,10 @@ uno.Serial.Usart.OnFrameTransmit = frame =>
 ```
 
 With UMSEL = 11 the USART is an SPI master. Each byte takes eight bit times at
-fosc / (2 (UBRR + 1)), and `OnSpiTransfer` supplies the byte the slave sends back (0xFF with
-no callback). `MasterSpiMode`, `SpiDataOrder` and `SpiMode` report the configuration. In this
-mode XCK and the data pins are not driven.
+fosc / (2 (UBRR + 1)), and `OnSpiTransfer` supplies the byte the slave sends back; with no
+callback the byte is shifted in from RXD. `MasterSpiMode`, `SpiDataOrder` and `SpiMode` report
+the configuration. XCK, TXD and RXD carry the transfer: see
+[Serial interfaces on the pins](serial-pins.md).
 
 ```csharp
 uno.Serial.Usart.OnSpiTransfer = sent => (byte)~sent;   // a slave that answers the complement
@@ -381,7 +382,7 @@ An address is acknowledged only while the firmware has TWEN and TWEA set, which
 
 To clock the slave through its pins instead, see
 [Serial interfaces on the pins](serial-pins.md): the SPI takes SCK, MOSI and SS from the
-port. The TWI does not: SCL and SDA are not driven or read.
+port, and the TWI listens to SDA and SCL.
 
 ## TWI arbitration and bus errors
 

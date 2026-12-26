@@ -158,8 +158,7 @@ public void Firmware_output_matches_expected()
 - [x] USART (multiple channels on Mega), TXD and RXD on the port
 - [x] Timers 0–5 (8-bit and 16-bit), Timer2 asynchronous on a watch crystal
 - [x] SPI, master and slave, on its pins or by bytes
-- [x] TWI / I²C (master mode, and slave mode by bytes; arbitration and bus errors as host calls)
-- [ ] TWI on SCL and SDA
+- [x] TWI / I²C, master and slave, by bytes or on SDA and SCL
 - [x] ADC (ATmega and ATtiny layouts, differential channels, auto trigger)
 - [x] Analog comparator
 - [x] EEPROM (read/write/erase, `.eep` images)

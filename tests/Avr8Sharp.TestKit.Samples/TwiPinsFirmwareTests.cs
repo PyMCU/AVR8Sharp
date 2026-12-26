@@ -1,5 +1,6 @@
 using AVR8Sharp.Core.Peripherals;
 using Avr8Sharp.TestKit.Boards;
+using Avr8Sharp.TestKit.Probes;
 
 namespace Avr8Sharp.TestKit.Samples;
 
@@ -46,58 +47,6 @@ public class TwiPinsFirmwareTests
     const byte SDA = 4;
     const byte SCL = 5;
 
-    /// <summary>Each line is the wired AND of what the chips pull, high from the pull-up resistors otherwise.</summary>
-    private sealed class Bus
-    {
-        private readonly List<GpioPort> _ports = new();
-        private bool _sda = true;
-        private bool _scl = true;
-        private bool _updating;
-        private bool _again;
-
-        public int SclFalls;
-
-        public void Attach(GpioPort port)
-        {
-            _ports.Add(port);
-            port.SetPinValue(SDA, true);
-            port.SetPinValue(SCL, true);
-            port.AddListener((_, _) => Update());
-        }
-
-        private void Update()
-        {
-            if (_updating)
-            {
-                _again = true;
-                return;
-            }
-            _updating = true;
-            do
-            {
-                _again = false;
-                var sda = _ports.All(p => p.GetPinState(SDA) != PinState.Low);
-                var scl = _ports.All(p => p.GetPinState(SCL) != PinState.Low);
-                // A falling SCL goes first and a rising one last, so that SDA moves while SCL is low
-                if (!scl && _scl) SetScl(false);
-                if (sda != _sda)
-                {
-                    _sda = sda;
-                    foreach (var port in _ports) port.SetPinValue(SDA, sda);
-                }
-                if (scl && !_scl) SetScl(true);
-            } while (_again);
-            _updating = false;
-        }
-
-        private void SetScl(bool level)
-        {
-            _scl = level;
-            if (!level) SclFalls++;
-            foreach (var port in _ports) port.SetPinValue(SCL, level);
-        }
-    }
-
     private static string Hex(string name)
         => File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory, "Firmware", name));
 
@@ -110,9 +59,9 @@ public class TwiPinsFirmwareTests
         slave.WithHex(Hex("twi_pins_slave.hex"));
         // No byte-level device: the master reads the bus from its pins
         master.Twi.EventHandler = new NoopTwiEventHandler(master.Twi);
-        var bus = new Bus();
-        bus.Attach(master.PortC);
-        bus.Attach(slave.PortC);
+        var bus = new TwiPinBus();
+        bus.Attach(master.PortC, SDA, SCL);
+        bus.Attach(slave.PortC, SDA, SCL);
         var scl = new List<(ulong Cycle, bool Level)>();
         master.PortC.AddPinInputListener(SCL, level => scl.Add((master.Cpu.EventCycle, level)));
         // How long the slave holds SCL low each time, on its own clock (an edge from the master may reach it up to a slice late)

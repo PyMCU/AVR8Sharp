@@ -1,12 +1,10 @@
 # Serial interfaces on the pins
 
-The USART, the SPI and the USI drive and read their pins on the GPIO port, as the datasheet's
-alternate port functions describe. A test can measure a waveform on TX, clock a slave through
-its pins, or wire two emulated chips to each other. The byte-level calls of the
+The USART, the SPI, the TWI and the USI drive and read their pins on the GPIO port, as the
+datasheet's alternate port functions describe. A test can measure a waveform on TX, clock a
+slave through its pins, or wire two emulated chips to each other. The byte-level calls of the
 [Peripherals](index.md) page keep working alongside, and remain the simpler way when the bits
 on the wire do not matter.
-
-The TWI does not drive or read SCL and SDA; it works by bytes only.
 
 ## USART: TXD and RXD
 
@@ -31,7 +29,17 @@ rules.
 A custom `UsartConfig` names its pins with `RxdPort`, `RxdPin`, `TxdPort` and `TxdPin`. A
 configuration that names none leaves the port alone, as before.
 
-Not modelled: XCK, and the pins in master SPI mode (UMSEL = 11).
+**XCK.** `UsartConfig` also names the clock pin (`XckPort`, `XckPin`: PD4 on the ATmega328P;
+PE2, PD5, PH2 and PJ2 on the ATmega2560). In synchronous mode (UMSEL = 01) the direction of XCK
+selects the role, as on the chip: as an output the USART clocks it at fosc / (2 (UBRR + 1)) and
+shifts TXD and RXD with it; as an input it shifts on the edges it sees. UCPOL selects the edge
+data changes on and the edge it is sampled on. In master SPI mode (UMSEL = 11) XCK is the
+clock, TXD is MOSI and RXD is MISO, with UCPOL, UCPHA and UDORD; with no `OnSpiTransfer`
+handler the byte comes from RXD.
+
+Not modelled: XCK between frames in synchronous master mode (it runs while a frame shifts, so
+a master receives only while it transmits), and the limit of a quarter of the CPU clock on an
+external XCK.
 
 ### Measuring TX
 
@@ -165,6 +173,57 @@ for (var i = 0; i < 100_000; i++)
 
 The slice has to be shorter than half an SCK period: 4 cycles suits fosc/16 and slower. At
 fosc/2 and fosc/4 step one cycle at a time.
+
+## TWI: SDA and SCL
+
+With TWEN set the TWI takes SDA and SCL as open-drain pins: PC4 and PC5 on the ATmega328P, PD1
+and PD0 on the ATmega2560. It pulls a line low or lets it go; PORT still switches the pull-ups,
+which `Wire.begin()` turns on.
+
+**Master.** With no byte-level handler (`EventHandler` left at its `NoopTwiEventHandler`) the
+bus runs on the pins: a START, nine clocks a byte at the bit rate TWBR and the prescaler give,
+a repeated START and a STOP. The master lets SCL go and waits until it reads high, so a slave
+that holds it low stretches the clock; it reads ACK and data from SDA; and it loses
+arbitration when it sends a one and reads a zero. Both lines have to be pulled up: with SDA and
+SCL low the master waits, as the chip does. With a handler attached, as the presets do with
+their `TwiBus` stub, the handler answers each byte as before; the pins then show the master's
+side while something watches the port.
+
+**Slave.** It listens to the pins whenever TWEN is set: its address (TWAR, TWAMR, the general
+call), the ACK from TWEA, data in both directions, a repeated START and a STOP. While TWINT is
+set it holds SCL low. An address on the pins wakes the chip from every sleep mode.
+
+### Two chips on one bus
+
+A line of the bus is low while any chip pulls it low. `TwiPinBus` is that wiring:
+
+```csharp
+var master = new ArduinoUnoSimulation();
+var slave = new ArduinoUnoSimulation();
+master.WithHex(File.ReadAllText("wire_master.hex"));
+slave.WithHex(File.ReadAllText("wire_slave.hex"));   // Wire.begin(0x42)
+
+// The preset answers the master by bytes with a stub: take it off, so that the pins carry the bus
+master.Twi.EventHandler = new NoopTwiEventHandler(master.Twi);
+
+var bus = new TwiPinBus();
+bus.Attach(master.PortC, sda: 4, scl: 5);
+bus.Attach(slave.PortC, sda: 4, scl: 5);
+
+for (var now = 64L; now <= 16_000_000; now += 64)
+{
+    master.RunCycles(now - (long)master.Cpu.Cycles);
+    slave.RunCycles(now - (long)slave.Cpu.Cycles);
+}
+Console.WriteLine(master.Serial.Text);
+```
+
+Each chip sees the other's edges at once, so the slice only shifts the moment a chip answers:
+64 cycles is short against a bit at 100 kHz (160 cycles) and at 400 kHz (40 cycles, where the
+clock stretching absorbs it).
+
+Not modelled: the spike filter and the slew-rate limiter of the pins, and two masters whose
+clocks differ synchronising them.
 
 ## USI on the ATtinies
 

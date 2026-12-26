@@ -60,6 +60,11 @@ and the other API changes are in `CHANGELOG.md`.
   in master mode; MOSI, SCK and SS are inputs in slave mode. A low drive on SS while it is an
   input of a master is a mode fault, which clears MSTR. In slave mode SS high resets the shift
   logic.
+- **An enabled TWI takes SDA and SCL** as open-drain pins. A master with no byte-level handler
+  runs the bus on them, where it used to get a NACK at once: the lines have to be pulled up,
+  which `Wire.begin()` does. The presets attach a handler, so they are not affected.
+- **The USART in master SPI mode** shifts its byte in from RXD when no `OnSpiTransfer` handler is
+  set; it read 0xFF.
 - **The USI drives DO, SDA and SCL** through the port, and PORTB and DDRB keep their values.
   Before, the outgoing bit was written into DDRB.
 - **An INTn edge sets INTFn while EIMSK masks it**, so the stale-edge interrupt right after
