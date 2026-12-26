@@ -267,6 +267,41 @@ public class Audit5M2560W_WakeUpCycleTests
         Assert.That((mega.Cpu.Pc, mega.Cpu.Cycles), Is.EqualTo(((uint)s.Vector, flagAt + StartUp(mode) + 9)), "(the vector's first instruction, its cycle)");
     }
 
+    [TestCase(Mode.Idle, 0x84)]
+    [TestCase(Mode.AdcNoiseReduction, 0x84)]
+    [TestCase(Mode.PowerDown, 0x84)]
+    [TestCase(Mode.PowerSave, 0x84)]
+    [TestCase(Mode.Standby, 0x84)]
+    [TestCase(Mode.ExtendedStandby, 0x84)]
+    [TestCase(Mode.PowerDown, 0x86)]
+    [Description("Table 11-1, the column TWI Address Match: X in every mode. The slave at 0x42 (TWAR 0x84, TWEN, TWEA, TWIE), a host " +
+                 "master on PD1 (SDA) and PD0 (SCL) sends START and SLA+W, edges 40 cycles apart: the vector in F + S + 9 where TWINT " +
+                 "is set in F; SLA+W to another address (0x43) wakes nothing")]
+    public void TwiAddressMatchOfEachMode(Mode mode, int slaW)
+    {
+        var mega = Mega(0x4E, "ldi r16,0x84\n sts 0xBA,r16\n ldi r16,0x45\n sts 0xBC,r16", mode);
+        mega.Twi.EventHandler = new NoopTwiEventHandler(mega.Twi);
+        ulong flagAt = 0;
+        mega.Cpu.InterruptFlagRaised += c => { if (flagAt == 0 && c.Address == 0x4E) flagAt = mega.Cpu.EventCycle; };
+        RunToSleep(mega);
+        var t = mega.Cpu.Cycles + 40;
+        void Edge(byte pin, bool level) { mega.PortD.SetPinValue(pin, level, t); t += 40; }
+        Edge(1, false);                     // START: SDA falls while SCL is high
+        Edge(0, false);
+        for (var i = 7; i >= 0; i--)
+        {
+            Edge(1, (slaW >> i & 1) != 0);
+            Edge(0, true);
+            Edge(0, false);
+        }
+        Edge(0, true);                      // the ninth clock, of the acknowledge
+        Edge(0, false);
+        if (slaW != 0x84) { AssertNoWake(mega, 100_000); Assert.That(flagAt, Is.Zero, "TWINT not set"); return; }
+        mega.RunToBreak(1_000_000);
+        Assert.That(flagAt, Is.Not.Zero, "TWINT set");
+        Assert.That((mega.Cpu.Pc, mega.Cpu.Cycles), Is.EqualTo((0x4Eu, flagAt + StartUp(mode) + 9)), "(the vector's first instruction, its cycle)");
+    }
+
     [TestCase(Mode.Idle, true)]
     [TestCase(Mode.AdcNoiseReduction, true)]
     [TestCase(Mode.PowerDown, false)]
