@@ -194,6 +194,50 @@ public class Audit5AdcMegaTimingTests
         Assert.That(run.Sampled, Is.EqualTo(new[] { (ulong)(start + 27 * n / 2) }));
     }
 
+    // ---- A write that lands on the completion ----
+
+    private static IEnumerable<TestCaseData> OffCases() =>
+        new[] { "m328", "m2560" }.SelectMany(chip => new[] { -1, 0 }.Select(d =>
+            new TestCaseData(chip, d).SetName($"Aden_Off_Around_The_Completion({chip}, STS in the completion's cycle {d:+#;-#;0})")));
+
+    [TestCaseSource(nameof(OffCases), Category = "ATmega328P 24.9.2; ATmega2560 26.8.3")]
+    [Description("ATmega328P 24.9.2 / ATmega2560 26.8.3 ADEN: \"Turning the ADC off while a conversion is in progress, will terminate this conversion\"; by the rule, a write in cycle C - 1 lands at the instant of a completion dated C and comes first, a write in C comes after it")]
+    public void Aden_Off_Around_The_Completion(string chip, int delta)
+    {
+        const int n = 2, landing = 11;
+        var complete = landing + n / 2 + 25 * n;
+        var run = Execute(chip, f =>
+        {
+            var mux = f.Reg(REFS0);
+            var a = f.Reg(ADEN | ADSC | 1);
+            var off = f.Reg(1);
+            f.Sts(5, ADMUX, mux).Sts(landing - 1, ADCSRA, a).Sts(complete + delta, ADCSRA, off).Lds(complete + 4, ADCSRA);
+        }, complete + 8);
+        Assert.That(run.Value & (ADIF | ADSC), Is.EqualTo(delta < 0 ? 0 : ADIF), delta < 0 ? "terminated before it completed" : "completed, then turned off");
+    }
+
+    private static IEnumerable<TestCaseData> ClearCases() =>
+        new[] { "m328", "m2560" }.SelectMany(chip => new[] { -1, 0 }.Select(d =>
+            new TestCaseData(chip, d).SetName($"Adif_Cleared_Around_The_Completion({chip}, STS in the completion's cycle {d:+#;-#;0})")));
+
+    [TestCaseSource(nameof(ClearCases), Category = "ATmega328P 24.9.2; ATmega2560 26.8.3")]
+    [Description("ATmega328P 24.9.2 / ATmega2560 26.8.3 ADIF: \"ADIF is cleared by writing a logical one to the flag\"; by the rule, a one written in cycle C - 1 comes before the completion dated C, which sets the flag again; one written in C clears it")]
+    public void Adif_Cleared_Around_The_Completion(string chip, int delta)
+    {
+        // The first conversion completes at 62 and sets ADIF; a one written to ADIF in 61 lands with the completion and
+        // comes first, so the flag ends set; written in 62 it clears the flag that the completion set
+        const int n = 2, landing = 11;
+        var complete = landing + n / 2 + 25 * n;
+        var run = Execute(chip, f =>
+        {
+            var mux = f.Reg(REFS0);
+            var a = f.Reg(ADEN | ADSC | 1);
+            var clear = f.Reg(ADEN | ADIF | 1);
+            f.Sts(5, ADMUX, mux).Sts(landing - 1, ADCSRA, a).Sts(complete + delta, ADCSRA, clear).Lds(complete + 4, ADCSRA);
+        }, complete + 8);
+        Assert.That(run.Value & ADIF, Is.EqualTo(delta < 0 ? ADIF : 0));
+    }
+
     // ---- The prescaler restarts with ADEN ----
 
     private static IEnumerable<TestCaseData> RestartCases() => Around("Aden_Restarts_The_Prescaler");
