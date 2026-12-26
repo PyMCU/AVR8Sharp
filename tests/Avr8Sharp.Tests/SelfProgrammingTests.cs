@@ -252,6 +252,12 @@ public class SelfProgramming
 			new byte[] { 0x1e, 0x80, 0x98, 0x01, 0xff, 0xcf, 0xfd, 0xd9 }).SetArgDisplayNames ("ATmega2560");
 		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny85Config, 0x1000,
 			new byte[] { 0x1e, 0x80, 0x93, 0x0b, 0xe2, 0xff, 0xff, 0xdf }).SetArgDisplayNames ("ATtiny85");
+		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny24Config, 0x400,
+			new byte[] { 0x1e, 0x80, 0x91, 0x0b, 0xe2, 0xff, 0xff, 0xdf }).SetArgDisplayNames ("ATtiny24");
+		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny44Config, 0x800,
+			new byte[] { 0x1e, 0x80, 0x92, 0x07, 0xe2, 0xff, 0xff, 0xdf }).SetArgDisplayNames ("ATtiny44");
+		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny84Config, 0x1000,
+			new byte[] { 0x1e, 0x80, 0x93, 0x0c, 0xe2, 0xff, 0xff, 0xdf }).SetArgDisplayNames ("ATtiny84");
 	}
 
 	[TestCaseSource (nameof (Chips))]
@@ -510,5 +516,198 @@ public class SelfProgramming
 		_cpu.SetProgramWord (0, 0x95f8);
 
 		Assert.Throws<AvrUnsupportedInstructionException> (() => decoder.Decode (_cpu));
+	}
+
+	[Test (Description = "ATtiny13A: SPMCSR bits 7:5 are reserved, so 0x21 arms no signature read and LPM reads flash; RFLB reads the fuses")]
+	public void Attiny13_Reads_Fuses_But_Not_The_Signature_Row ()
+	{
+		Build (SelfProgrammingPeripheral.Attiny13Config, 0x200, 9_600_000);
+		Load (0, ReadConfiguration);
+
+		RunToBreak (new NativeLutDecoder (), 100);
+
+		Assert.Multiple (() => {
+			Assert.That (Enumerable.Range (2, 4).Select (r => _cpu.Mmio.Data[r]),
+				Is.EqualTo (new[] { 0, 1, 2, 4 }.Select (z => _cpu.ProgBytes[z])), "flash bytes at Z = 0, 1, 2, 4");
+			Assert.That (Enumerable.Range (6, 4).Select (r => _cpu.Mmio.Data[r]),
+				Is.EqualTo (new byte[] { 0x7a, 0xff, 0xff, 0xff }), "low fuse, lock bits, (no extended fuse), high fuse");
+		});
+	}
+
+	[TestCase (0xef, true, TestName = "ATtiny13 with SELFPRGEN (high fuse bit 4) programmed writes a 32-byte page")]
+	[TestCase (0xfe, false, TestName = "ATtiny13 ignores SPM with SELFPRGEN unprogrammed, whatever the other fuses")]
+	public void Attiny13_Self_Programming (int highFuse, bool writes)
+	{
+		Build (SelfProgrammingPeripheral.Attiny13Config, 0x1000, 9_600_000);
+		_spm.HighFuse = (byte)highFuse;
+		for (var i = 0; i < 32; i++) _cpu.SetProgramWord (0x80 + i, 0x1111);
+		Load (0x0400, TinyWritePage0x100);
+		_cpu.Pc = 0x200;
+
+		RunToBreak (new NativeLutDecoder (), 1000);
+
+		Assert.Multiple (() => {
+			for (var i = 0; i < 16; i++)
+				Assert.That (_cpu.ProgramMemory[0x80 + i], Is.EqualTo (writes ? 0x5a00 | i : 0x1111), $"word {i}");
+			Assert.That (_cpu.ProgramMemory[0x90], Is.EqualTo (0x1111), "a page is 16 words: the next one is untouched");
+		});
+	}
+
+	private static IEnumerable<TestCaseData> Calibrated ()
+	{
+		yield return new TestCaseData (SelfProgrammingPeripheral.Atmega328PConfig, 0x66).SetArgDisplayNames ("ATmega328P");
+		yield return new TestCaseData (SelfProgrammingPeripheral.Atmega2560Config, 0x66).SetArgDisplayNames ("ATmega2560");
+		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny85Config, 0x51).SetArgDisplayNames ("ATtiny85");
+		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny13Config, 0x51).SetArgDisplayNames ("ATtiny13");
+		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny84Config, 0x51).SetArgDisplayNames ("ATtiny84");
+	}
+
+	[TestCaseSource (nameof (Calibrated))]
+	[Description ("\"During reset, this byte is automatically written into the OSCCAL Register\": the calibration byte of the signature row")]
+	public void Reset_Loads_Osccal_From_The_Calibration_Byte (SelfProgrammingConfig config, int osccal)
+	{
+		_cpu = new AvrCpu (new ushort[0x20000], 8192) { RamStart = 0x200 };
+		_spm = new SelfProgrammingPeripheral (_cpu, config);
+		Assert.That (_cpu.Mmio.Data[osccal], Is.EqualTo (0x80), "at power-on");
+
+		_spm.SignatureRow[1] = 0x9c;
+		_cpu.Mmio.Data[osccal] = 0x12;
+		_cpu.Reset ();
+
+		Assert.That (_cpu.Mmio.Data[osccal], Is.EqualTo (0x9c));
+	}
+
+	[TestCase ("ATtiny85", 0x62, 8)]
+	[TestCase ("ATtiny85", 0xe2, 1)]
+	[TestCase ("ATmega328P", 0x7f, 8)]
+	[TestCase ("ATtiny13", 0x6a, 8)]
+	[TestCase ("ATtiny13", 0xfa, 1)]
+	[Description ("\"The CKDIV8 Fuse determines the initial value of the CLKPS bits ... If CKDIV8 is programmed, CLKPS bits are reset to 0011\"")]
+	public void Ckdiv8_Fuse_Sets_The_Reset_Value_Of_Clkpr (string chip, int lowFuse, int factor)
+	{
+		var (config, clkpr) = chip switch {
+			"ATtiny85" => (SelfProgrammingPeripheral.Attiny85Config, ClockPeripheral.AttinyClockConfig),
+			"ATtiny13" => (SelfProgrammingPeripheral.Attiny13Config, ClockPeripheral.AttinyClockConfig),
+			_ => (SelfProgrammingPeripheral.Atmega328PConfig, ClockPeripheral.ClockConfig),
+		};
+		_cpu = new AvrCpu (new ushort[0x4000], 2048) { RamStart = 0x100 };
+		var clock = new ClockPeripheral (_cpu, 8_000_000, clkpr);
+		_spm = new SelfProgrammingPeripheral (_cpu, config);
+		Assert.That (clock.Prescaler, Is.EqualTo (1), "the preset fuses leave CKDIV8 unprogrammed");
+
+		_spm.LowFuse = (byte)lowFuse;
+		Assert.That (clock.Prescaler, Is.EqualTo (factor), "a new fuse value applies as at power-on");
+
+		_cpu.Mmio.Data[clkpr.CLKPR] = 0;
+		_cpu.WriteData (clkpr.CLKPR, 0x80);
+		_cpu.WriteData (clkpr.CLKPR, 0x01);
+		_cpu.Reset ();
+
+		Assert.Multiple (() => {
+			Assert.That (clock.Prescaler, Is.EqualTo (factor));
+			Assert.That (_cpu.Mmio.Data[clkpr.CLKPR], Is.EqualTo (factor == 8 ? 3 : 0));
+			Assert.That (clock.Frequency, Is.EqualTo (8_000_000 / factor));
+		});
+	}
+
+	[Test (Description = "A config whose low fuse programs CKDIV8 starts the clock divided by 8")]
+	public void Ckdiv8_Programmed_At_Power_On ()
+	{
+		_cpu = new AvrCpu (new ushort[0x1000], 512) { RamStart = 0x60 };
+		var clock = new ClockPeripheral (_cpu, 8_000_000, ClockPeripheral.AttinyClockConfig);
+		var factory = new SelfProgrammingConfig {
+			Spmcsr = 0x57, Eecr = 0x3c, PageBytes = 64, LowFuse = 0x62, HighFuse = 0xdf, ExtendedFuse = 0xff,
+			LockBits = 0xff, SignatureRow = [0x1e, 0x80, 0x93, 0x80, 0x0b],
+		};
+
+		_spm = new SelfProgrammingPeripheral (_cpu, factory);
+
+		Assert.That (clock.Frequency, Is.EqualTo (1_000_000));
+	}
+
+	// Tries to turn the watchdog off with the timed sequence and to select interrupt mode, then waits
+	private const string DisableWatchdog = @"
+		ldi r16, 0x18
+		sts 0x60, r16
+		ldi r16, 0x40
+		sts 0x60, r16
+		lds r20, 0x60
+		break
+	";
+
+	[TestCase (0xcf, true, TestName = "WDTON programmed: the watchdog runs from power-on in system reset mode and cannot be turned off")]
+	[TestCase (0xdf, false, TestName = "WDTON unprogrammed: the timed sequence turns the watchdog off")]
+	public void Wdton_Forces_The_Watchdog_On_In_System_Reset_Mode (int highFuse, bool alwaysOn)
+	{
+		_cpu = new AvrCpu (new ushort[0x4000], 2048) { RamStart = 0x100 };
+		var clock = new ClockPeripheral (_cpu, 16_000_000, ClockPeripheral.ClockConfig);
+		var watchdog = new WatchdogPeripheral (_cpu, WatchdogPeripheral.WatchdogConfig, clock);
+		_spm = new SelfProgrammingPeripheral (_cpu, SelfProgrammingPeripheral.Atmega328PConfig);
+		_spm.HighFuse = (byte)highFuse;
+		Assert.That (watchdog.Enabled, Is.EqualTo (alwaysOn), "WDT initial state");
+		Load (0, DisableWatchdog);
+		_cpu.Mmio.Data[0x54] = 0;
+
+		RunToBreak (new NativeLutDecoder (), 100);
+		Assert.That (_cpu.Mmio.Data[20], Is.EqualTo (alwaysOn ? 0x08 : 0x40), "WDE and WDIE are locked to 1 and 0");
+
+		_cpu.SetProgramWord ((int)_cpu.Pc, 0xcfff);
+		_cpu.Cycles += 300_000;
+		_cpu.Tick ();
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu.Mmio.Data[0x54] & 0x08, Is.EqualTo (alwaysOn ? 0x08 : 0), "WDRF: the 16 ms time-out reset the chip");
+			if (alwaysOn) Assert.That (watchdog.Enabled, Is.True, "still on after its own reset");
+		});
+	}
+
+	[Test (Description = "ATtiny13: WDTON is low fuse bit 5")]
+	public void Attiny13_Wdton_Is_In_The_Low_Fuse ()
+	{
+		_cpu = new AvrCpu (new ushort[0x200], 64) { RamStart = 0x60 };
+		var clock = new ClockPeripheral (_cpu, 9_600_000, ClockPeripheral.AttinyClockConfig);
+		var watchdog = new WatchdogPeripheral (_cpu, WatchdogPeripheral.Tiny13WatchdogConfig, clock);
+		_spm = new SelfProgrammingPeripheral (_cpu, SelfProgrammingPeripheral.Attiny13Config);
+
+		_spm.HighFuse = 0xef;
+		Assert.That (watchdog.Enabled, Is.False, "high fuse bit 4 is SELFPRGEN here");
+		_spm.LowFuse = 0x5a;
+		Assert.Multiple (() => {
+			Assert.That (watchdog.Enabled, Is.True);
+			Assert.That (_cpu.Mmio.Data[0x41], Is.EqualTo (0x08));
+		});
+	}
+
+	[TestCase (0xff, false, 0x3f00, false)]
+	[TestCase (0xcf, false, 0x3f00, true)]
+	[TestCase (0xdf, false, 0x3f00, true)]
+	[TestCase (0xef, false, 0x3f00, false)]
+	[TestCase (0xcf, false, 0x0100, false)]
+	[TestCase (0xcf, true, 0x3f00, false)]
+	[TestCase (0xf3, true, 0x0100, true)]
+	[TestCase (0xf7, true, 0x0100, true)]
+	[TestCase (0xfb, true, 0x0100, false)]
+	[TestCase (0xf3, true, 0x3f00, false)]
+	[TestCase (0xf3, false, 0x0100, false)]
+	[Description ("BLB0/BLB1 modes 3 and 4: interrupts are disabled while executing from the section the vectors are not in")]
+	public void Boot_Lock_Bits_Disable_Interrupts (int lockBits, bool ivsel, int pc, bool disabled)
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_spm.LockBits = (byte)lockBits;
+		if (ivsel) {
+			_cpu.WriteData (0x55, 0x01);
+			_cpu.WriteData (0x55, 0x02);
+		}
+
+		Assert.That (_spm.InterruptsDisabledAt ((uint)pc), Is.EqualTo (disabled));
+	}
+
+	[Test (Description = "A part without a boot section has no boot lock bits")]
+	public void Attiny_Boot_Lock_Bits_Never_Disable_Interrupts ()
+	{
+		Build (SelfProgrammingPeripheral.Attiny85Config, 0x1000);
+		_spm.LockBits = 0xc0;
+
+		Assert.That (_spm.InterruptsDisabledAt (0), Is.False);
 	}
 }

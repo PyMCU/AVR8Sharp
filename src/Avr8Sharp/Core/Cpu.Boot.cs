@@ -11,6 +11,9 @@ public partial class Cpu
 	internal SelfProgrammingPeripheral? _selfProgramming;
 	// Added to every interrupt vector address: the boot section start while IVSEL is set, else 0.
 	internal uint _vectorBase;
+	// The clock and watchdog mounted on this CPU, which the CKDIV8 and WDTON fuses of _selfProgramming drive.
+	internal ClockPeripheral? _clock;
+	internal WatchdogPeripheral? _watchdog;
 
 	/// <summary>The self-programming unit attached to this CPU, or null when SPM runs as a NOP.</summary>
 	public SelfProgrammingPeripheral? SelfProgramming => _selfProgramming;

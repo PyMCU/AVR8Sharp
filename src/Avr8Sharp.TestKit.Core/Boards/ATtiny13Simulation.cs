@@ -11,7 +11,9 @@ namespace Avr8Sharp.TestKit.Boards;
 /// </para>
 /// <para>
 /// Wired: Timer/Counter0 (OC0A on PB0, OC0B on PB1, T0 on PB2), INT0 on PB1, the pin change
-/// interrupt on PB0–PB5, the ADC, the EEPROM, the watchdog and the clock prescaler (CLKPR).
+/// interrupt on PB0–PB5, the ADC, the EEPROM, the watchdog, the clock prescaler (CLKPR), the analog
+/// comparator, the power reduction register (ATtiny13A) and flash self-programming with the fuses
+/// and lock bits.
 /// </para>
 /// </summary>
 public sealed class ATtiny13Simulation : AvrTestSimulation
@@ -82,6 +84,9 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
     /// <summary>Analog comparator (ACSR at 0x28): AIN0 is PB0, AIN1 is PB1. Set its input voltages on it.</summary>
     public AnalogComparatorPeripheral Comparator { get; }
 
+    /// <summary>Flash self-programming (with SELFPRGEN), fuses and lock bits. The ATtiny13 cannot read its signature row.</summary>
+    public SelfProgrammingPeripheral SelfProgramming { get; }
+
     public ATtiny13Simulation() : base(Flash, Sram)
     {
         WithFrequency(Frequency);
@@ -90,7 +95,7 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
         Cpu.SleepConfig = SleepConfig.McucrTiny;
         Cpu.OscillatorStartUpCycles = 6;    // internal RC oscillator, default start-up fuses
 
-        AddClock(ClockPeripheral.AttinyClockConfig, out _);
+        AddClock(ClockPeripheral.AttinyClockConfig, out var clock);
         AddGpio(PortBConfig, out var pb); PortB = pb;
         AddTimer(Timer0Config, out var t0); Timer0 = t0;
         AddEeprom(EepromConfig, out var eeprom, 64); Eeprom = eeprom;
@@ -100,5 +105,7 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
         Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.Attiny13Config, adc);
         // PRR (ATtiny13A): PRADC, PRTIM0
         _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Attiny13Prr, adc.ClockGate, t0.ClockGate);
+        SelfProgramming = new SelfProgrammingPeripheral(Cpu, SelfProgrammingPeripheral.Attiny13Config, Frequency);
+        clock.FrequencyChanged += hz => SelfProgramming.FrequencyHz = hz;
     }
 }

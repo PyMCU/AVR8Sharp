@@ -12,7 +12,9 @@ namespace Avr8Sharp.TestKit.Boards;
 /// <para>
 /// Wired: Timer/Counter0 (OC0A on PB2, OC0B on PA7, T0 on PA3), the 16-bit Timer/Counter1 (OC1A on
 /// PA6, OC1B on PA5, ICP1 on PA7, T1 on PA4), INT0 on PB2, both pin change groups, the ADC, the
-/// EEPROM, the watchdog and the clock prescaler (CLKPR). The USI is not wired. 8 MHz internal RC.
+/// EEPROM, the watchdog, the clock prescaler (CLKPR), the USI, the analog comparator, the power
+/// reduction register and flash self-programming with the fuses, lock bits and signature of the
+/// chip the flash size names. 8 MHz internal RC.
 /// </para>
 /// </summary>
 public sealed class ATtinyX4Simulation : AvrTestSimulation
@@ -114,6 +116,9 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
     /// <summary>Analog comparator (ACSR at 0x28): AIN0 is PA1, AIN1 is PA2. Set its input voltages on it.</summary>
     public AnalogComparatorPeripheral Comparator { get; }
 
+    /// <summary>Flash self-programming (with SELFPRGEN), fuses, lock bits and signature.</summary>
+    public SelfProgrammingPeripheral SelfProgramming { get; }
+
     public ATtinyX4Simulation(int flash, int sram) : base(flash, sram)
     {
         WithFrequency(Frequency);
@@ -122,7 +127,7 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
         Cpu.SleepConfig = SleepConfig.McucrTinyX4;
         Cpu.OscillatorStartUpCycles = 6;    // internal RC oscillator, default start-up fuses
 
-        AddClock(ClockPeripheral.AttinyClockConfig, out _);
+        AddClock(ClockPeripheral.AttinyClockConfig, out var clock);
         AddGpio(PortAConfig, out var pa); PortA = pa;
         AddGpio(PortBConfig, out var pb); PortB = pb;
         AddTimer(Timer0Config, out var t0); Timer0 = t0;
@@ -137,6 +142,15 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
         // PRR: PRADC, PRUSI, PRTIM0, PRTIM1
         _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.AttinyX4Prr,
             adc.ClockGate, Usi.ClockGate, t0.ClockGate, t1.ClockGate);
+        // The signature and page size follow the chip, which the flash size names
+        var spm = flash switch
+        {
+            0x0800 => SelfProgrammingPeripheral.Attiny24Config,
+            0x1000 => SelfProgrammingPeripheral.Attiny44Config,
+            _ => SelfProgrammingPeripheral.Attiny84Config,
+        };
+        SelfProgramming = new SelfProgrammingPeripheral(Cpu, spm, Frequency);
+        clock.FrequencyChanged += hz => SelfProgramming.FrequencyHz = hz;
     }
 
     /// <summary>ATtiny84 — 8 KB flash, 512 B SRAM, 512 B EEPROM.</summary>

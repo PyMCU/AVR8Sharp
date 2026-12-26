@@ -94,6 +94,7 @@ public class ClockPeripheral
         _baseFreqHz = baseFreqHz;
         _cpu = cpu;
         _config = clockConfig;
+        cpu._clock = this;
         cpu.Mmio.RegisterWrite(clockConfig.CLKPR, (clkpr, _, _, _) =>
         {
             if ((_clockEnabledCycles == 0 || _clockEnabledCycles < cpu.Cycles) && clkpr == CLKPCE)

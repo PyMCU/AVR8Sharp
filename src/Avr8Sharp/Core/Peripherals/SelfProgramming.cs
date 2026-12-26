@@ -8,6 +8,9 @@ namespace AVR8Sharp.Core.Peripherals;
 /// SIGRD or BLBSET (fuses, lock bits, signature row) and, on the megas, the boot section: the
 /// BOOTRST reset vector and the IVSEL/IVCE move of the interrupt vectors in MCUCR.
 /// The fuses, lock bits and signature row start from the config and can be changed by the host.
+/// Besides BOOTRST, BOOTSZ and SELFPRGEN, the fuses drive CKDIV8 (the reset value of CLKPR) and
+/// WDTON (the watchdog always on) on the clock and watchdog mounted on the same CPU, and a reset
+/// loads the calibration byte of the signature row into OSCCAL.
 /// </summary>
 public class SelfProgrammingPeripheral
 {
@@ -53,6 +56,7 @@ public class SelfProgrammingPeripheral
         ExtendedFuse = 0xfd,
         LockBits = 0xcf,
         SignatureRow = [0x1e, 0x80, 0x95, 0xff, 0x0f],
+        Osccal = 0x66,
     };
 
     /// <summary>
@@ -73,6 +77,7 @@ public class SelfProgrammingPeripheral
         ExtendedFuse = 0xfd,
         LockBits = 0xcf,
         SignatureRow = [0x1e, 0x80, 0x98, 0xff, 0x01],
+        Osccal = 0x66,
     };
 
     /// <summary>
@@ -93,6 +98,71 @@ public class SelfProgrammingPeripheral
         ExtendedFuse = 0xff,
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x93, 0x80, 0x0b],
+        Osccal = 0x51,
+    };
+
+    /// <summary>
+    /// ATtiny13/13A: 32-byte pages (iotn13a.h:344), no boot section and no SPM interrupt. SELFPRGEN is
+    /// high fuse bit 4 (iotn13a.h:375), CKDIV8 low fuse bit 4 and WDTON low fuse bit 5 (iotn13a.h:364-365).
+    /// SPMCSR has no RSIG: "Bits 7:5 ... are reserved bits in the ATtiny13A and always read as zero", so
+    /// firmware cannot read the signature row; the row (1E 90 07, iotn13a.h:384-386) still holds the
+    /// 9.6 MHz calibration byte OSCCAL is loaded from. Fuses: the factory values (low 0x6A, high 0xFF)
+    /// with CKDIV8 unprogrammed (low 0x7A), the 9.6 MHz the preset runs at.
+    /// </summary>
+    public static readonly SelfProgrammingConfig Attiny13Config = new SelfProgrammingConfig
+    {
+        SpmReadyInterrupt = 0,
+        Spmcsr = 0x57,
+        Mcucr = 0,
+        Eecr = 0x3c,
+        PageBytes = 32,
+        BootSizeWords = null,
+        LowFuse = 0x7a,
+        HighFuse = 0xff,
+        ExtendedFuse = 0xff,
+        LockBits = 0xff,
+        // "The calibration data for 4.8 MHz operation is located in the high byte at address 0x01"
+        SignatureRow = [0x1e, 0x80, 0x90, 0x80, 0x07],
+        Osccal = 0x51,
+        SpmcsrBits = 0x1f,
+        Ckdiv8Bit = 4,
+        WdtonBit = 5,
+        SelfprgenBit = 8 + 4,
+    };
+
+    /// <summary>
+    /// ATtiny24: 32-byte pages (iotn24.h:40), signature 1E 91 0B (iotn24.h:85-87). See <see cref="Attiny84Config"/>.
+    /// </summary>
+    public static readonly SelfProgrammingConfig Attiny24Config = AttinyX4(32, 0x91, 0x0b);
+
+    /// <summary>
+    /// ATtiny44: 64-byte pages (iotn44.h:41), signature 1E 92 07 (iotn44.h:85-87). See <see cref="Attiny84Config"/>.
+    /// </summary>
+    public static readonly SelfProgrammingConfig Attiny44Config = AttinyX4(64, 0x92, 0x07);
+
+    /// <summary>
+    /// ATtiny84: 64-byte pages (iotn84.h:41), signature 1E 93 0C (iotn84.h:85-87), no boot section and
+    /// no SPM interrupt. As on the ATtiny85, SELFPRGEN is extended fuse bit 0, WDTON high fuse bit 4 and
+    /// CKDIV8 low fuse bit 7 (iotn84.h:61-76). Fuses: the factory values (low 0x62, high 0xDF,
+    /// extended 0xFF) with CKDIV8 unprogrammed (low 0xE2), the 8 MHz the preset runs at.
+    /// </summary>
+    public static readonly SelfProgrammingConfig Attiny84Config = AttinyX4(64, 0x93, 0x0c);
+
+    private static SelfProgrammingConfig AttinyX4(int pageBytes, byte signature1, byte signature2) => new SelfProgrammingConfig
+    {
+        SpmReadyInterrupt = 0,
+        Spmcsr = 0x57,
+        Mcucr = 0,
+        Eecr = 0x3c,
+        PageBytes = pageBytes,
+        BootSizeWords = null,
+        LowFuse = 0xe2,
+        HighFuse = 0xdf,
+        ExtendedFuse = 0xff,
+        LockBits = 0xff,
+        // Address 0x03 is "Reserved for internal use" (Device Signature Imprint Table)
+        SignatureRow = [0x1e, 0x80, signature1, 0xff, signature2],
+        Osccal = 0x51,
     };
 
     private readonly Cpu _cpu;
@@ -115,10 +185,32 @@ public class SelfProgrammingPeripheral
     private byte _busyCommand;
     private uint _busyPage;
     private byte _pendingLock;
+    private byte _lowFuse;
     private byte _highFuse;
+    private byte _extendedFuse;
 
-    public byte LowFuse { get; set; }
-    public byte ExtendedFuse { get; set; }
+    /// <summary>The low fuse. Its CKDIV8 bit sets the clock prescaler at once, as a power-on with the new fuses would.</summary>
+    public byte LowFuse
+    {
+        get => _lowFuse;
+        set
+        {
+            var old = Fuses;
+            _lowFuse = value;
+            ApplyFuses(old);
+        }
+    }
+
+    public byte ExtendedFuse
+    {
+        get => _extendedFuse;
+        set
+        {
+            var old = Fuses;
+            _extendedFuse = value;
+            ApplyFuses(old);
+        }
+    }
     /// <summary>The lock bits, BLB12:BLB11:BLB02:BLB01:LB2:LB1 in bits 5:0 (0 = programmed).</summary>
     public byte LockBits { get; set; }
     /// <summary>The signature row as LPM reads it after SIGRD, indexed by Z; addresses past its end read 0xFF.</summary>
@@ -132,7 +224,9 @@ public class SelfProgrammingPeripheral
         get => _highFuse;
         set
         {
+            var old = Fuses;
             _highFuse = value;
+            ApplyFuses(old);
             if (_boot && (_cpu.Mmio.Data[_config.Mcucr] & IVSEL) != 0) _cpu._vectorBase = BootStart;
         }
     }
@@ -151,15 +245,20 @@ public class SelfProgrammingPeripheral
 
     private int PageWords => _config.PageBytes / 2;
 
+    // The three fuse bytes as one word, low in bits 7:0, high in 15:8, extended in 23:16
+    private int Fuses => _lowFuse | _highFuse << 8 | _extendedFuse << 16;
+
+    private bool Programmed(int fuseBit) => (Fuses >> fuseBit & 1) == 0;
+
     public SelfProgrammingPeripheral(Cpu cpu, SelfProgrammingConfig config, uint frequencyHz = 16_000_000)
     {
         _cpu = cpu;
         _config = config;
         _boot = config.BootSizeWords != null;
         FrequencyHz = frequencyHz == 0 ? 16_000_000 : frequencyHz;
-        LowFuse = config.LowFuse;
+        _lowFuse = config.LowFuse;
         _highFuse = config.HighFuse;
-        ExtendedFuse = config.ExtendedFuse;
+        _extendedFuse = config.ExtendedFuse;
         LockBits = config.LockBits;
         SignatureRow = (byte[])config.SignatureRow.Clone();
         _buffer = new ushort[PageWords];
@@ -193,12 +292,14 @@ public class SelfProgrammingPeripheral
 
         cpu._selfProgramming = this;
         cpu.OnPeripheralReset += Reset;
-        // Constructing the peripheral models the power-on of the chip
+        // Constructing the peripheral models the power-on of the chip; the clock and watchdog start as with every fuse unprogrammed
         if (BootReset) cpu.Pc = BootStart;
+        ApplyFuses(0xffffff);
+        LoadCalibration();
 
         cpu.Mmio.RegisterWrite(config.Spmcsr, (value, oldValue, _, mask) =>
         {
-            value = (byte)((oldValue & ~mask) | (value & mask));
+            value = (byte)((oldValue & ~mask) | (value & mask) & config.SpmcsrBits);
             var data = cpu.Mmio.Data;
             var spmie = _spmReady != null ? value & SPMIE : 0;
             // "an EEPROM write operation will block all software programming to Flash"
@@ -270,7 +371,7 @@ public class SelfProgrammingPeripheral
         if (command == 0 || command == (SIGRD | SPMEN) || _cpu.Cycles > _armedAt + 4) return;
         // Megas: "the SPM instruction can initiate a programming when executing from the BLS only".
         // ATtinies: "The SPM instruction is disabled by default but it can be enabled by programming the SELFPRGEN fuse".
-        if (_boot ? _cpu.Pc < BootStart : (ExtendedFuse & 1) != 0) return;
+        if (_boot ? _cpu.Pc < BootStart : !Programmed(_config.SelfprgenBit)) return;
         _cpu.CancelClockEvent(_expireEvent);
         _command = 0;
         var data = _cpu.Mmio.Data;
@@ -343,6 +444,35 @@ public class SelfProgrammingPeripheral
         if ((_cpu.Mmio.Data[_config.Spmcsr] & RWWSB) != 0 && address < _cpu._flashWords * 2 && address >> 1 < NrwwStart)
             return 0xff;
         return _cpu.ReadProgramByte(address);
+    }
+
+    /// <summary>
+    /// True when the boot lock bits disable interrupts while the CPU executes at word address <paramref name="pc"/>:
+    /// "If Interrupt Vectors are placed in the Boot Loader section and Boot Lock bit BLB02 is programmed, interrupts
+    /// are disabled while executing from the Application section. If Interrupt Vectors are placed in the Application
+    /// section and Boot Lock bit BLB12 is programed, interrupts are disabled while executing from the Boot Loader section."
+    /// </summary>
+    public bool InterruptsDisabledAt(uint pc)
+    {
+        if (!_boot) return false;
+        var vectorsInBoot = (_cpu.Mmio.Data[_config.Mcucr] & IVSEL) != 0;
+        return pc >= BootStart ? !vectorsInBoot && (LockBits & 0x20) == 0 : vectorsInBoot && (LockBits & 0x08) == 0;
+    }
+
+    // Hands CKDIV8 and WDTON to the clock and the watchdog when their fuse bit differs from old
+    private void ApplyFuses(int old)
+    {
+        var changed = old ^ Fuses;
+        if (_cpu._clock != null && (changed >> _config.Ckdiv8Bit & 1) != 0)
+            _cpu._clock.Ckdiv8 = Programmed(_config.Ckdiv8Bit);
+        if (_cpu._watchdog != null && (changed >> _config.WdtonBit & 1) != 0)
+            _cpu._watchdog.AlwaysOn = Programmed(_config.WdtonBit);
+    }
+
+    // "During reset, this byte is automatically written into the OSCCAL Register"; the clock model does not read OSCCAL
+    private void LoadCalibration()
+    {
+        if (_config.Osccal != 0 && SignatureRow.Length > 1) _cpu.Mmio.Data[_config.Osccal] = SignatureRow[1];
     }
 
     private void Start(byte command, uint page)
@@ -430,6 +560,7 @@ public class SelfProgrammingPeripheral
         // MCUCR (IVSEL) and SPMCSR were zeroed by Cpu.Reset
         _cpu._vectorBase = 0;
         if (BootReset) _cpu.Pc = BootStart;
+        LoadCalibration();
     }
 }
 
@@ -450,4 +581,15 @@ public class SelfProgrammingConfig
     public byte ExtendedFuse { get; set; }
     public byte LockBits { get; set; }
     public byte[] SignatureRow { get; set; } = [];
+    /// <summary>Data address of OSCCAL, which a reset loads with <c>SignatureRow[1]</c>; 0 for none.</summary>
+    public ushort Osccal { get; set; }
+    /// <summary>The SPMCSR bits the chip has; the others are reserved and read as zero.</summary>
+    public byte SpmcsrBits { get; set; } = 0xff;
+    // Fuse bit positions in the fuse word: low fuse bits 0-7, high fuse 8-15, extended fuse 16-23
+    /// <summary>Position of CKDIV8 in the fuse word (low fuse bit 7 on all but the ATtiny13).</summary>
+    public int Ckdiv8Bit { get; set; } = 7;
+    /// <summary>Position of WDTON in the fuse word (high fuse bit 4 on all but the ATtiny13).</summary>
+    public int WdtonBit { get; set; } = 8 + 4;
+    /// <summary>Position of SELFPRGEN in the fuse word, used on parts without a boot section (extended fuse bit 0 on the ATtiny85).</summary>
+    public int SelfprgenBit { get; set; } = 16;
 }

@@ -649,6 +649,8 @@ public unsafe partial class Cpu
 
 		var interrupt = _pendingInterrupts[_nextInterrupt];
 		if (interrupt == null) return;
+		// The boot lock bits can disable interrupts in the section that does not hold the vectors
+		if (_selfProgramming != null && _selfProgramming.InterruptsDisabledAt (Pc)) return;
     
 		Interrupt.DoInterrupt(this, interrupt.Address);
 		if (!interrupt.Constant) {

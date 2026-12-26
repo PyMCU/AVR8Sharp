@@ -76,6 +76,7 @@ public class WatchdogPeripheral
     private ulong _watchdogTimeout = 0;
     private bool _enabledValue = false;
     private bool _watchdogReset = false;
+    private bool _alwaysOn;
     // CPU frequency _watchdogTimeout was computed at
     private uint _timeoutFrequency;
 
@@ -91,6 +92,27 @@ public class WatchdogPeripheral
     /// default, which is the chip on its own.
     /// </summary>
     public bool BootloaderClearsReset { get; set; }
+
+    /// <summary>
+    /// The WDTON fuse is programmed: "will force the Watchdog Timer to System Reset mode. With the fuse programmed
+    /// the System Reset mode bit (WDE) and Interrupt mode bit (WDIE) are locked to 1 and 0 respectively"
+    /// (ATmega328P, Watchdog Timer). The prescaler still changes through the timed sequence. Off by default.
+    /// Setting it starts the watchdog at once, as a power-on with the fuse programmed would.
+    /// </summary>
+    public bool AlwaysOn
+    {
+        get { return _alwaysOn; }
+        set
+        {
+            _alwaysOn = value;
+            if (!value) return;
+            _cpu.Mmio.Data[_config.WDTCSR] = (byte)((_cpu.Mmio.Data[_config.WDTCSR] | WDTCSR_WDE) & ~WDTCSR_WDIE);
+            if (_enabledValue) return;
+            _enabledValue = true;
+            ResetWatchdog();
+            _checkWatchdogEvent = _cpu.ScheduleClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
+        }
+    }
 
     public bool Enabled
     {
@@ -115,6 +137,7 @@ public class WatchdogPeripheral
         _cpu = cpu;
         _clock = clock;
         _config = config;
+        cpu._watchdog = this;
 
         _watchdog = new InterruptConfig(
             address: config.WatchdogInterrupt,
@@ -150,7 +173,7 @@ public class WatchdogPeripheral
             // The bootloader ran before the sketch: it cleared MCUSR, which lets it turn the watchdog off
             if (BootloaderClearsReset) _cpu.Mmio.Data[config.MCUSR] = 0;
             // WDE is always set while WDRF is set (datasheet, WDTCSR), with the prescaler at its reset value
-            _enabledValue = (_cpu.Mmio.Data[config.MCUSR] & MCUSR_WDRF) != 0;
+            _enabledValue = (_cpu.Mmio.Data[config.MCUSR] & MCUSR_WDRF) != 0 || _alwaysOn;
             if (!_enabledValue) return;
             _cpu.Mmio.Data[config.WDTCSR] = WDTCSR_WDE;
             ResetWatchdog();
@@ -171,6 +194,7 @@ public class WatchdogPeripheral
             if (opensWindow) _changeEnabledCycles = _cpu.Cycles + 4;
             value &= ~WDTCSR_WDCE & 0xff;
             if ((_cpu.Mmio.Data[config.MCUSR] & MCUSR_WDRF) != 0) value |= WDTCSR_WDE;
+            if (_alwaysOn) value = (byte)((value | WDTCSR_WDE) & ~WDTCSR_WDIE);
 
             _enabledValue = (value & WDTCSR_WDE) != 0 || (value & WDTCSR_WDIE) != 0;
             _cpu.Mmio.Data[config.WDTCSR] = value;
