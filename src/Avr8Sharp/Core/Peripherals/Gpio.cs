@@ -398,7 +398,8 @@ public class GpioPort
 		// Not through UpdatePinRegister: the pins take their reset level, no edge reaches the peripherals
 		_lastPin = _cpu.Mmio.Data[_portConfig.PIN] = (byte)(_pinValue & _driven);
 		// The reset dropped every clock event; the levels the outside world has dated are still to come
-		if (_timedLevels is { Count: > 0 }) ScheduleTimedLevel ();
+		_timedLevelScheduled = false;
+		ScheduleTimedLevel ();
 	}
 
 	private void AssignExternalInterrupts (ExternalInterrupt?[] externalInts)
@@ -504,8 +505,8 @@ public class GpioPort
 	}
 	
 	// A host watches the port or one of its pins: the serial peripherals then move their pins bit by bit
-	internal bool HasListeners => OnGpioChange != null || _watched;
-	private bool _watched;
+	internal bool HasListeners => OnGpioChange != null || _watchers > 0;
+	private int _watchers;
 
 	/// <summary>
 	/// Hands the <paramref name="pins"/> to an alternate function: in <paramref name="direction"/> the function sets the
@@ -554,13 +555,18 @@ public class GpioPort
 	public void AddPinInputListener (byte pin, Action<bool> listener)
 	{
 		_inputListeners[pin] += listener;
-		_watched = true;
+		_watchers++;
 	}
 
 	// The same for a peripheral of the chip, which is not someone watching the port from outside
 	internal void AddPeripheralInput (byte pin, Action<bool> listener) => _inputListeners[pin] += listener;
 
-	public void RemovePinInputListener (byte pin, Action<bool> listener) => _inputListeners[pin] -= listener;
+	public void RemovePinInputListener (byte pin, Action<bool> listener)
+	{
+		var before = _inputListeners[pin];
+		_inputListeners[pin] -= listener;
+		if (!ReferenceEquals (before, _inputListeners[pin])) _watchers--;
+	}
 
 	/// <summary>
 	/// Get the state of a given pin
@@ -605,6 +611,8 @@ public class GpioPort
 	// Levels the host has dated ahead of this CPU, in the order it gave them
 	private Queue<(ulong Cycle, byte Pin, bool Value)>? _timedLevels;
 	private Action? _applyTimedLevel;
+	// One clock event at a time serves the queue, whoever asks for it
+	private bool _timedLevelScheduled;
 
 	/// <summary>
 	/// Sets the input value of a pin at a given cycle of this CPU. It is for a host that steps two chips
@@ -617,7 +625,8 @@ public class GpioPort
 	/// <param name="value">The value to set</param>
 	/// <param name="atCycle">
 	/// The cycle of this CPU at which the pin takes the value. A cycle that has passed takes effect at once.
-	/// The values of a port are applied in the order of the calls: give them in time order.
+	/// The dated values of a port are applied in the order of the calls: give them in time order. A call
+	/// without a cycle, and <see cref="ReleasePin"/>, act at once and do not wait for them.
 	/// </param>
 	public void SetPinValue (byte index, bool value, ulong atCycle)
 	{
@@ -628,25 +637,30 @@ public class GpioPort
 		_timedLevels ??= new ();
 		_applyTimedLevel ??= ApplyTimedLevel;
 		_timedLevels.Enqueue ((atCycle, index, value));
-		if (_timedLevels.Count == 1) ScheduleTimedLevel ();
+		ScheduleTimedLevel ();
 	}
 
 	private void ScheduleTimedLevel ()
 	{
-		var due = _timedLevels!.Peek ().Cycle;
+		if (_timedLevelScheduled || _timedLevels is not { Count: > 0 }) return;
+		_timedLevelScheduled = true;
+		var due = _timedLevels.Peek ().Cycle;
 		var ahead = due > _cpu.Cycles ? due - _cpu.Cycles : 0;
 		_cpu.ScheduleClockEvent (_applyTimedLevel!, (int)Math.Min (ahead, int.MaxValue));
 	}
 
 	private void ApplyTimedLevel ()
 	{
-		var (due, pin, value) = _timedLevels!.Peek ();
+		_timedLevelScheduled = false;
+		if (_timedLevels!.Count == 0) return;
+		var (due, pin, value) = _timedLevels.Peek ();
 		// Further ahead than one event reaches: wait again
 		if (due <= _cpu.Cycles) {
 			_timedLevels.Dequeue ();
+			// A listener may date more levels, or reset the chip: both end in ScheduleTimedLevel, which serves once
 			SetPinValue (pin, value);
 		}
-		if (_timedLevels.Count > 0) ScheduleTimedLevel ();
+		ScheduleTimedLevel ();
 	}
 
 	/// <summary>
@@ -713,7 +727,11 @@ public class GpioPort
 			// "Recognition of falling or rising edge interrupts ... requires the presence of an I/O clock", which
 			// "is halted in all sleep modes except Idle mode": such an edge is not seen at all
 			if (configuration != InterruptMode.LowLevel && externalConfig.EdgeNeedsIoClock &&
-			    _cpu.IsSleeping && _cpu.SleepMode != SleepMode.Idle) return;
+			    _cpu.IsSleeping && _cpu.SleepMode != SleepMode.Idle) {
+				// The pin change interrupt of the same pin needs no clock
+				TogglePinChangeInterrupt (index);
+				return;
+			}
 			var generateInterrupt = false;
 			switch (configuration) {
 				case InterruptMode.LowLevel:

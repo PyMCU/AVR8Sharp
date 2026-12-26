@@ -530,10 +530,19 @@ public class AvrTestSimulation
     {
         _runTarget = (long)Runner.Cpu.Cycles + (long)(maxMs / 1000.0 * Runner.Speed);
         if (_runTarget > 0) Runner.Cpu.SleepLimit = (ulong)_runTarget;
-        while ((long)Runner.Cpu.Cycles < _runTarget)
+        try
         {
+            while ((long)Runner.Cpu.Cycles < _runTarget)
+            {
+                if (predicate(this)) return this;
+                if (!_counting) Step(); else StepCounted();
+            }
+            // The last step can pass a whole sleep: what it made true counts
             if (predicate(this)) return this;
-            if (!_counting) Step(); else StepCounted();
+        }
+        finally
+        {
+            Runner.Cpu.SleepLimit = 0;
         }
         throw new TimeoutException(
             $"RunUntilMs: predicate was not satisfied within {maxMs} ms of simulated time " +

@@ -94,6 +94,28 @@ public unsafe partial class Cpu
 		return true;
 	}
 
+	/// <summary>
+	/// A sleep and a halt last as long as the CPU stays on the SLEEP or SPM that began them. A host that
+	/// moves the program counter, or loads another program, takes it off that instruction: the sleep or
+	/// the halt ends there, where it would otherwise never end. Looked at when a run begins and when an
+	/// interrupt is to be served, not on every instruction.
+	/// </summary>
+	[MethodImpl (MethodImplOptions.NoInlining)]
+	internal void LeaveStopIfMoved ()
+	{
+		var opcode = Pc < _flashWords ? _flash[Pc] : (ushort)0;
+		if (_sleeping && opcode != 0x9588) {
+			_sleeping = false;
+			_wakeAt = 0;
+			StartClocksAfterSleep ();
+		}
+		// SPM and SPM Z+
+		if (_haltedUntil != 0 && (opcode & 0xffef) != 0x95e8) {
+			_haltedUntil = 0;
+			_selfProgramming?.EndHalt ();
+		}
+	}
+
 	// The cycle the clock event being served was due on, ulong.MaxValue outside of one
 	private ulong _eventCycle = ulong.MaxValue;
 
@@ -116,9 +138,17 @@ public unsafe partial class Cpu
 	/// to that cycle before it runs, so that a sleep is passed without running past the target;
 	/// <see cref="ulong.MaxValue"/> lets a sleep pass to the next clock event whatever the distance,
 	/// for loops that count instructions and have no target. At 0, the default, a sleeping CPU advances
-	/// one cycle per executed instruction, which is safe for any loop.
+	/// one cycle per executed instruction, which is safe for any loop. Setting it is also how a loop says
+	/// that a run begins: a sleep ends there if the host has moved the program counter off its SLEEP.
 	/// </summary>
-	public ulong SleepLimit { get => _sleepLimit; set => _sleepLimit = value; }
+	public ulong SleepLimit
+	{
+		get => _sleepLimit;
+		set {
+			_sleepLimit = value;
+			if (_sleeping || _haltedUntil != 0) LeaveStopIfMoved ();
+		}
+	}
 	/// <summary>The mode of the current sleep, or of the last one.</summary>
 	public SleepMode SleepMode { get; private set; }
 	/// <summary>
@@ -292,6 +322,10 @@ public unsafe partial class Cpu
 			#pragma warning disable CS0618 // the obsolete process-global hook still fires, as before
 			Interrupt.OnSleep?.Invoke (modeBits);
 			#pragma warning restore CS0618
+			// The SLEEP that enters the sleep takes its own cycle and no more, so that a loop which looks at
+			// the CPU between instructions sees it asleep at once; the ones after it pass the time
+			Pc--;
+			return;
 		}
 		// The decoder adds one to Pc after this handler, which puts it back on the SLEEP
 		Pc--;
@@ -657,7 +691,11 @@ public unsafe partial class Cpu
 			}
 		}
 
-		if (_nextInterrupt < 0 || !InterruptsEnabled || _haltedUntil != 0) return;
+		if (_nextInterrupt < 0 || !InterruptsEnabled) return;
+
+		// Off the hot path: the instruction loops pay nothing for it while no request is pending
+		if (_sleeping || _haltedUntil != 0) LeaveStopIfMoved ();
+		if (_haltedUntil != 0) return;
     
 		if (_sleeping) {
 			// Asleep nothing is served. The request starts the oscillator; the SLEEP instruction ends the

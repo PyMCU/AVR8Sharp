@@ -87,6 +87,41 @@ public class ATtiny85PeripheralTests
         });
     }
 
+    [Test(Description = "Asleep in power-down, an edge on INT0 is not seen, but the pin change interrupt of the same pin (PB2) is: it is how these chips are woken by an edge")]
+    public void PinChange_WakesFromPowerDown_WithInt0SetToAnEdge()
+    {
+        var tiny = new ATtiny85Simulation();
+        tiny.WithAsm(@"
+            rjmp main
+        .org 0x04               ; PCINT0, vector 2
+            inc  r21
+            reti
+        main:
+            ldi  r16, 0x32
+            out  0x35, r16      ; MCUCR: SE, power-down, INT0 on the falling edge
+            ldi  r16, 0x04
+            out  0x15, r16      ; PCMSK: PCINT2
+            ldi  r16, 0x20
+            out  0x3B, r16      ; GIMSK: PCIE
+            sei
+        loop:
+            sleep
+            rjmp loop
+        ");
+        tiny.PortB.SetPinValue(2, true);
+        tiny.RunCycles(200);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
+
+        tiny.PortB.SetPinValue(2, false);
+        tiny.RunCycles(200);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Data[21], Is.EqualTo(1), "woken by the pin change");
+            Assert.That(tiny.Data[0x5A] & 0x40, Is.Zero, "INTF0: the edge itself was not seen");
+        });
+    }
+
     // Three-wire mode clocked from USCK: the host shifts a byte in while the chip sleeps
     [TestCase(0x20, true, TestName = "The USI counter overflow wakes the chip from idle")]
     [TestCase(0x28, false, TestName = "The USI counter overflow does not wake the chip from ADC noise reduction")]

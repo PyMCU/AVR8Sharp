@@ -127,6 +127,64 @@ recv:   LDS r16, 0xc0
 		Assert.That (seen, Is.EqualTo (new[] { (1000UL, true), (1100UL, false), (1200UL, true), (1201UL, false) }));
 	}
 
+	[Test (Description = "A listener that dates a level of its own while a dated level is applied (a delayed wire between two pins) gets one event, not two")]
+	public void ListenerThatDatesALevelItself ()
+	{
+		var cpu = new AvrCpu (new ushort[0x100], 512);
+		var port = new GpioPort (cpu, GpioPort.PortDConfig);
+		port.AddPinInputListener (2, level => port.SetPinValue (3, level, cpu.EventCycle + 50));
+		port.SetPinValue (2, true, 100);
+		port.SetPinValue (2, false, 300);
+
+		var pin3 = new List<(ulong Cycle, bool Level)> ();
+		port.AddPinInputListener (3, level => pin3.Add ((cpu.EventCycle, level)));
+		for (var i = 0; i < 1000; i++) {
+			cpu.Cycles++;
+			cpu.Tick ();
+		}
+
+		// The second copy follows the level queued before it, a cycle after it
+		Assert.That (pin3, Is.EqualTo (new[] { (301UL, true), (350UL, false) }));
+	}
+
+	[Test (Description = "A listener that resets the chip while dated levels are queued leaves one event serving them")]
+	public void ListenerThatResetsTheChip ()
+	{
+		var cpu = new AvrCpu (new ushort[0x100], 512);
+		var port = new GpioPort (cpu, GpioPort.PortDConfig);
+		var resets = 0;
+		port.AddPinInputListener (2, level => {
+			if (level && resets++ == 0) cpu.Reset ();
+		});
+		port.SetPinValue (2, true, 100);
+		port.SetPinValue (3, true, 200);
+		port.SetPinValue (4, true, 300);
+
+		for (var i = 0; i < 1000; i++) {
+			cpu.Cycles++;
+			cpu.Tick ();
+		}
+
+		Assert.That (cpu.Mmio.Data[0x29] & 0x1c, Is.EqualTo (0x1c), "PIND2, 3 and 4 took their levels");
+	}
+
+	[Test (Description = "A pin listener counts as watching the port until it is removed")]
+	public void PinListenerWatchesThePortUntilRemoved ()
+	{
+		var cpu = new AvrCpu (new ushort[0x100], 512);
+		var port = new GpioPort (cpu, GpioPort.PortDConfig);
+		Action<bool> listener = _ => { };
+		Assert.That (port.HasListeners, Is.False);
+
+		port.AddPinInputListener (1, listener);
+		Assert.That (port.HasListeners, Is.True);
+
+		port.RemovePinInputListener (1, _ => { });   // not one that was added
+		Assert.That (port.HasListeners, Is.True);
+		port.RemovePinInputListener (1, listener);
+		Assert.That (port.HasListeners, Is.False);
+	}
+
 	[Test (Description = "A reset of the chip does not lose the levels the outside world has dated")]
 	public void DatedLevelsSurviveAReset ()
 	{

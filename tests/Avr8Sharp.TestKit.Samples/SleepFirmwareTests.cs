@@ -99,6 +99,22 @@ public class SleepFirmwareTests
         });
     }
 
+    [Test(Description = "A timed run whose condition comes true as the chip falls asleep returns, and leaves the CPU's sleep limit as it found it")]
+    public void RunUntilMs_ReturnsWhenTheSleepItselfSatisfiesIt()
+    {
+        var uno = new ArduinoUnoSimulation();
+        uno.WithHex(SleepPowerDown);
+
+        uno.RunUntilMs(s => s.Cpu.IsSleeping, maxMs: 100);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(uno.Cpu.IsSleeping, Is.True);
+            Assert.That(uno.Cpu.SleepLimit, Is.Zero);
+            Assert.That(uno.Cpu.Cycles, Is.LessThan(16_000UL), "at the SLEEP, not at the end of the 100 ms");
+        });
+    }
+
     [Test(Description = "Runs that count instructions pass a sleep too: a second asleep costs a handful of them, not sixteen million")]
     public void SleepMode_PowerDown_InstructionBudgetedRunsPassTheSleep()
     {

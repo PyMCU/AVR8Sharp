@@ -215,6 +215,34 @@ public class SelfProgramming
 		});
 	}
 
+	[Test (Description = "A host that moves the program counter off a halted SPM ends the halt: the page operation is over and interrupts are served again")]
+	public void Moving_The_Program_Counter_Ends_The_Halt ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_cpu.SetProgramWord (0x3800, 0x1234);
+		Load (0x7e00, @"
+			ldi r30, 0x00
+			ldi r31, 0x70
+			ldi r16, 0x03
+			out 0x37, r16
+			spm
+			break
+		");
+		_cpu.Pc = 0x3f00;
+		var decoder = new NativeLutDecoder ();
+		decoder.RunUntil (_cpu, 1000);
+		Assert.That (_cpu._haltedUntil, Is.Not.Zero, "halted in the erase");
+
+		_cpu.Pc = 0x100;   // erased flash: a slide of instructions that do nothing
+		decoder.RunUntil (_cpu, 1100);
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu._haltedUntil, Is.Zero);
+			Assert.That (_cpu.ProgramMemory[0x3800], Is.EqualTo (0xffff), "the operation was completed");
+			Assert.That (_cpu.Mmio.Data[0x57] & 0x01, Is.Zero, "SPMEN is clear");
+		});
+	}
+
 	[Test (Description = "BLBSET with SPM programs the lock bits cleared in R0; BLB11 programmed blocks writes to the boot section")]
 	public void Boot_Lock_Bits_Are_Set_By_Spm_And_Protect_The_Boot_Section ()
 	{

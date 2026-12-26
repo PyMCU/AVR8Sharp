@@ -503,6 +503,9 @@ public class SelfProgrammingPeripheral
         _cpu.ScheduleClockEvent(_completeAction, duration);
     }
 
+    // The host took the CPU off the SPM it was halted on: the operation ends now
+    internal void EndHalt() => Complete();
+
     private void Complete()
     {
         if (!_busy) return;

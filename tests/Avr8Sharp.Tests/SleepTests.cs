@@ -367,6 +367,64 @@ loop:   SLEEP
 		Assert.That (cpu.Mmio.Data[R21], Is.GreaterThan (1));
 	}
 
+	// Sleeps in power-down; further on, a loop that counts in r22 with the HostInterrupt enabled
+	const string SleepThenLoop = @"
+        RJMP main
+.org 0x20
+        INC r21
+        RETI
+main:   LDI r16, 0x01
+        STS 0x6e, r16
+        SEI
+        SLEEP
+        RJMP main
+count:  INC r22
+        RJMP count
+";
+
+	[TestCase (false, TestName = "A host that moves the program counter off the SLEEP ends the sleep (one instruction at a time)")]
+	[TestCase (true, TestName = "A host that moves the program counter off the SLEEP ends the sleep (RunUntil)")]
+	public void MovingTheProgramCounterEndsTheSleep (bool runUntil)
+	{
+		var cpu = Build (SleepThenLoop, SE | SM_POWER_DOWN);
+		var clock = cpu.CreateClockGate (ClockKind.Io);
+		var decoder = new NativeLutDecoder ();
+		Step (cpu, 20, decoder);
+		Assert.That (cpu.IsSleeping && !clock.Running, Is.True);
+
+		cpu.Pc = 0x18;   // count
+		var before = cpu.Cycles;
+		if (runUntil) decoder.RunUntil (cpu, before + 300);
+		else Step (cpu, 100, decoder);
+		cpu.SetInterruptFlag (HostInterrupt);
+		Step (cpu, 4, decoder);
+
+		Assert.Multiple (() => {
+			Assert.That (cpu.IsSleeping, Is.False);
+			Assert.That (clock.Running, Is.True, "the clocks are back");
+			Assert.That (cpu.Mmio.Data[22], Is.GreaterThan (30), "the code at the new address runs");
+			Assert.That (cpu.Mmio.Data[R21], Is.EqualTo (1), "and takes interrupts");
+		});
+	}
+
+	[Test (Description = "A loop that sets SleepLimit, as the TestKit's do, ends a sleep the program counter was moved off before it runs")]
+	public void SettingSleepLimitEndsASleepTheProgramCounterLeft ()
+	{
+		var cpu = Build (SleepThenLoop, SE | SM_POWER_DOWN);
+		var clock = cpu.CreateClockGate (ClockKind.Io);
+		Step (cpu, 20);
+		cpu.SleepLimit = ulong.MaxValue;
+		Assert.That (cpu.IsSleeping, Is.True, "still on its SLEEP");
+
+		cpu.Pc = 0x18;   // count
+		cpu.SleepLimit = ulong.MaxValue;
+
+		Assert.Multiple (() => {
+			Assert.That (cpu.IsSleeping, Is.False);
+			Assert.That (clock.Running, Is.True);
+		});
+	}
+
 	// ── How the run loops pass a sleep ────────────────────────────────────────
 
 	[Test (Description = "A sleeping CPU passes time up to SleepLimit or its next clock event, whichever comes first")]

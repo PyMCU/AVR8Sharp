@@ -78,6 +78,8 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
         var executed = 0L;
         if (cpu.Cycles >= targetCycles) return 0;
         cpu._sleepLimit = targetCycles;
+        // This loop calls Tick only for events and interrupts, and a sleeping CPU may have neither
+        if (cpu.IsSleeping || cpu._haltedUntil != 0) cpu.LeaveStopIfMoved();
         // After the wrap below pc is always < len; it can only leave flash through Tick or the caller.
         if (pc >= len) throw new IndexOutOfRangeException();
         while (true)
