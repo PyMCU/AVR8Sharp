@@ -694,6 +694,26 @@ public class TimerAttinyFidelity : AvrTestBase
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low), "the new value took over at OCR1C");
     }
 
+    [Test(Description = "With OCR1C = $00 the counter is at OCR1C after every clock: \"The value is latched into OCR1A or OCR1B when the Timer/Counter reaches OCR1C\"")]
+    public void PwmOcrWriteIsLatchedWithOcr1cZero()
+    {
+        Cpu.WriteData(DDRB, 1 << 1);
+        Cpu.WriteData(OCR1C, 0);
+        Cpu.WriteData(OCR1A, 0);
+        Cpu.WriteData(TCCR1, PWM1A | COM1A1 | 1);
+        Start(1);
+        RunPinsTo(1 + 10);
+        // OCR1A = $00 holds OC1A low with COM1A = 10 (Table 12-2)
+        Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low), "OCR1A = $00");
+        Cpu.WriteData(OCR1A, 1);
+        // Two cycles to reach the counter, latched on the next clock and used from the one after: OC1A set at $00,
+        // and the counter never counts to 1
+        RunPinsTo(1 + 10 + 3);
+        Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low), "not yet latched");
+        RunPinsTo(1 + 10 + 4);
+        Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High), "OCR1A = 1, latched");
+    }
+
     [Test(Description = "An OCR1A write still waiting for OCR1C takes effect when PWM1A is cleared")]
     public void PendingOcrTakesEffectWhenLeavingPwm()
     {

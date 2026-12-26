@@ -878,6 +878,9 @@ public class AttinyTimer1Peripheral
             _wrapFrom = wrapAt;
             _wrapUnit = unit;
             Wrap(unit, wrapAt == 0xff);
+            // With OCR1C = $00 the counter reaches OCR1C by going back to $00, on every clock: the new value counts
+            // from the next one, as it does from the clock after TOP otherwise
+            if (top == 0) Latch();
 
             // Two whole periods from BOTTOM change nothing: skip pairs, but walk the last two
             var periods = clocks / period;
@@ -898,11 +901,13 @@ public class AttinyTimer1Peripheral
         if (from < _ocrB && _ocrB <= to) Match(false, unit + (ulong)(_ocrB - from) * _clockUnits);
 
         // "The value is latched into OCR1A or OCR1B when the Timer/Counter reaches OCR1C"
-        if (from < top && top <= to)
-        {
-            if (PwmA) _ocrA = _ocrANext;
-            if (PwmB) _ocrB = _ocrBNext;
-        }
+        if (from < top && top <= to) Latch();
+    }
+
+    private void Latch()
+    {
+        if (PwmA) _ocrA = _ocrANext;
+        if (PwmB) _ocrB = _ocrBNext;
     }
 
     /// <summary>The clock on which the counter goes back to BOTTOM.</summary>
