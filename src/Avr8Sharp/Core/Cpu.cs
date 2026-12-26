@@ -243,9 +243,10 @@ public unsafe partial class Cpu
 	/// <summary>
 	/// Lowest data address the stack may occupy (a chip's RAMSTART). A PUSH/CALL that
 	/// would write below it has overflowed the stack into the I/O/register space and
-	/// throws <see cref="AvrStackOverflowException"/>. Default 0 disables the check (no
-	/// address is below 0), so raw cores and unit tests that park SP low are unaffected;
-	/// a board/simulation sets it to the chip's SRAM start to catch overflow.
+	/// throws <see cref="AvrStackOverflowException"/>. With the default, 0, no address is
+	/// below the limit, so raw cores and unit tests that park SP low are unaffected (a call
+	/// or an interrupt entry whose return address would not fit above address 0 still
+	/// throws); a board/simulation sets it to the chip's SRAM start to catch overflow.
 	/// </summary>
 	public int StackLowLimit { get; set; } = 0;
 

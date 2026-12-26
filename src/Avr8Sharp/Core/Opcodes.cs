@@ -157,7 +157,7 @@ public static unsafe class Opcodes
         var R = cpu.ReadData((ushort)((A >> 3) + 32));
         var mask = (byte)(1 << b);
         // 2 cycles on the classic AVR core (AVRe/AVRe+), like its sibling SBI: read in the first, written in the
-        // second. The single-cycle timing belongs to the reduced core (AVRrc) and AVRxt.
+        // second. The single-cycle timing belongs to the cores no preset has (AVRxm, AVRxt, AVRrc).
         cpu.Cycles++;
         cpu.WriteBit((ushort)((A >> 3) + 32), (byte)(R & ~mask), mask);
     }
@@ -1039,7 +1039,7 @@ public static unsafe class Opcodes
     }
 
     /// <summary>
-    /// ELPM needs RAMPZ, which only parts with more than 64 KB of flash have (DS40002198, 2.2
+    /// ELPM needs RAMPZ, which only parts with more than 64 KB of flash have (DS40002198, 2.1
     /// and Appendix A).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1078,10 +1078,13 @@ public static unsafe class Opcodes
     private static int ShiftFlags(int old, int R, int c) =>
         (old & 0x20) | (R == 0 ? 1 : 0) << 1 | R >> 7 << 2 | (R >> 7 ^ c) << 3 | c << 4 | c;
 
-    // The second word of an instruction is read as _flash[(Pc + 1) & (uint)((int)(Pc + 1 - _flashWords) >> 31)]: the
-    // word after the last one is word 0 ("the Program Counter (PC) is 14 bits wide, thus addressing the 16K program
-    // memory locations"). The index is wrapped without a branch on purpose: SwitchDecoder inlines every handler into
-    // one method, and a conditional at these five places made it 17 % slower on every instruction.
+    // In the handlers of LDS, STS, JMP and CALL the second word is read as
+    // _flash[(Pc + 1) & (uint)((int)(Pc + 1 - _flashWords) >> 31)]: the word after the last one is word 0 ("the
+    // Program Counter (PC) is 14 bits wide, thus addressing the 16K program memory locations"). The index is wrapped
+    // without a branch on purpose: SwitchDecoder inlines every handler into one method, and a conditional at these
+    // five places made it 17 % slower on every instruction.
+
+    // Whether the opcode has a second word, for the skips (CPSE, SBRC, SBRS, SBIC, SBIS)
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsTwoWordInstruction(ushort opcode)
     {
