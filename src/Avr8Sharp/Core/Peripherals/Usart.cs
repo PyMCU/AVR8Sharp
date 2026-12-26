@@ -589,7 +589,7 @@ public class UsartPeripheral
             if (_rxdPort == null)
             {
                 _rxdPort = _cpu.GpioByPort.GetValueOrDefault(_config.RxdPort);
-                _rxdPort?.AddPinInputListener(_config.RxdPin, _rxdEdgeAction);
+                _rxdPort?.AddPeripheralInput(_config.RxdPin, _rxdEdgeAction);
             }
             if (_rxdPort != null)
             {

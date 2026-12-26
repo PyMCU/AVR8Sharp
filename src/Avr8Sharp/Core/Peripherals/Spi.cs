@@ -247,8 +247,8 @@ public class SpiPeripheral
 		if (_port == null) {
 			_port = _cpu.GpioByPort.GetValueOrDefault (_config.Port);
 			if (_port == null) return;
-			_port.AddPinInputListener (_config.SsPin, _ssEdgeAction);
-			_port.AddPinInputListener (_config.SckPin, _sckEdgeAction);
+			_port.AddPeripheralInput (_config.SsPin, _ssEdgeAction);
+			_port.AddPeripheralInput (_config.SckPin, _sckEdgeAction);
 		}
 		var ss = (byte)(1 << _config.SsPin);
 		var sck = (byte)(1 << _config.SckPin);

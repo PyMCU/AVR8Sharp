@@ -74,6 +74,18 @@ public unsafe partial class Cpu
 	public event Action<byte>? OnSleep;
 	/// <summary>Where this chip keeps SE and the sleep mode bits. Boards for the ATtinies set it.</summary>
 	public SleepConfig SleepConfig { get; set; } = SleepConfig.Smcr;
+	// The cycle the clock event being served was due on, ulong.MaxValue outside of one
+	private ulong _eventCycle = ulong.MaxValue;
+
+	/// <summary>
+	/// The cycle on which what is happening now happens. In the callback of a clock event, and in what it
+	/// calls (a pin listener, a flag notification), that is the cycle the event was due on: the cycle
+	/// counter may be past it by up to an instruction, because events are served between instructions.
+	/// Anywhere else it is <see cref="Cycles"/>. A host that measures or forwards pin edges dates them
+	/// with this.
+	/// </summary>
+	public ulong EventCycle => _eventCycle != ulong.MaxValue ? _eventCycle : Cycles;
+
 	/// <summary>
 	/// True from a SLEEP instruction until the CPU runs again: an enabled interrupt starts the wake-up,
 	/// which lasts the start-up time of the mode, and a reset ends the sleep at once.
@@ -647,12 +659,14 @@ public unsafe partial class Cpu
 		while (_clockEventCount > 0 && _clockEvents[_clockHead].Cycles <= Cycles)
 		{
 			var callback = _clockEvents[_clockHead].Callback;
+			_eventCycle = _clockEvents[_clockHead].Cycles;
 			_clockEvents[_clockHead] = default;
 			_clockHead = (_clockHead + 1) & (_clockEvents.Length - 1);
 			_clockEventCount--;
 			callback();
 		}
 
+		_eventCycle = ulong.MaxValue;
 		_nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
 	}
 }

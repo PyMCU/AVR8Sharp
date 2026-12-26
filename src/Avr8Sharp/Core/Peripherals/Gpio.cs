@@ -397,6 +397,8 @@ public class GpioPort
 		WriteGpio (0, 0);
 		// Not through UpdatePinRegister: the pins take their reset level, no edge reaches the peripherals
 		_lastPin = _cpu.Mmio.Data[_portConfig.PIN] = (byte)(_pinValue & _driven);
+		// The reset dropped every clock event; the levels the outside world has dated are still to come
+		if (_timedLevels is { Count: > 0 }) ScheduleTimedLevel ();
 	}
 
 	private void AssignExternalInterrupts (ExternalInterrupt?[] externalInts)
@@ -501,7 +503,9 @@ public class GpioPort
 		UpdatePinRegister (ddrMask);
 	}
 	
-	internal bool HasListeners => OnGpioChange != null;
+	// A host watches the port or one of its pins: the serial peripherals then move their pins bit by bit
+	internal bool HasListeners => OnGpioChange != null || _watched;
+	private bool _watched;
 
 	/// <summary>
 	/// Hands the <paramref name="pins"/> to an alternate function: in <paramref name="direction"/> the function sets the
@@ -547,7 +551,14 @@ public class GpioPort
 	/// Calls <paramref name="listener"/> with the level <paramref name="pin"/> reads as an input
 	/// (its PINx bit) each time that level changes, whatever the cause.
 	/// </summary>
-	public void AddPinInputListener (byte pin, Action<bool> listener) => _inputListeners[pin] += listener;
+	public void AddPinInputListener (byte pin, Action<bool> listener)
+	{
+		_inputListeners[pin] += listener;
+		_watched = true;
+	}
+
+	// The same for a peripheral of the chip, which is not someone watching the port from outside
+	internal void AddPeripheralInput (byte pin, Action<bool> listener) => _inputListeners[pin] += listener;
 
 	public void RemovePinInputListener (byte pin, Action<bool> listener) => _inputListeners[pin] -= listener;
 
@@ -589,6 +600,53 @@ public class GpioPort
 		}
 		_driven |= bitMask;
 		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR]);
+	}
+
+	// Levels the host has dated ahead of this CPU, in the order it gave them
+	private Queue<(ulong Cycle, byte Pin, bool Value)>? _timedLevels;
+	private Action? _applyTimedLevel;
+
+	/// <summary>
+	/// Sets the input value of a pin at a given cycle of this CPU. It is for a host that steps two chips
+	/// in slices and wires a pin of one to a pin of the other: the first chip's listener dates each edge with
+	/// <see cref="Cpu.EventCycle"/>, and the second chip, run over the same span afterwards, sees each edge
+	/// on its own cycle instead of all of them at the start of its slice, which garbles a serial line as
+	/// soon as a slice is longer than a fraction of a bit.
+	/// </summary>
+	/// <param name="index">Pin index to set from 0 to 7</param>
+	/// <param name="value">The value to set</param>
+	/// <param name="atCycle">
+	/// The cycle of this CPU at which the pin takes the value. A cycle that has passed takes effect at once.
+	/// The values of a port are applied in the order of the calls: give them in time order.
+	/// </param>
+	public void SetPinValue (byte index, bool value, ulong atCycle)
+	{
+		if (atCycle <= _cpu.Cycles && _timedLevels is not { Count: > 0 }) {
+			SetPinValue (index, value);
+			return;
+		}
+		_timedLevels ??= new ();
+		_applyTimedLevel ??= ApplyTimedLevel;
+		_timedLevels.Enqueue ((atCycle, index, value));
+		if (_timedLevels.Count == 1) ScheduleTimedLevel ();
+	}
+
+	private void ScheduleTimedLevel ()
+	{
+		var due = _timedLevels!.Peek ().Cycle;
+		var ahead = due > _cpu.Cycles ? due - _cpu.Cycles : 0;
+		_cpu.ScheduleClockEvent (_applyTimedLevel!, (int)Math.Min (ahead, int.MaxValue));
+	}
+
+	private void ApplyTimedLevel ()
+	{
+		var (due, pin, value) = _timedLevels!.Peek ();
+		// Further ahead than one event reaches: wait again
+		if (due <= _cpu.Cycles) {
+			_timedLevels.Dequeue ();
+			SetPinValue (pin, value);
+		}
+		if (_timedLevels.Count > 0) ScheduleTimedLevel ();
 	}
 
 	/// <summary>

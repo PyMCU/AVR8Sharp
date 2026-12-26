@@ -119,8 +119,8 @@ public class UsiPeripheral
             constant: true
         );
 
-        port.AddPinInputListener(config.ClockPin, ClockPinChanged);
-        port.AddPinInputListener(config.DataInputPin, DataPinChanged);
+        port.AddPeripheralInput(config.ClockPin, ClockPinChanged);
+        port.AddPeripheralInput(config.DataInputPin, DataPinChanged);
 
         _cpu.Mmio.RegisterWrite(config.USICR, DelegateWriteHookUsicr);
         _cpu.Mmio.RegisterWrite(config.USISR, DelegateWriteHookUsisr);
