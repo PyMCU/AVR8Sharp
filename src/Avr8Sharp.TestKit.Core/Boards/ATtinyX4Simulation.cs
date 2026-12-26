@@ -39,6 +39,8 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
     {
         // Table 10-4: PA5 "PVOV = three-wire • DO + not three-wire • OC1B", PA6 "PVOV = not (USIWM1 • DDA6) • OC1A"
         AlternateWins = 0x60,
+        // USICR 0x2D: SCL on PA4, SDA on PA6 (Tables 10-4 and 10-5, "USISIE +")
+        Usicr = 0x2D, UsiPins = 0x50,
     };
     // Port B — PIN 0x36, DDR 0x37, PORT 0x38 (PB3 is RESET by default); PCINT8-11 in PCMSK1 (0x40),
     // PCIE1 bit 5, vector 3 (iotnx4.h:177-193, 242, 378-381, 405)

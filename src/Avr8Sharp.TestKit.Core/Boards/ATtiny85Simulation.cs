@@ -51,7 +51,11 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
             pinChangeInterrupt: 2, mask: 0x3F, offset: 0),
         externalInterrupts: [null, null, Tiny85Int0],
         pullUpDisable: 1 << 6,
-        digitalInputDisable: 0x34, digitalInputDisableMask: 0x3F);
+        digitalInputDisable: 0x34, digitalInputDisableMask: 0x3F)
+    {
+        // USICR 0x2D: SDA on PB0, SCL on PB2 (Table 10-5, "+ USISIE")
+        Usicr = 0x2D, UsiPins = 0x05,
+    };
 
     // ── ATtiny85 Timer 0 config ───────────────────────────────────────────────
     // 8-bit, registers at 0x48–0x53 area; one word per vector, so the vector number is the word address.

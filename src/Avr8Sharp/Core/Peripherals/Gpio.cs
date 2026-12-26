@@ -420,6 +420,15 @@ public class GpioPort
 				return false;
 			});
 		}
+		// USISIE keeps the USI's pins ("+ USISIE" in DIEOE and DIEOV); chained before the USI's own hook, so it takes
+		// the bit from the value written
+		if (portConfig.UsiPins != 0) {
+			cpu.Mmio.RegisterWrite (portConfig.Usicr, (value, _, _, _) => {
+				_usiStartEnabled = (value & 0x80) != 0;
+				UpdatePinRegister (_cpu.Mmio.Data[portConfig.DDR], Written);
+				return false;
+			});
+		}
 
 		cpu.Mmio.RegisterWrite(portConfig.PIN, (value, _, _, mask) =>
 		{
@@ -1153,18 +1162,24 @@ public class GpioPort
 		}
 	}
 
-	// A DIDR bit disables the digital input unless the pin change interrupt of the pin is enabled (DIEOE/DIEOV)
+	// A DIDR bit disables the digital input unless another term of the pin's row keeps it. ATmega328P Table 14-8, PC0:
+	// "DIEOE = PCINT8 • PCIE1 + ADC0D", "DIEOV = PCINT8 • PCIE1"; DIDR0: "The corresponding PIN Register bit will always
+	// read as zero when this bit is set". The override row gives the pad's logic and wins; the register description words
+	// the common case. The ATtiny24/44/84's rows have the same form ("DIEOV = USISIE + (PCINT4 • PCIE0)", "PCINT10 •
+	// PCIE1 + INT0"). The ATtiny25/45/85's and the ATtiny13A's print DIEOV as "ADC1D", "AIN0D" and so on, without the bar
+	// they need (as printed, setting the DIDR bit would turn the input on): read in the same form, the terms of DIEOE but
+	// the DIDR one, which are the terms KeptInputs gives.
 	private int DisabledInputs ()
 	{
 		// Most ports have no DIDR, and every write of a pin comes through here
 		if (_didrMask == 0) return 0;
 		var disabled = (_cpu.Mmio.Data[_portConfig.DIDR] & _didrMask) << _portConfig.DIDRShift;
-		var pinChange = _portConfig.PinChange;
-		if (disabled != 0 && pinChange != null && (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) != 0) {
-			disabled &= ~((_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask);
-		}
+		if (disabled != 0) disabled &= ~KeptInputs ();
 		return disabled;
 	}
+
+	// USISIE as last written, for the USI's pins
+	private bool _usiStartEnabled;
 
 	// "The signal denoted SLEEP in the figure, is set by the MCU Sleep Controller in Power-down mode, Power-save mode,
 	// and Standby mode ... SLEEP is overridden for port pins enabled as external interrupt pins" (Digital Input Enable
@@ -1278,7 +1293,7 @@ public class GpioPort
 	/// </summary>
 	private int KeptInputs ()
 	{
-		var kept = 0;
+		var kept = _usiStartEnabled ? _portConfig.UsiPins : 0;
 		var pinChange = _portConfig.PinChange;
 		if (pinChange != null && (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) != 0)
 			kept = (_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask;
@@ -1368,6 +1383,8 @@ public class GpioPort
 					if (shouldClear) _cpu.ClearInterruptByFlag(external, value);
 				}
 				gpio.CheckExternalInterrupts();
+				// An external interrupt's enable keeps its pin's input against DIDR
+				if (isMask && gpio._didrMask != 0) gpio.UpdatePinRegister (_cpu.Mmio.Data[gpio._portConfig.DDR], Written);
 			}
 			return true;
 		});
@@ -1478,6 +1495,15 @@ public class GpioPortConfig (ushort pin, ushort ddr, ushort port, PinChangeInter
 	/// them on every pin, as the other chips' tables do. A clock output always wins.
 	/// </summary>
 	public byte AlternateWins { get; init; }
+
+	/// <summary>
+	/// The USI's pins on this port, whose digital input USISIE keeps in sleep and against DIDR ("+ USISIE" in their rows:
+	/// PB0 and PB2 of the ATtiny25/45/85, PA4 and PA6 of the ATtiny24/44/84); 0 for none.
+	/// </summary>
+	public byte UsiPins { get; init; }
+
+	/// <summary>Data address of USICR, whose USISIE (bit 7) <see cref="UsiPins"/> follow.</summary>
+	public ushort Usicr { get; init; }
 }
 
 public enum PinState

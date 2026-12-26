@@ -219,6 +219,9 @@ public class SelfProgrammingPeripheral
     // pin, the pin can not be used as an I/O pin". The texts do not say DDxn and PORTxn read 0. The internal
     // oscillators (the ATtiny85's PLL runs from the RC oscillator) leave both pins free. The override tables give the
     // RESET pin PUOV 1; the ATtiny24/44/84's give its clock pins PUOV 0 (Table 10-9), the ATtiny25/45/85's no override.
+    // The RESET pin's pull-up is forced whenever the pin is RESET. The tables put it under PUOE = RSTDISBL • DWEN (and
+    // "+ DEBUGWIRE_ENABLE" on the ATtiny24/44/84), which describes the port's pull-up under debugWIRE; the reset circuit
+    // has its own, drawn always in the Reset Logic figure and stated in the text above. Not an error in the table.
     private static FusePinSet[] AttinyFusePins(int fuses, byte xtal1, byte xtal2, byte reset, byte clockOut, bool clockPinsNoPullUp)
     {
         var cksel = fuses & 0x0f;
@@ -244,6 +247,8 @@ public class SelfProgrammingPeripheral
     public static FusePinSet[] Attiny13FusePins(int fuses)
     {
         var reset = (byte)(Unprogrammed(fuses, 8) ? 0x20 : 0);
+        // Table 10-4 gives PB5 its pull-up override only with PUOE = RSTDISBL • DWEN, the port's pull-up under
+        // debugWIRE; Figure 8-1 (Reset Logic) draws the reset circuit's pull-up always, and that one is forced here
         return [new(0x38, 0, reset, 0, PullUp: reset)];
     }
 
