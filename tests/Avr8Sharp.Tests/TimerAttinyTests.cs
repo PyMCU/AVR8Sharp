@@ -128,10 +128,11 @@ public class TimerAttiny : AvrTestBase
     public void CtcClearIsNotAnOverflow()
     {
         Cpu.WriteData(OCR1C, 9);
-        Cpu.WriteData(TCNT1, 9);
+        // "A software write that sets TCNT1 and OCR1C to the same value does not generate a compare match": count to it
+        Cpu.WriteData(TCNT1, 8);
         Cpu.WriteData(TCCR1, CTC1 | CS10);
         Start(1);
-        RunTo(2);
+        RunTo(3);
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
@@ -154,10 +155,11 @@ public class TimerAttiny : AvrTestBase
     public void PwmSetsTov1AtOcr1c()
     {
         Cpu.WriteData(OCR1C, 9);
-        Cpu.WriteData(TCNT1, 9);
+        // "A software write that sets TCNT1 and OCR1C to the same value does not generate a compare match": count to it
+        Cpu.WriteData(TCNT1, 8);
         Cpu.WriteData(TCCR1, PWM1A | CS10);
         Start(1);
-        RunTo(2);
+        RunTo(3);
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
@@ -223,10 +225,11 @@ public class TimerAttiny : AvrTestBase
     public void ClearTov1()
     {
         Cpu.WriteData(OCR1C, 9);
-        Cpu.WriteData(TCNT1, 9);
+        // "A software write that sets TCNT1 and OCR1C to the same value does not generate a compare match": count to it
+        Cpu.WriteData(TCNT1, 8);
         Cpu.WriteData(TCCR1, PWM1A | CS10);
         Start(1);
-        RunTo(2);
+        RunTo(3);
         Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
         Cpu.WriteData(TIFR, TOV1);
         Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
@@ -343,10 +346,11 @@ public class TimerAttiny : AvrTestBase
     {
         Cpu.WriteData(OCR1C, 9);
         Cpu.WriteData(OCR1A, 0);
-        Cpu.WriteData(TCNT1, 9);
+        // "A software write that sets TCNT1 and OCR1C to the same value does not generate a compare match": count to it
+        Cpu.WriteData(TCNT1, 8);
         Cpu.WriteData(TCCR1, CTC1 | CS10);
         Start(1);
-        RunTo(2);
+        RunTo(3);
         Cpu.Mmio.Data[TIFR] |= 1 << 1; // TOV0, owned by Timer0
         Cpu.WriteData(TIFR, TOV1);
         Assert.Multiple(() =>

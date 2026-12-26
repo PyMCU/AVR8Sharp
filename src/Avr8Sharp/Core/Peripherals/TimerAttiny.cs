@@ -149,6 +149,10 @@ public class AttinyTimer1Peripheral
     private byte _ocrANext;
     private byte _ocrBNext;
     private byte _ocrC = 0xff;
+    // No count since a TCNT1 or OCR1C write reached the counter: "A software write that sets TCNT1 and OCR1C to the same
+    // value does not generate a compare match", so a counter left at OCR1C that way is not cleared on its next clock
+    // (nor sets TOV1 in PWM mode) and runs on to 0xFF, as from above TOP
+    private bool _writtenToTop;
     private bool _updateDivider;
     private ulong _tckUnits = 1;
     private uint _clockFrequency;
@@ -504,6 +508,7 @@ public class AttinyTimer1Peripheral
             case OCR1CInput:
                 Count(false);
                 _ocrC = value;
+                _writtenToTop = true;
                 Reschedule();
                 break;
             case TCCR1Input:
@@ -549,7 +554,7 @@ public class AttinyTimer1Peripheral
     private int Forward(int t, long clocks)
     {
         var top = Top;
-        if (t > top)
+        if (t > top || t == top && _writtenToTop && clocks > 0)
         {
             var toWrap = 0xff - t;
             if (clocks <= toWrap) return t + (int)clocks;
@@ -742,6 +747,7 @@ public class AttinyTimer1Peripheral
         _tcnt = 0;
         _tcntNext = 0;
         _tcntUpdated = false;
+        _writtenToTop = false;
         _updateDivider = true;
         _ocrA = 0;
         _ocrB = 0;
@@ -806,6 +812,7 @@ public class AttinyTimer1Peripheral
             clockNow = true;
             _tcnt = _tcntNext;
             _tcntUpdated = false;
+            _writtenToTop = true;
         }
 
         if (clockNow) _beforeNowUnit = now;
@@ -865,8 +872,9 @@ public class AttinyTimer1Peripheral
         while (clocks > 0)
         {
             var t = _tcnt;
-            // Past TOP (TCNT1 written above OCR1C) the counter only wraps at 0xFF.
-            var wrapAt = t > top ? 0xff : top;
+            // Past TOP (TCNT1 written above OCR1C), or written to it, the counter only wraps at 0xFF.
+            var wrapAt = t > top || t == top && _writtenToTop ? 0xff : top;
+            _writtenToTop = false;
             var toWrap = (ulong)(wrapAt - t);
             if (clocks <= toWrap)
             {
@@ -981,7 +989,7 @@ public class AttinyTimer1Peripheral
         {
             var t = _tcnt;
             var top = Top;
-            var wrapAt = t > top ? 0xff : top;
+            var wrapAt = t > top || t == top && _writtenToTop ? 0xff : top;
             var next = EagerScheduling ? t + 1 : wrapAt + 1;
             if (_ocrA > t && _ocrA < next) next = _ocrA;
             if (_ocrB > t && _ocrB < next) next = _ocrB;

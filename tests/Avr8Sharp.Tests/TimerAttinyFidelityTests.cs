@@ -702,15 +702,17 @@ public class TimerAttinyFidelity : AvrTestBase
         Cpu.WriteData(OCR1A, 0);
         Cpu.WriteData(TCCR1, PWM1A | COM1A1 | 1);
         Start(1);
-        RunPinsTo(1 + 10);
+        // OCR1C written to the count of the stopped counter, $00, is no compare match: the counter first runs on to
+        // 0xFF and wraps there, and from then on is at OCR1C after every clock
+        RunPinsTo(1 + 300);
         // OCR1A = $00 holds OC1A low with COM1A = 10 (Table 12-2)
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low), "OCR1A = $00");
         Cpu.WriteData(OCR1A, 1);
         // Two cycles to reach the counter, latched on the next clock and used from the one after: OC1A set at $00,
         // and the counter never counts to 1
-        RunPinsTo(1 + 10 + 3);
+        RunPinsTo(1 + 300 + 3);
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low), "not yet latched");
-        RunPinsTo(1 + 10 + 4);
+        RunPinsTo(1 + 300 + 4);
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High), "OCR1A = 1, latched");
     }
 
