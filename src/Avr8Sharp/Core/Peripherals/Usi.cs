@@ -42,7 +42,11 @@ public class UsiPeripheral
     private readonly Cpu _cpu;
     private readonly ClockGate _clock;
 
-    /// <summary>The USI's clock, for the power reduction register (PRUSI). The start detector needs no clock and works in every sleep mode.</summary>
+    /// <summary>
+    /// The USI's clock, for the power reduction register (PRUSI). The start detector needs no clock and works in every sleep
+    /// mode, but PRUSI shuts it down with the rest of the USI: "Writing a logic one to this bit shuts down the USI", and
+    /// "The current state of the peripheral is frozen" (Power Reduction Register), so no start condition sets USISIF then.
+    /// </summary>
     public ClockGate ClockGate => _clock;
     private readonly UsiConfig _config;
     private readonly GpioPort _port;

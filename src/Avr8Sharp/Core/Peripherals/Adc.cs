@@ -591,6 +591,11 @@ public class AdcPeripheral
             });
         }
 
+        // "ADCL and ADCH - The ADC Data Register": every bit R, for both ADLAR settings. A write stores nothing and leaves
+        // the lock of the pair where it is
+        _cpu.Mmio.RegisterWrite(config.ADCL, (_, _, _, _) => true);
+        _cpu.Mmio.RegisterWrite(config.ADCH, (_, _, _, _) => true);
+
         // A read of a shut down ADC moves nothing: the lock stays where it is
         _cpu.Mmio.RegisterRead(config.ADCL, _ => {
             if (!_clock.PowerReduced) _dataLocked = true;
