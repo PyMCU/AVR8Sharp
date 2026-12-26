@@ -668,6 +668,12 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   `MmioController.SetImplementedBits`, `ReservedBits`, `AvrBuilder.WithReservedBits`.
 - **The start-up time after a wake-up ignored CLKPR.** The tables count cycles of the clock
   source: with the clock divided by 8, the 16K CK of a crystal last 2,048 CPU cycles.
+- **RESET, XTAL1 and XTAL2 were ordinary port pins.** "If PB7 is used as a clock pin, DDB7,
+  PORTB7 and PINB7 will all read 0", and the same for PB6 and, with RSTDISBL unprogrammed, PC6:
+  the fuses now take these pins from the ports of the ATmega328P, and on the ATtinies the RESET
+  and clock pins are not driven and read 0 in PINx. A programmed CKOUT fuse takes the clock
+  output pin "regardless of the PORTB0 and DDB0 settings". Changing a fuse from the host gives
+  the pins back.
 - **BODS was an ordinary bit.** It is set only by its timed sequence and "is automatically
   cleared after three clock cycles".
 - **Timer/Counter1 of the ATtiny85 acted on a write at once.** Its registers, TCNT1 and its

@@ -9,7 +9,7 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 
 | Peripheral | Status | Modelled | Not modelled |
 |---|---|---|---|
-| GPIO (I/O ports) | ✅ | Pin-change and external interrupts (an INTn edge sets INTFn while EIMSK masks it); PUD; DIDR; open-drain lines; input listeners; the host drives and releases input pins, at once or on a given cycle; the serial peripherals and the timer outputs take their pins over through the port; the input synchroniser in front of PINx and the pin change flags | A delay of the INTn edge flags: the datasheets give none (most are detected without a clock) |
+| GPIO (I/O ports) | ✅ | Pin-change and external interrupts (an INTn edge sets INTFn while EIMSK masks it); PUD; DIDR; open-drain lines; input listeners; the host drives and releases input pins, at once or on a given cycle; the serial peripherals and the timer outputs take their pins over through the port; the input synchroniser in front of PINx and the pin change flags; the RESET, clock and CKOUT pins the fuses take from the ports; the clamp of a masked INTn pin in the deep sleep modes | A delay of the INTn edge flags: the datasheets give none (most are detected without a clock) |
 | USART | ✅ | Asynchronous, synchronous (master and slave) and master SPI mode; a two-level receive FIFO plus the shift register; MPCM; 9-bit frames; TXD, RXD and XCK on the port, bit by bit; XCK free-running in synchronous master mode and delayed two clocks in slave mode | |
 | Timer 0/2 (8-bit) | ✅ | Normal, CTC, fast PWM, phase-correct PWM; compare outputs drive their pins; one free-running prescaler shared by the timers, GTCCR (PSRSYNC, PSRASY, TSM); Timer/Counter2 on a watch crystal (ASSR), with no compare while a write is in transfer and TCNT2 held after a wake-up | On the crystal, what the datasheet leaves open: the start-up time of the crystal ("might take as long as one second"), a write while its busy flag is set, a switch of AS2 ("might be corrupted") |
 | Timer 1/3/4/5 (16-bit) | ✅ | As above, plus input capture from the ICPn pin (Uno and Mega) or from the analog comparator (ACIC), the noise canceller (ICNCn), and ICRn as TOP | |
@@ -120,6 +120,21 @@ uno.PortD.SetPinValue(2, false);   // reported: the pin now reads 0
 A custom port gives the PUD bit and its DIDR register in `GpioPortConfig`
 (`pullUpDisable`, `digitalInputDisable`, `digitalInputDisableMask`,
 `digitalInputDisableShift`).
+
+### Pins the fuses take
+
+The RESET pin and the clock pins belong to the port only when the fuses say so. On the
+ATmega328P, PB6 and PB7 with a crystal or an external clock, and PC6 while RSTDISBL is
+unprogrammed, read 0 in DDRx, PORTx and PINx whatever the firmware writes ("If PB7 is used as
+a clock pin, DDB7, PORTB7 and PINB7 will all read 0"): an Uno reads back 0x3F from port B and
+from port C after writing 0xFF. On the ATtinies the RESET pin (PB5; PB3 on the ATtiny24/44/84)
+and the pins of a crystal or an external clock are not driven and read 0 in PINx, while DDRx
+and PORTx keep what is written, which is all their datasheets say. With the CKOUT fuse
+programmed the clock output pin (PB0 on the ATmega328P, PE7 on the ATmega2560, PB4 on the
+ATtiny85, PB2 on the ATtiny24/44/84) is an output the port does not control; the emulator
+cannot show the clock's two edges per cycle, so the pin reads low. A host that changes a fuse
+(`LowFuse`, `HighFuse`) gives the pins back or takes them at once, and a level set with
+`SetPinValue` on a taken pin, or on one the chip does not have, is not seen.
 
 ## USART
 

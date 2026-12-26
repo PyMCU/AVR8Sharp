@@ -100,6 +100,12 @@ and the other API changes are in `CHANGELOG.md`.
   In two-wire mode SDA and SCL have no pull-up: a host that plays the bus drives a released
   line high instead of releasing the pin.
   Before, the outgoing bit was written into DDRB.
+- **The fuses take the RESET and clock pins from the ports.** On the Uno preset (a crystal,
+  RSTDISBL unprogrammed) bits 7 and 6 of DDRB, PORTB and PINB and bit 6 of DDRC, PORTC and PINC
+  read 0 whatever is written; on the ATtiny presets the RESET pin (PB5, PB3 on the x4) is not
+  driven and reads 0 in PINx. A test that used one of them as an ordinary pin programs the fuse
+  that frees it, as the hardware needs. A level a host sets on a pin the chip does not have is
+  not seen.
 - **An INTn edge sets INTFn while EIMSK masks it**, so the stale-edge interrupt right after
   `attachInterrupt` now happens, as on the chip.
 - **A write to PCICR (GIMSK on the ATtinies)** runs a pin change vector whose flag was already

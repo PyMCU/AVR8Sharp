@@ -49,9 +49,10 @@ Known limitations:
 - Levels change on whole CPU clocks. What the datasheets give in nanoseconds has nothing to
   act on at that resolution: the 50 ns spike filter and the slew-rate limiter of the TWI, the
   delay on SDA in front of the USI's start detector, the set-up and hold times of the buses.
-- The fuses that act are BOOTRST, BOOTSZ, the boot lock bits, SELFPRGEN, CKDIV8, WDTON, and SUT
-  with CKSEL for the start-up time after a sleep and the time-out after a reset; the frequency
-  of the clock is the board's (`WithFrequency`), whatever CKSEL says.
+- The fuses that act are BOOTRST, BOOTSZ, the boot lock bits, SELFPRGEN, CKDIV8, WDTON, SUT
+  with CKSEL for the start-up time after a sleep and the time-out after a reset, and RSTDISBL,
+  CKSEL and CKOUT for the pins they take from the ports; the frequency of the clock is the
+  board's (`WithFrequency`), whatever CKSEL says.
 - Reserved bits read as zero: each preset declares, from the Register Summary of its
   datasheet, which bits of every I/O register exist, and a write never stores a bit that does
   not exist or passes it to a peripheral. A custom board does the same with
