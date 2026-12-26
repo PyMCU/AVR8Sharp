@@ -20,6 +20,12 @@ public class TimerPeripheral
     const int PSRASY = 1 << 1;
     const int PSRSYNC = 1 << 0;
 
+    // ASSR bits; the update busy flags are indexed by AsyncTcnt..AsyncTccrb
+    const int AS2 = 1 << 5;
+    const int EXCLK = 1 << 6;
+    private static readonly byte[] UpdateBusy = [1 << 4, 1 << 3, 1 << 2, 1 << 1, 1 << 0];
+    const int AsyncTcnt = 0, AsyncOcra = 1, AsyncOcrb = 2, AsyncTccra = 3, AsyncTccrb = 4;
+
     // The timers of each CPU that share its GTCCR
     private static readonly ConditionalWeakTable<Cpu, List<TimerPeripheral>> GtccrTimers = new();
 
@@ -172,7 +178,7 @@ public class TimerPeripheral
         ociea: DefaultTimerBits.OCIEA,
         ocieb: DefaultTimerBits.OCIEB,
         ociec: DefaultTimerBits.OCIEC
-    ) { Gtccr = 0x43, AsyncPrescaler = true };
+    ) { Gtccr = 0x43, AsyncPrescaler = true, Assr = 0xb6 };
 
     // ── ATmega2560 ──────────────────────────────────────────────────────────
     // Naming: Mega2560Timer<N>Config. Interrupt "address" values are word indices = avr-libc vector
@@ -405,12 +411,32 @@ public class TimerPeripheral
 
     private readonly int _max;
     private readonly bool _hasCaptureInterrupt;
+    // _lastCycle, _prescalerEpoch and _divider are in timer time, see Now: CPU cycles unless Timer2 runs from TOSC1
     private ulong _lastCycle = 0;
 
     // The prescaler runs free from this cycle (CPU reset or prescaler reset), whatever the clock select
     private ulong _prescalerEpoch;
     // TSM keeps the prescaler reset asserted: the timer is halted
     private bool _prescalerHeld;
+
+    // Asynchronous clocking (AS2): timer time counts CPU cycles since _timeBase times _timeScale, so a
+    // CPU cycle is CrystalFrequency units and a TOSC1 period ClockFrequency units, both exact
+    private bool _async;
+    private ulong _timeBase;
+    private ulong _timeScale = 1;
+    private ulong _prescalerTick = 1;
+    private uint _clockFrequency = 16_000_000;
+    private uint _crystalFrequency = 32_768;
+    // The temporary registers of TCNT2, OCR2A, OCR2B, TCCR2A and TCCR2B, latched on the second TOSC1 edge
+    private readonly byte[] _asyncTemp = new byte[5];
+    private readonly ClockEventHandle[] _asyncLatchEvents = new ClockEventHandle[5];
+    private readonly Action[]? _asyncLatchActions;
+    // Interrupt flags in asynchronous mode reach TIFR2 one timer clock and 3 CPU cycles late
+    private readonly ClockEventHandle[] _flagEvents = new ClockEventHandle[5];
+    private readonly Action[]? _flagActions;
+    private readonly Action? _asyncPrescalerResetAction;
+    private ClockEventHandle _asyncPrescalerResetEvent;
+    private ulong _asyncPrescalerResetEpoch;
 
     // Lazy scheduling: the count event is only scheduled for the next timer clock on which
     // something other than the counter changes (a compare match, a compare output, TOP,
@@ -452,7 +478,7 @@ public class TimerPeripheral
     private int _tcntWritten = -1;
     private bool _updateDivider = false;
     private bool _countingUp = true;
-    private int _divider = 0;
+    private ulong _divider = 0;
     private int _cachedTop;
     private GpioPort? _externalClockPort;
     private bool _externalClockRisingEdge = false;
@@ -472,6 +498,33 @@ public class TimerPeripheral
 
     /// <summary>Raised on the cycle the timer sets a TIFRn flag that was clear, whether or not its interrupt is enabled.</summary>
     public Action<TimerFlag>? FlagRaised;
+
+    /// <summary>
+    /// The CPU clock in Hz (16,000,000 by default), which converts TOSC1 periods into CPU cycles while
+    /// AS2 in ASSR clocks the timer asynchronously. The datasheet asks for more than four times
+    /// <see cref="CrystalFrequency"/>. A board whose clock is not 16 MHz sets it.
+    /// </summary>
+    public uint ClockFrequency
+    {
+        get => _clockFrequency;
+        set { _clockFrequency = value; if (_async) SwitchClock(); }
+    }
+
+    /// <summary>
+    /// The frequency in Hz on TOSC1 (32,768 by default): the watch crystal, or the external clock
+    /// with EXCLK set. Only used while AS2 in ASSR clocks the timer asynchronously.
+    /// </summary>
+    public uint CrystalFrequency
+    {
+        get => _crystalFrequency;
+        set { _crystalFrequency = value; if (_async) SwitchClock(); }
+    }
+
+    // Timer time: CPU cycles, or in asynchronous mode units of 1 / (ClockFrequency * CrystalFrequency) s
+    private ulong Now => (_cpu.Cycles - _timeBase) * _timeScale;
+
+    // CPU cycles from now to the first CPU cycle at or after timer time t
+    private int CyclesUntil(ulong t) => (int)(_timeBase + (t + _timeScale - 1) / _timeScale - _cpu.Cycles);
 
     public byte TCCRA
     {
@@ -639,29 +692,15 @@ public class TimerPeripheral
 
         cpu.Mmio.RegisterWrite(config.TCCRA, (value, _, _, _) =>
         {
-            Sync();
-            _cpu.Mmio.Data[config.TCCRA] = value;
-            UpdateWgmConfig();
-            Reschedule();
+            if (_async) return Defer(AsyncTccra, value);
+            WriteTccra(value);
             return true;
         });
 
         cpu.Mmio.RegisterWrite(config.TCCRB, (value, _, _, _) =>
         {
-            Sync();
-            _boring = 0;
-            if (_config.TCCRC == 0)
-            {
-                CheckForceCompare(value);
-                value &= ~(FOCA | FOCB) & 0xff;
-            }
-
-            _cpu.Mmio.Data[_config.TCCRB] = value;
-            TryAttachIcp();
-            _updateDivider = true;
-            _cpu.CancelClockEvent(_countEvent);
-            _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
-            UpdateWgmConfig();
+            if (_async) return Defer(AsyncTccrb, value);
+            WriteTccrb(value);
             return true;
         });
 
@@ -713,29 +752,189 @@ public class TimerPeripheral
             timers.Add(this);
         }
 
+        if (config.Assr != 0)
+        {
+            _asyncLatchActions = [() => Latch(AsyncTcnt), () => Latch(AsyncOcra), () => Latch(AsyncOcrb), () => Latch(AsyncTccra), () => Latch(AsyncTccrb)];
+            _flagActions = [() => RaiseFlag(_ovf, TimerFlag.Overflow), () => RaiseFlag(_ocfa, TimerFlag.CompareA), () => RaiseFlag(_ocfb, TimerFlag.CompareB), () => { }, () => { }];
+            _asyncPrescalerResetAction = AsyncPrescalerReset;
+            // Reading OCR2x and TCCR2x returns the temporary register, TCNT2 the counter
+            cpu.Mmio.RegisterRead(config.OCRA, ReadAsyncTemp);
+            cpu.Mmio.RegisterRead(config.OCRB, ReadAsyncTemp);
+            cpu.Mmio.RegisterRead(config.TCCRA, ReadAsyncTemp);
+            cpu.Mmio.RegisterRead(config.TCCRB, ReadAsyncTemp);
+            cpu.Mmio.RegisterWrite(config.Assr, (value, old, _, _) =>
+            {
+                // EXCLK and AS2 are writable, the update busy flags are not
+                _cpu.Mmio.Data[_config.Assr] = (byte)((value & (EXCLK | AS2)) | (old & 0x1f));
+                var async = (value & AS2) != 0;
+                if (async != _async)
+                {
+                    _async = async;
+                    SwitchClock();
+                }
+
+                return true;
+            });
+        }
+
         _prescalerEpoch = cpu.Cycles;
         cpu.OnPeripheralReset += ResetFromCpu;
         TryAttachIcp();
     }
 
-    private static void WriteGtccr(Cpu cpu, List<TimerPeripheral> timers, ushort address, byte value)
+    private void WriteTccra(byte value)
     {
-        var tsm = (value & TSM) != 0;
-        foreach (var timer in timers)
-        {
-            var reset = (value & (timer._config.AsyncPrescaler ? PSRASY : PSRSYNC)) != 0;
-            if (reset || timer._prescalerHeld) timer.ResetPrescaler(reset && tsm);
-        }
-
-        // PSRASY and PSRSYNC clear at once unless TSM keeps them
-        cpu.Mmio.Data[address] = (byte)(tsm ? value & (TSM | PSRASY | PSRSYNC) : 0);
+        Sync();
+        _cpu.Mmio.Data[_config.TCCRA] = value;
+        UpdateWgmConfig();
+        Reschedule();
     }
 
-    private void ResetPrescaler(bool hold)
+    private void WriteTccrb(byte value)
     {
         Sync();
         _boring = 0;
-        _prescalerEpoch = _cpu.Cycles;
+        if (_config.TCCRC == 0)
+        {
+            CheckForceCompare(value);
+            value &= ~(FOCA | FOCB) & 0xff;
+        }
+
+        _cpu.Mmio.Data[_config.TCCRB] = value;
+        TryAttachIcp();
+        _updateDivider = true;
+        _cpu.CancelClockEvent(_countEvent);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+        UpdateWgmConfig();
+    }
+
+    /// <summary>
+    /// A write to TCNT2, OCR2x or TCCR2x in asynchronous mode goes to its temporary register and sets
+    /// its update busy flag in ASSR; the value is latched after two positive edges on TOSC1. A second
+    /// write while the flag is set replaces the value in transfer (the chip may corrupt it instead).
+    /// </summary>
+    private bool Defer(int index, byte value)
+    {
+        _asyncTemp[index] = value;
+        if ((_cpu.Mmio.Data[_config.Assr] & UpdateBusy[index]) == 0)
+        {
+            _cpu.Mmio.Data[_config.Assr] |= UpdateBusy[index];
+            _asyncLatchEvents[index] = _cpu.ScheduleClockEvent(_asyncLatchActions![index], CyclesUntil(ToscEdge(2)));
+        }
+
+        return true;
+    }
+
+    private void Latch(int index)
+    {
+        _cpu.Mmio.Data[_config.Assr] &= (byte)~UpdateBusy[index];
+        var value = _asyncTemp[index];
+        switch (index)
+        {
+            case AsyncTcnt:
+                ApplyTcnt(value);
+                _cpu.Mmio.Data[_config.TCNT] = value;
+                break;
+            case AsyncOcra:
+                ApplyOcra(value);
+                _cpu.Mmio.Data[_config.OCRA] = value;
+                break;
+            case AsyncOcrb:
+                ApplyOcrb(value);
+                _cpu.Mmio.Data[_config.OCRB] = value;
+                break;
+            case AsyncTccra:
+                WriteTccra(value);
+                break;
+            default:
+                WriteTccrb(value);
+                break;
+        }
+    }
+
+    private byte ReadAsyncTemp(ushort addr)
+    {
+        var index = addr == _config.OCRA ? AsyncOcra : addr == _config.OCRB ? AsyncOcrb : addr == _config.TCCRA ? AsyncTccra : AsyncTccrb;
+        if ((_cpu.Mmio.Data[_config.Assr] & UpdateBusy[index]) == 0) return _cpu.Mmio.Data[addr];
+        return (byte)(index == AsyncTccrb ? _asyncTemp[index] & ~(FOCA | FOCB) : _asyncTemp[index]);
+    }
+
+    // The n-th TOSC1 rising edge after now, in timer time
+    private ulong ToscEdge(int n) => (Now / _prescalerTick + (ulong)n) * _prescalerTick;
+
+    /// <summary>
+    /// AS2 changed, or a frequency while it is set. The prescaler restarts on the new clock, and
+    /// TCNT2, OCR2x and TCCR2x keep their values: the datasheet only says they "might be corrupted".
+    /// Writes still in transfer when AS2 is cleared take effect at once.
+    /// </summary>
+    private void SwitchClock()
+    {
+        Sync();
+        _boring = 0;
+        if (!_async)
+        {
+            for (var i = 0; i < UpdateBusy.Length; i++)
+            {
+                if ((_cpu.Mmio.Data[_config.Assr] & UpdateBusy[i]) == 0) continue;
+                _cpu.CancelClockEvent(_asyncLatchEvents[i]);
+                Latch(i);
+            }
+
+            _cpu.CancelClockEvent(_asyncPrescalerResetEvent);
+        }
+
+        _timeBase = _async ? _cpu.Cycles : 0;
+        _timeScale = _async ? _crystalFrequency : 1UL;
+        _prescalerTick = _async ? _clockFrequency : 1UL;
+        _prescalerEpoch = Now;
+        _divider = 0;
+        _lastCycle = 0;
+        _updateDivider = true;
+        _cpu.CancelClockEvent(_countEvent);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+    }
+
+    private static void WriteGtccr(Cpu cpu, List<TimerPeripheral> timers, ushort address, byte value)
+    {
+        var tsm = (value & TSM) != 0;
+        var keep = 0;
+        foreach (var timer in timers)
+        {
+            var reset = (value & (timer._config.AsyncPrescaler ? PSRASY : PSRSYNC)) != 0;
+            if (timer._async && !tsm && (reset || timer._prescalerHeld))
+            {
+                // Clocked from TOSC1 the reset waits for the next TOSC1 edge, and PSRASY reads one until then
+                timer.ResetPrescalerOnToscEdge();
+                if (reset) keep = PSRASY;
+            }
+            else if (reset || timer._prescalerHeld) timer.ResetPrescaler(reset && tsm);
+        }
+
+        // PSRASY and PSRSYNC clear at once unless TSM keeps them
+        cpu.Mmio.Data[address] = (byte)(tsm ? value & (TSM | PSRASY | PSRSYNC) : keep);
+    }
+
+    private void ResetPrescalerOnToscEdge()
+    {
+        _cpu.CancelClockEvent(_asyncPrescalerResetEvent);
+        _asyncPrescalerResetEpoch = ToscEdge(1);
+        _asyncPrescalerResetEvent = _cpu.ScheduleClockEvent(_asyncPrescalerResetAction!, CyclesUntil(_asyncPrescalerResetEpoch));
+    }
+
+    private void AsyncPrescalerReset()
+    {
+        if ((_cpu.Mmio.Data[_config.Gtccr] & TSM) != 0) return;
+        ResetPrescaler(false, _asyncPrescalerResetEpoch);
+        _cpu.Mmio.Data[_config.Gtccr] &= ~PSRASY & 0xff;
+    }
+
+    private void ResetPrescaler(bool hold) => ResetPrescaler(hold, Now);
+
+    private void ResetPrescaler(bool hold, ulong epoch)
+    {
+        Sync();
+        _boring = 0;
+        _prescalerEpoch = epoch;
         _prescalerHeld = hold;
         _updateDivider = true;
         _cpu.CancelClockEvent(_countEvent);
@@ -753,9 +952,14 @@ public class TimerPeripheral
         // Reset() must not queue the event again for them
         _boring = 0;
         Reset();
+        // ASSR reads 0 again: the timer is back on the I/O clock, nothing is in transfer
+        _async = false;
+        _timeBase = 0;
+        _timeScale = 1;
+        _prescalerTick = 1;
         _prescalerEpoch = _cpu.Cycles;
-        _prescalerHeld = false;
         _comparatorCapture = false;
+        _prescalerHeld = false;
         _highByteTemp = 0;
         _compA = 0;
         _compB = 0;
@@ -857,6 +1061,13 @@ public class TimerPeripheral
 
     private bool WriteTcnt(byte value, byte _, ushort __, byte ___)
     {
+        if (_async) return Defer(AsyncTcnt, value);
+        ApplyTcnt(value);
+        return false;
+    }
+
+    private void ApplyTcnt(byte value)
+    {
         Sync();
         _boring = 0;
         _tcntNext = (ushort)((_highByteTemp << 8) | value);
@@ -869,11 +1080,16 @@ public class TimerPeripheral
         {
             TimerUpdated(_tcntNext, _tcntNext, 0);
         }
-
-        return false;
     }
     
     private bool WriteOcra(byte value, byte _, ushort __, byte ___)
+    {
+        if (_async) return Defer(AsyncOcra, value);
+        ApplyOcra(value);
+        return false;
+    }
+
+    private void ApplyOcra(byte value)
     {
         _nextOcrA = (ushort)((_highByteTemp << 8) | value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
@@ -883,11 +1099,16 @@ public class TimerPeripheral
             UpdateCachedTop();
             Reschedule();
         }
-
-        return false;
     }
     
     private bool WriteOcrb(byte value, byte _, ushort __, byte ___)
+    {
+        if (_async) return Defer(AsyncOcrb, value);
+        ApplyOcrb(value);
+        return false;
+    }
+
+    private void ApplyOcrb(byte value)
     {
         _nextOcrB = (ushort)((_highByteTemp << 8) | value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
@@ -896,8 +1117,6 @@ public class TimerPeripheral
             _ocrB = _nextOcrB;
             Reschedule();
         }
-
-        return false;
     }
     
     private bool WriteOcrc(byte value, byte _, ushort __, byte ___)
@@ -930,7 +1149,7 @@ public class TimerPeripheral
             Sync();
             _boring = 0;
             _cpu.CancelClockEvent(_countEvent);
-            _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
+            _countEvent = _cpu.ScheduleClockEvent(_countAction, CyclesUntil(_lastCycle + _divider));
         }
 
         _divider = 0;
@@ -1038,13 +1257,13 @@ public class TimerPeripheral
     public void Count(bool reschedule, bool external = false)
     {
         if (reschedule) CountEvents++;
-        var delta = _cpu.Cycles - _lastCycle;
+        var delta = Now - _lastCycle;
 
-        if (_divider != 0 && delta >= (ulong)_divider || external)
+        if (_divider != 0 && delta >= _divider || external)
         {
             var countsFromWrite = !_tcntUpdated;
-            var counterDelta = external ? 1UL : delta / (ulong)_divider;
-            _lastCycle += counterDelta * (ulong)_divider;
+            var counterDelta = external ? 1UL : delta / _divider;
+            _lastCycle += counterDelta * _divider;
             counterDelta -= (ulong)SkipBoring(counterDelta);
             int val = _tcnt;
             var clocks = (int)counterDelta;
@@ -1108,9 +1327,10 @@ public class TimerPeripheral
 
         if (_updateDivider)
         {
-            var newDivider = _prescalerHeld ? 0 : _config.Dividers?[CS] ?? 0;
+            var newDivider = _prescalerHeld ? 0 : (ulong)(_config.Dividers?[CS] ?? 0) * _prescalerTick;
             // The first count comes on the next tick of the free-running prescaler
-            _lastCycle = newDivider != 0 ? _cpu.Cycles - (_cpu.Cycles - _prescalerEpoch) % (ulong)newDivider : 0;
+            var now = Now;
+            _lastCycle = newDivider != 0 ? now - (now - _prescalerEpoch) % newDivider : 0;
             _updateDivider = false;
             _divider = newDivider;
             if (_config.ExternalClockPort != 0 && _externalClockPort == null)
@@ -1228,7 +1448,7 @@ public class TimerPeripheral
     private void Schedule(bool replace)
     {
         _boring = EagerScheduling ? 0 : BoringClocks();
-        var cycles = (int)(_lastCycle + (ulong)(_boring + 1) * (ulong)_divider - _cpu.Cycles);
+        var cycles = CyclesUntil(_lastCycle + (ulong)(_boring + 1) * _divider);
         if (replace) _cpu.CancelClockEvent(_countEvent);
         _countEvent = _cpu.ScheduleClockEvent(_countAction, cycles);
     }
@@ -1255,7 +1475,7 @@ public class TimerPeripheral
     {
         if (_boring != 0)
         {
-            _lastCycle += (ulong)SkipBoring((_cpu.Cycles - _lastCycle) / (ulong)_divider) * (ulong)_divider;
+            _lastCycle += (ulong)SkipBoring((Now - _lastCycle) / _divider) * _divider;
         }
     }
 
@@ -1306,7 +1526,7 @@ public class TimerPeripheral
             // often it comes up on a compare value, and in fast PWM whether a match comes
             // after the last wrap to BOTTOM. Only the per-clock schedule knows where counts
             // start, so periods a single CPU step can cover keep it.
-            if (val > _cachedTop || (long)_cachedTop * _divider < MaxStep) return 0;
+            if (val > _cachedTop || (ulong)_cachedTop * _divider < MaxStep * _timeScale) return 0;
             next = _cachedTop + 1;
             if (_compA != 0) next = Nearer(PinCompareValue(_ocrA, _compA), val, next);
             if (_compB != 0) next = Nearer(PinCompareValue(_ocrB, _compB), val, next);
@@ -1341,6 +1561,25 @@ public class TimerPeripheral
     }
 
     private void SetFlag(InterruptConfig flag, TimerFlag name)
+    {
+        if (_async)
+        {
+            DeferFlag(name);
+            return;
+        }
+
+        RaiseFlag(flag, name);
+    }
+
+    // "the synchronization of the interrupt flags for the asynchronous timer takes 3 processor cycles plus one timer cycle"
+    private void DeferFlag(TimerFlag name)
+    {
+        var i = (int)name;
+        if (_cpu.IsClockEventPending(_flagEvents[i])) return;
+        _flagEvents[i] = _cpu.ScheduleClockEvent(_flagActions![i], CyclesUntil(_lastCycle + _divider) + 3);
+    }
+
+    private void RaiseFlag(InterruptConfig flag, TimerFlag name)
     {
         var raised = FlagRaised;
         if (raised == null || (_cpu.Mmio.Data[flag.FlagRegister] & flag.FlagMask) != 0)
@@ -1764,6 +2003,9 @@ public class TimerConfig
     /// <summary>The timer is clocked by the Timer/Counter2 prescaler, reset by PSRASY, instead of the synchronous one reset by PSRSYNC.</summary>
     public bool AsyncPrescaler { get; init; }
 
+    /// <summary>ASSR address (EXCLK, AS2 and the update busy flags) of a timer that can be clocked from TOSC1. Optional: 0 if there is none.</summary>
+    public ushort Assr { get; init; }
+
     public TimerConfig(
         byte bits = 0,
         int[]? dividers = null,
@@ -1924,7 +2166,7 @@ public class TimerConfig
             externalClockPin: externalClockPin ?? ExternalClockPin,
             icpPort: icpPort ?? IcpPort,
             icpPin: icpPin ?? IcpPin
-        ) { Gtccr = Gtccr, AsyncPrescaler = AsyncPrescaler };
+        ) { Gtccr = Gtccr, AsyncPrescaler = AsyncPrescaler, Assr = Assr };
     }
 }
 
