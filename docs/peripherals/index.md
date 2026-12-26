@@ -108,18 +108,33 @@ uno.PortD.SetPinValue(2, false);   // reported: the pin now reads 0
 
 - `GpioPort.OpenCollector` is a mask of output pins with an open-drain driver. A high output
   releases the line, `GetPinState` reports it as an input, and PINx reads what the bus holds:
-  the host's drive, or 1 when nobody pulls it low. The USI in two-wire mode relies on this, so
-  a released SCL or SDA reads the master's level.
+  the host's drive, or 1 when nobody pulls it low. The USI in two-wire mode drives SDA and SCL
+  the same way, through a mask of its own, so a released SCL or SDA reads the master's level.
 - The PUD bit in MCUCR disables every pull-up (bit 4 on the megas, bit 6 on the ATtinies).
   PINx and `GetPinState` follow it.
 - A pin whose bit is set in DIDR0, DIDR1 or DIDR2 reads 0 and its edges reach nothing, unless
-  the pin change interrupt of that pin is enabled. The presets name the pins each register
+  another term of the pin's row in the port tables keeps its input on: its pin change
+  interrupt enabled, its external interrupt enabled, or USISIE on the USI's pins. PINx then
+  reads the pin, although the DIDR description says the bit reads zero: the row gives the
+  pad's logic. The presets name the pins each register
   covers: PC0 to PC5, PD6 and PD7 on the ATmega328P, ports F and K and PE2, PE3 on the
   ATmega2560, PB0 to PB5 on the ATtiny85 and ATtiny13, PA0 to PA7 on the ATtiny24/44/84.
 
 A custom port gives the PUD bit and its DIDR register in `GpioPortConfig`
 (`pullUpDisable`, `digitalInputDisable`, `digitalInputDisableMask`,
 `digitalInputDisableShift`).
+
+### Pins that several functions drive
+
+A pin that several alternate functions can drive keeps one value override per source: the
+timers, the second timer of the ATtiny85, and the serial output. The port combines them as
+the chip's override table says. By default that is an OR of the enabled sources: PB3 of the
+ATmega328P shows MOSI or OC2A, PB1 of the ATtiny85 shows OC0B or OC1A or the USI's DO, and
+PB0 shows OC0A or the inverted OC1A. Where the table gives the pin to the serial function
+alone, that function wins: PA5 and PA6 of the ATtiny24/44/84 (`GpioPortConfig.AlternateWins`)
+and every clock output pin. In the USI's two-wire mode, whether SDA or SCL is pulled low
+depends only on the USI and the PORT bit; a timer output on the same pin gives the level it
+is driven to, and a 1 releases the open-drain line.
 
 ### Pins the fuses take
 
@@ -182,8 +197,12 @@ The transmitter runs on txclk, the baud rate generator divided by 16, 8 or 2. A 
 to an idle transmitter waits in the buffer, with UDRE clear, until the next tick, and its
 start bit begins there; back-to-back bytes follow each other exactly one frame apart. The
 datasheet does not say how that divider is phased: here it counts from the last write of
-UBRRnL. A synchronous master's ticks are the leading edges of XCK. `OnByteTransmit`,
-`OnFrameTransmit` and the probe report a byte when its frame starts.
+UBRRnL, and the first tick comes one period after that write, since a write loads the
+counter and "a clock is generated each time the counter reaches zero". A byte that waits for
+its tick still goes out if TXEN is cleared meanwhile. A synchronous master's ticks are the
+leading edges of XCK. `OnByteTransmit`, `OnFrameTransmit` and the probe report a byte when
+its frame starts. A frame given by the host to a synchronous slave, whose bit time is that
+of an external clock, is taken at once.
 
 ### Nine-bit frames and master SPI mode
 
@@ -241,7 +260,9 @@ A write of TCNTn in a phase correct mode leaves the direction of the count as it
 positions are special, both measured on an ATmega328P in mode 9: written to BOTTOM the counter
 counts up, and a double-buffered OCRnx is loaded when the write lands on the point where it is
 updated. Written equal to an OCRnA or ICRn that is TOP, the counter misses TOP and runs on to
-MAX, as the datasheet warns. With TOP at zero a phase correct counter stays at BOTTOM, sets
+MAX, as the datasheet warns. Written to a fixed TOP, an 8-bit counter counts down from there
+and OCnx takes its up-counting level, as it does when the counter turns at TOP. With TOP at
+zero a phase correct counter stays at BOTTOM, sets
 TOVn on every timer clock and loads the buffered OCRnx, so firmware that selects mode 9 before
 it writes OCR1A starts as it does on the chip.
 
@@ -264,7 +285,9 @@ writing a one to it: the datasheet has it "cleared, after synchronization clock 
 does not say what the interrupt request does meanwhile.
 
 A software write that leaves TCNT1 equal to OCR1C is no compare match: the counter is not
-cleared and TOV1 is not set, and it runs on to $FF and wraps there. OC1A, OC1B and their
+cleared and TOV1 is not set, and it runs on to $FF and wraps there. What decides is how the
+two came to be equal: a counter that counted to OCR1C has its match, whatever is written
+afterwards that leaves both as they are. OC1A, OC1B and their
 inverted outputs keep their own level, low after a reset and moved only by the actions COM1x
 selects: a pin handed to the timer shows that level, not the PORTB bit.
 

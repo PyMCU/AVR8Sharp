@@ -831,6 +831,31 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **The ATtiny85's OC1x outputs took the PORTB bit when connected.** The timer keeps the level
   of OC1A, OC1B and their inverted outputs, low after a reset and moved only by the actions
   COM1x selects.
+- **A pin with several alternate functions had one override slot.** The port tables give the
+  value of such a pin as a combination of its sources: "PVOV = SPI MSTR OUTPUT + OC2A" for PB3
+  of the ATmega328P, "OC0B + OC1A + DO" for PB1 of the ATtiny85, and for PA5 of the
+  ATtiny24/44/84 DO in three-wire mode and OC1B otherwise. The last writer used to win; each
+  source now keeps its own enable and level and the port combines them as the table says.
+- **The sleep clamp was worked out per function, not per pin.** A pin has one digital input
+  with one enable, the OR of the terms of its row ("DIEOE = INT0 ENABLE + PCINT18 • PCIE2"):
+  an enabled INT0 keeps the pin change logic of its pin listening, an enabled pin change
+  interrupt keeps a masked INTn's input from being clamped, and the USI hears its pins in
+  sleep only while USISIE or a pin change interrupt keeps them on. DIDR follows the same row.
+- **Extended standby did not clamp the inputs.** "This mode is identical to Power-save mode
+  with the exception that the Oscillator is kept running", and "in sleep modes where both the
+  I/O clock and the ADC clock are stopped, the input buffers of the device will be disabled".
+- **An SPI mode fault needed an edge on SS.** "If the SS pin is driven low by peripheral
+  circuitry when the SPI is configured as a Master with the SS pin defined as an input", MSTR
+  is cleared and SPIF set: also when the outside starts driving an SS that already read low,
+  or when DDRx makes an externally driven SS an input.
+- **TWDR of a TWI that was not addressed kept its old value.** "TWDR always contains the last
+  byte present on the bus": an enabled TWI with TWEA set now takes every address byte it
+  compares.
+- **ADCL and ADCH could be written.** Their sixteen bits are read-only on all five chips.
+- **A TCNTn write to a fixed TOP left OCnx at its down-counting level** on the 8-bit timers:
+  "the OCnx value at MAX must correspond to the result of an up-counting Compare Match".
+- **An EEPROM write in progress did not stop an SPM that came after it.** "An EEPROM write
+  operation will block all software programming to Flash".
 
 ### New: fidelity additions
 

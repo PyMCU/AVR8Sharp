@@ -83,14 +83,28 @@ gets the same answer.
 - **A register's own description wins over a summary table or a figure** of the same
   datasheet. So SPH of the megas keeps the bits its description shows, an SPI slave whose SS
   is high has MISO tri-stated (the SPI chapter) though the port's override table has no SS
-  term, the ATtiny85's OC0A toggles with COM0A1:0 = 01 and WGM02 set (its text) though its
-  tables call that setting reserved, and the inputs are clamped in power-down, power-save and
-  standby, the three modes named where the SLEEP signal is defined.
+  term, and the ATtiny85's OC0A toggles with COM0A1:0 = 01 and WGM02 set (its text) though
+  its tables call that setting reserved.
+- **A pin's override row is the pad's logic**, and it is followed where a register description
+  words the common case: a DIDR bit turns a pin's digital input off unless another term of
+  the pin's row keeps it (its pin change interrupt, its external interrupt, USISIE on the
+  USI's pins), although the DIDR description has the PIN bit "always read as zero". Rows that
+  are plainly misprinted are read in the form the other datasheets print: the ATtiny25/45/85's
+  and ATtiny13A's tables give DIEOV without the bar it needs.
+- **Two statements outweigh one list or row that leaves a term out.** The inputs are clamped
+  in power-down, power-save, standby and, on the megas, extended standby: the section that
+  defines the SLEEP signal lists three modes, but the sleep chapter calls extended standby
+  identical to power-save and disables the input buffers wherever the I/O and ADC clocks both
+  stop. An enabled INT0 keeps its pin's input on in sleep on the ATtiny85 and ATtiny13A,
+  whose rows leave the term out while the text and the wake-up table have it.
 - **Each chip follows its own tables**, also where another chip with the same peripheral
   reads differently: OC1A of the ATtiny24/44/84 toggles in modes 8 to 11 and that of the megas
-  in 9 and 11; a programmed WDTON locks WDIE on every chip but the ATtiny85; the reserved
-  watchdog prescaler values select a valid time-out on the ATtiny85 and ATtiny24/44/84 only;
-  the ATmega2560 serves EE READY during a page operation and the others do not.
+  in 9 and 11; the ATtiny25/45/85 and ATtiny24/44/84 change the watchdog time-out without a
+  timed sequence while WDTON is unprogrammed, and the megas and the ATtiny13A do not; a
+  programmed WDTON locks WDIE on every chip but the ATtiny85; the reserved watchdog prescaler
+  values select the longest valid time-out on the ATtiny85 and ATtiny24/44/84 and keep
+  doubling elsewhere; the ATmega2560 serves EE READY during a page operation and the others
+  do not.
 - **"Within four clock cycles"** takes the second write up to the fourth cycle after the
   first, for every timed sequence, and the enable bit reads one through that cycle.
 - **What was measured on a chip stands** where the text is silent or wrong: the
@@ -102,16 +116,20 @@ gets the same answer.
 - **ICRn is written only in the modes where it is TOP**, as the datasheet says, though
   tutorials that write it before selecting the mode are common and no measurement was found
   either way.
+- **The ATtiny85's Timer/Counter1 stays at OCR1C for a whole timer clock** before it is
+  cleared, as the PWM frequency fTCK1 / (OCR1C + 1) and the worked values of its table need,
+  though the descriptions of CTC1 and PWM1A have it "reset to $00 in the CPU clock cycle after
+  a compare match".
 - **Where the text names no value**, the choice is the one that changes least: with PRADC set
-  the megas' comparator takes AIN1 and the ATtinies' ACO keeps its value; a reserved watchdog
-  prescaler value selects the longest valid time-out; EEPE reads zero after a write refused
-  during a page operation; a blocked RWW section and a refused LPM read 0xFF; unused bits of
-  the fuse and lock bytes read one; the divider behind txclk counts from the last UBRRnL
-  write; with TOP at zero a phase correct counter sets TOVn on every timer clock; a pin
-  change flag is set by the sleep clamp going on or off under a high pin, as the figure's
-  wiring gives; and a Timer/Counter1 flag of the ATtiny85 is cleared at once by writing a
-  one, since the text gives its "synchronization clock cycle" no length and the request no
-  behaviour meanwhile.
+  the megas' comparator takes AIN1 and the ATtinies' ACO keeps its value; EEPE reads zero
+  after a write refused during a page operation; a blocked RWW section and a refused LPM read
+  0xFF; the divider behind txclk counts from the last UBRRnL write; with TOP at zero a phase
+  correct counter sets TOVn on every timer clock; a pin change flag is set by the sleep clamp
+  going on or off under a high pin, as the figure's wiring gives; a reserved timer mode counts
+  as normal mode, a reserved ADC channel converts 0 V and a reserved reference selects AVCC;
+  registers whose reset value the datasheet calls undefined start at zero; and a
+  Timer/Counter1 flag of the ATtiny85 is cleared at once by writing a one, since the text
+  gives its "synchronization clock cycle" no length and the request no behaviour meanwhile.
 
 ## Accuracy fixes vs. avr8js
 

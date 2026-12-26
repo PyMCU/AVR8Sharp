@@ -39,7 +39,9 @@ and the other API changes are in `CHANGELOG.md`.
   bytes are the same.
 - **A byte given by the host arrives at its first stop bit**, as on the pins: 15,912 cycles
   after `InjectByte` or `WriteByte` for 8N1 at UBRR = 103, where it took the whole frame
-  (16,640, and 18,304 with two stop bits).
+  (16,640, and 18,304 with two stop bits). A synchronous slave takes it at once.
+- **The first tick of txclk comes one period after a write of UBRRnL**, so a byte written on
+  the cycle of the baud rate write starts one bit time later.
 - **ADC.** The input is read at the sample-and-hold moment, not when the conversion starts. An
   auto-triggered conversion takes 13.5 ADC clocks, not 13. The first conversion after the ADC
   is enabled takes 25.
@@ -135,6 +137,16 @@ and the other API changes are in `CHANGELOG.md`.
 - **ICP1 is wired on the Uno**: an edge on PB0 (Arduino pin 8) now captures. In modes 8, 10, 12
   and 14, where ICRn is TOP, the capture input is ignored.
 - **FOCnx with COMnx = 0** no longer takes the pin from the port.
+- **A pin that several functions drive shows their combination**, as its override table says,
+  where it showed whichever wrote last: MOSI or OC2A on PB3 of the Uno, OC0B or OC1A or DO on
+  PB1 of the ATtiny85, DO over OC1B on PA5 of the ATtiny24/44/84. The USI drives DO, SDA and
+  SCL through the port's alternate slot, so a host that wraps `GpioPort.TimerOverridePin` no
+  longer sees them there.
+- **A DIDR bit no longer silences a pin whose external interrupt or USISIE is on**, as it
+  already did not for an enabled pin change interrupt.
+- **Extended standby clamps the inputs** like power-save, and the clamp is decided per pin: an
+  enabled INTn keeps the pin change input of the same pin on, and the other way round.
+- **An SPI master faults whenever SS is driven low from outside**, also without an edge.
 - **The ATtiny85's OC1A and OC1B start low**, from the timer's own level, when COM1x connects
   them; they took the PORTB bit.
 - **A pin change pin whose interrupt is off is clamped in power-down, power-save and standby**:
@@ -158,6 +170,7 @@ and the other API changes are in `CHANGELOG.md`.
   `WriteByte(value, parityError: true)`.
 - **TWI.** TWSR reads 0xF8 while TWINT is clear, and TWDR holds the address byte after the
   slave is addressed (firmware that loaded TWDR before the address arrived loads it on 0xA8).
+  With TWEA set it also takes the address bytes meant for other devices.
 - **USART.** The receiver keeps two frames in its buffer and a third in the shift register
   before an overrun; `UsartPeripheral.WriteByte` returns true for a frame lost to an overrun,
   since the frame was taken. A UDR write with the transmitter disabled waits for TXEN instead of
@@ -203,6 +216,7 @@ and the other API changes are in `CHANGELOG.md`.
   the ATtiny13A until the WDT vector runs.
 - **EEPROM.** EEMPE and EEPE written to EECR in one write start no write: EEMPE has to be set
   first.
+- **ADC.** ADCL and ADCH are read-only: a write is ignored.
 - **ADC.** ADSC written with ADEN clear reads back zero and starts nothing. The temperature
   channel reads 25 °C by its datasheet until the host sets `TemperatureVoltage`: 300 on the
   ATtinies, and 292 on the ATmega328P, where it read 352. A sketch whose formula was fitted to

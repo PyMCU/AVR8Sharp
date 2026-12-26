@@ -86,19 +86,29 @@ With I clear nothing wakes it; a reset does.
 A low level on INTn that ends before the start-up time is over still wakes the chip, but no
 interrupt is served, as on the chip: the request is looked at again once the oscillator runs.
 
-In power-down, power-save and standby the input of an asynchronous INTn pin whose interrupt
-is not enabled is clamped low (INT0 and INT1 of the ATmega328P, INT3:0 of the ATmega2560):
-edges on the pin are not seen, and on waking the release of the clamp sets INTFn as the edge
-mode selects, when the pin is high in rising mode, when it was high as the sleep began in
-falling mode. Firmware that enables the interrupt after waking finds a flag it did not
-expect, as the datasheet warns.
+In the deep sleep modes the digital input of a pin is clamped low unless something keeps
+it on, and there is one answer per pin: the input stays on while any term of the pin's row
+in the port tables holds, which is its external interrupt enabled, its pin change bit set
+together with the group's PCIE bit, or USISIE on the USI's pins. Every user of the pin sees
+the same clamped or live signal.
 
-A pin change pin is clamped the same way while its interrupt is not enabled (its PCMSK bit
-set, the group's PCIE bit clear): an edge during the sleep sets no PCIFn, and the clamp
-itself is a change the pin change logic sees, so the flag is set if the pin was high as the
-sleep began or is high as it ends. The datasheets name the three modes where they define
-the clamp; another section implies extended standby as well, and this library keeps to the
-three.
+So the input of an asynchronous INTn pin whose interrupt is not enabled, and which no pin
+change interrupt keeps on, is clamped (INT0 and INT1 of the ATmega328P, INT3:0 of the
+ATmega2560): edges on the pin are not seen, and on waking the release of the clamp sets INTFn
+as the edge mode selects, when the pin is high in rising mode, when it was high as the sleep
+began in falling mode. Firmware that enables the interrupt after waking finds a flag it did
+not expect, as the datasheet warns.
+
+A pin change pin whose input is clamped (its PCMSK bit set, the group's PCIE bit clear, no
+INTn enabled on it) hears no edge during the sleep, and the clamp itself is a change the pin
+change logic sees, so PCIFn is set if the pin was high as the sleep began or is high as it
+ends. The USI's start detector and external clock hear SDA and SCL in sleep only while
+USISIE is set or a pin change interrupt keeps the pins on.
+
+The inputs are clamped in power-down, power-save, standby and, on the megas, extended
+standby: the section that defines the clamp names three modes, but the sleep chapter calls
+extended standby identical to power-save and disables the input buffers in every mode that
+stops both the I/O and the ADC clocks, and the two statements win over the list.
 
 `Cpu.OscillatorStartUpCycles` is that start-up time, from the clock fuses, in cycles of the
 clock source as the datasheets give it: the Uno and Mega presets set 16,384 (their 16 MHz

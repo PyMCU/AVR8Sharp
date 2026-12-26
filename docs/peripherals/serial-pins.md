@@ -143,7 +143,9 @@ MOSI move for a listener but MISO is not read. Set `uno.Spi.OnTransfer = null!` 
 from the pin.
 
 **SS.** In master mode with SS configured as an input, an outside drive of SS low is a mode
-fault: MSTR is cleared and SPIF set. A floating SS does not cause one. In slave mode, SS high
+fault: MSTR is cleared and SPIF set, by an edge or not: also when the outside starts driving
+an SS that already reads low, or when DDRx makes an externally driven SS an input. A floating
+SS that merely reads 0 does not cause one. In slave mode, SS high
 resets the shift logic and drops a partial byte, and `OnSlaveSelect` reports each change of
 its level.
 
@@ -207,6 +209,10 @@ side while something watches the port.
 **Slave.** It listens to the pins while `BusOnPins` is true: its address (TWAR, TWAMR, the
 general call), the ACK from TWEA, data in both directions, a repeated START and a STOP. While
 TWINT is set it holds SCL low. An address on the pins wakes the chip from every sleep mode.
+
+An enabled TWI with TWEA set takes every address byte on the bus into TWDR, its own or
+another device's, while TWINT is clear; the data bytes of a transfer between other devices
+do not reach TWDR, since the TWI neither sends nor receives them.
 
 That hold applies in every state, the two that end a transfer included: after a lost
 arbitration (0x38) or a bus error (0x00) the TWI keeps SCL low from its next low period until
@@ -291,8 +297,9 @@ for (var bit = 7; bit >= 0; bit--)
 ```
 
 For I2C, drive SDA and SCL low with `SetPinValue(pin, false)`. In the two-wire modes the USI
-makes both pins open-drain (`GpioPort.OpenCollector`), so while they are outputs a released
-line reads high, as with the bus pull-ups. While one is an input it reads only what the host
+makes both pins open-drain, as `GpioPort.OpenCollector` does for a host's pins, so while they
+are outputs a released line reads high, as with the bus pull-ups. A change of the wire mode
+is one change of the port: no pin pulses on the way in or out of two-wire mode. While one is an input it reads only what the host
 puts on it: "pull-ups on the SDA and SCL port pin are disabled in Two-wire mode", so a host
 that plays the bus drives a released line high with `SetPinValue(pin, true)`, as the pull-up
 resistors of a real bus do, where `ReleasePin(pin)` would leave it low.
