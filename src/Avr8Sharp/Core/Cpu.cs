@@ -614,8 +614,9 @@ public unsafe partial class Cpu
 		var pc = Pc;
 		var resets = _resets;
 		ServingBeforeAccess = true;
-		RunDueClockEvents ();
-		ServingBeforeAccess = false;
+		// A callback of the host may throw (a test's assertion): the flag must not outlive it
+		try { RunDueClockEvents (); }
+		finally { ServingBeforeAccess = false; }
 		if (!_interruptHold) _nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
 		if (Pc == pc && _resets == resets) return -1;
 		var opcode = pc < _flashWords ? _flash[pc] : (ushort)0;
@@ -1012,6 +1013,8 @@ public unsafe partial class Cpu
 	[MethodImpl(MethodImplOptions.NoInlining)]
 	private void RunDueClockEvents ()
 	{
+		// No instruction is writing a register here; if a hook threw out of one, its mark ends now
+		_instructionWrite = false;
 		do
 		{
 			var callback = _clockEvents[_clockHead].Callback;
