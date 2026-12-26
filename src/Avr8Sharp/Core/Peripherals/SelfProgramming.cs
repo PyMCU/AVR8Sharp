@@ -317,6 +317,8 @@ public class SelfProgrammingPeripheral
         BodControl = 0x55, Bods = 0x80, Bodse = 0x04,
         // The PLL clock (0001) multiplies the RC oscillator; 0011 is the same oscillator in ATtiny15 mode
         CalibratedOscillator = low => (low & 0x0f) is 1 or 2 or 3,
+        // "The ATtiny15 compatibility mode is selected by writing the code "0011" to the CKSEL fuses"
+        Attiny15Mode = low => (low & 0x0f) == 3,
         Osccal = 0x51,
     };
 
@@ -849,7 +851,21 @@ public class SelfProgrammingPeripheral
         // OSCCAL moves the clock only where the calibrated RC oscillator is the clock source
         if (_config.CalibratedOscillator != null && _cpu._clock != null)
             _cpu._clock.InternalOscillator = _config.CalibratedOscillator(_lowFuse);
+        var attiny15 = _config.Attiny15Mode?.Invoke(_lowFuse) ?? false;
+        if (_cpu._clock != null && _config.Attiny15Mode != null) _cpu._clock.PrescalerDisabled = attiny15;
+        if (attiny15 == Attiny15Mode) return;
+        Attiny15Mode = attiny15;
+        Attiny15ModeChanged?.Invoke(attiny15);
     }
+
+    /// <summary>
+    /// The ATtiny85's low fuse selects the ATtiny15 compatibility mode (CKSEL = 0011): the clock prescaler is
+    /// disabled and Timer/Counter1 takes the ATtiny15's prescaler, which <see cref="Attiny15ModeChanged"/> tells it.
+    /// </summary>
+    public bool Attiny15Mode { get; private set; }
+
+    /// <summary>Raised when the low fuse enters or leaves the ATtiny15 compatibility mode.</summary>
+    public event Action<bool>? Attiny15ModeChanged;
 
     // "During reset, this byte is automatically written into the OSCCAL Register"; the clock model does not read OSCCAL
     private void LoadCalibration()
@@ -1126,6 +1142,8 @@ public class SelfProgrammingConfig
     /// whenever the low fuse is set. Null leaves that to the board.
     /// </summary>
     public Func<byte, bool>? CalibratedOscillator { get; set; }
+    /// <summary>Whether the low fuse selects the ATtiny15 compatibility mode of the ATtiny25/45/85; null on other chips.</summary>
+    public Func<byte, bool>? Attiny15Mode { get; set; }
     /// <summary>Position of WDTON in the fuse word (high fuse bit 4 on all but the ATtiny13).</summary>
     public int WdtonBit { get; set; } = 8 + 4;
     /// <summary>Position of SELFPRGEN in the fuse word, used on parts without a boot section (extended fuse bit 0 on the ATtiny85).</summary>

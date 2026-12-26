@@ -263,6 +263,8 @@ public class AttinyTimer1Peripheral
 
             cpu.Mmio.RegisterWrite(_config.PLLCSR, (value, oldValue, _, _) =>
             {
+                // PCKE and PLLE always set, and "low speed mode is not implemented in ATtiny15 compatibility mode"
+                if (_attiny15) return true;
                 var plle = (value & PLLE) != 0;
                 if (plle && (oldValue & PLLE) == 0)
                 {
@@ -336,6 +338,36 @@ public class AttinyTimer1Peripheral
         });
     }
 
+    // The ATtiny15 compatibility mode (CKSEL = 0011), chapter 13 "8-bit Timer/Counter1 in ATtiny15 Mode"
+    private bool _attiny15;
+    private const ulong Attiny15PckPerCk = 16;
+
+    /// <summary>
+    /// The ATtiny15 compatibility mode, which the low fuse selects (CKSEL = 0011): "When selected the ATtiny15
+    /// compatibility mode provides an ATtiny15 backward compatible prescaler and Timer/Counter". The clock select
+    /// table becomes the ATtiny15's, with the fast clock at sixteen times the CPU clock; PCKE and PLLE are always set,
+    /// there is no low speed mode and no channel B. Set by <see cref="SelfProgrammingPeripheral"/>, through the board.
+    /// </summary>
+    public bool Attiny15Mode
+    {
+        get => _attiny15;
+        set
+        {
+            if (value == _attiny15) return;
+            Count(false);
+            _attiny15 = value;
+            if (_config.PLLCSR != 0)
+            {
+                // "The bit PCKE is always set in the ATtiny15 compatibility mode", "The PLL is always enabled": it starts
+                // with the mode and locks within 100 us. Leaving the mode is a new fuse setting: PLLCSR at its reset value
+                _cpu.Mmio.Data[_config.PLLCSR] = value ? (byte)(PCKE | PLLE) : (byte)0;
+                if (value && _pllClock != null) _pllLockCycle = _pllClock.Cycles + _clockFrequency / 10_000;
+            }
+            UpdateDivider();
+            UpdateCompConfig();
+        }
+    }
+
     // TCCR1 and GTCCR as the counter sees them, through the input synchronisation registers
     private byte _tccr1;
     private byte _gtccr;
@@ -357,7 +389,9 @@ public class AttinyTimer1Peripheral
     // than one third of the PCK frequency"): from W + 2, rounded up to a whole cycle. Out: about one CK, which a
     // read at the end of the cycle the counter moved in covers: no whole cycle for TCNT1 and TIFR, one for the
     // interrupt request.
-    private bool Pck => (Pllcsr & PCKE) != 0;
+    // "The clocking system of the Timer/Counter1 is always synchronous in the ATtiny15 compatibility mode" and its
+    // Figure 13-2 gives the PCK delays for both rows: the PCK numbers whatever the clock select
+    private bool Pck => _attiny15 || (Pllcsr & PCKE) != 0;
     private int InputDelay => Pck ? 1 : 2;
     private int ReadDelay => Pck ? 0 : 1;
     private int RequestDelay => Pck ? 1 : 2;
@@ -627,9 +661,11 @@ public class AttinyTimer1Peripheral
     private int CS => Tccr1 & CS_MASK;
     private bool CtcMode => (Tccr1 & CTC1) != 0;
     private bool PwmA => (Tccr1 & PWM1A) != 0;
-    private bool PwmB => (Gtccr & PWM1B) != 0;
-    private int ComA => (Tccr1 >> 4) & 0x3;
-    private int ComB => (Gtccr >> 4) & 0x3;
+    // In the ATtiny15 compatibility mode "the Output Compare functions are operational with OCR1A only": no channel B.
+    // And in its PWM mode COM1A = 01 leaves OC1A "not connected" (Table 13-1), with no inverted output
+    private bool PwmB => !_attiny15 && (Gtccr & PWM1B) != 0;
+    private int ComA => _attiny15 && PwmA && (Tccr1 & 0x30) == 0x10 ? 0 : (Tccr1 >> 4) & 0x3;
+    private int ComB => _attiny15 ? 0 : (Gtccr >> 4) & 0x3;
 
     /// <summary>TOP is OCR1C in CTC and PWM modes, 0xFF otherwise.</summary>
     private int Top => CtcMode || PwmA || PwmB ? _ocrC : 0xff;
@@ -691,7 +727,7 @@ public class AttinyTimer1Peripheral
         _cpu.Mmio.Data[_config.OCR1A] = 0;
         _cpu.Mmio.Data[_config.OCR1B] = 0;
         _cpu.Mmio.Data[_config.OCR1C] = 0xff;
-        if (_config.PLLCSR != 0) _cpu.Mmio.Data[_config.PLLCSR] = 0;
+        if (_config.PLLCSR != 0) _cpu.Mmio.Data[_config.PLLCSR] = _attiny15 ? (byte)(PCKE | PLLE) : (byte)0;
     }
 
     public void Count(bool reschedule)
@@ -737,7 +773,11 @@ public class AttinyTimer1Peripheral
             var divider = _config.Dividers.Length > CS ? _config.Dividers[CS] : 0;
             ulong clockUnits = 1;
             _cycleUnits = 1;
-            if ((Pllcsr & PCKE) != 0 && _clockFrequency != 0)
+            if (_attiny15)
+            {
+                Attiny15Clock(out clockUnits, out divider);
+            }
+            else if ((Pllcsr & PCKE) != 0 && _clockFrequency != 0)
             {
                 // "fast 64 MHz (or 32 MHz in Low Speed Mode) PCK clock is used as Timer/Counter1 clock source"
                 var pck = (Pllcsr & LSM) != 0 ? 32_000_000UL : 64_000_000UL;
@@ -834,7 +874,7 @@ public class AttinyTimer1Peripheral
         if (overflow || PwmA || PwmB) RaiseFlag(0, unit);
 
         Bottom(true, unit);
-        Bottom(false, unit);
+        if (!_attiny15) Bottom(false, unit);
     }
 
     private void Bottom(bool channelA, ulong unit)
@@ -855,6 +895,8 @@ public class AttinyTimer1Peripheral
 
     private void Match(bool channelA, ulong unit)
     {
+        // No channel B in the ATtiny15 compatibility mode
+        if (!channelA && _attiny15) return;
         RaiseFlag(channelA ? 1 : 2, unit);
         var com = channelA ? ComA : ComB;
         if (com == 0) return;
@@ -899,6 +941,18 @@ public class AttinyTimer1Peripheral
         _updateDivider = true;
         _cpu.CancelClockEvent(_countEvent);
         _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
+    }
+
+    // Table 13-5: PCK, PCK/2, PCK/4, PCK/8 from the 3-bit prescaler, then CK, CK/2 ... CK/1024 from the 10-bit one. PCK
+    // is 25.6 MHz and CK 1.6 MHz, the 6.4 MHz oscillator times four and divided by four: sixteen PCK periods to a CPU
+    // cycle, whatever frequency the board gives the CPU
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void Attiny15Clock(out ulong clockUnits, out int divider)
+    {
+        var cs = CS;
+        _cycleUnits = Attiny15PckPerCk;
+        clockUnits = cs <= 4 ? 1UL : Attiny15PckPerCk;
+        divider = cs == 0 ? 0 : 1 << (cs <= 4 ? cs - 1 : cs - 5);
     }
 
     private static ulong Gcd(ulong a, ulong b)

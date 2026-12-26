@@ -156,6 +156,23 @@ public class ClockPeripheral
     }
 
     /// <summary>
+    /// The ATtiny85 in ATtiny15 compatibility mode (CKSEL = 0011): "The prescaler is disabled in ATtiny15 compatibility
+    /// mode and neither writing to CLKPR, nor programming the CKDIV8 fuse has any effect on the system clock". CLKPR
+    /// still takes its writes and its reset value, as the text says nothing of what it reads back; the clock stays
+    /// undivided.
+    /// </summary>
+    public bool PrescalerDisabled
+    {
+        get { return _prescalerDisabled; }
+        set
+        {
+            _prescalerDisabled = value;
+            SetFrequency(_baseFreqHz, Prescalers[_cpu.Mmio.Data[_config.CLKPR] & 0xf]);
+        }
+    }
+    private bool _prescalerDisabled;
+
+    /// <summary>
     /// The CPU clock right after a reset: CLKPR back at its reset value (division factor 8 with CKDIV8 programmed,
     /// else 1) and OSCCAL back at the calibration byte.
     /// </summary>
@@ -263,6 +280,7 @@ public class ClockPeripheral
 
     void SetFrequency(uint baseFreqHz, int prescaler, double oscillatorFactor)
     {
+        if (_prescalerDisabled) prescaler = 1;
         var oldFrequency = Frequency;
         _baseFreqHz = baseFreqHz;
         _prescalerValue = prescaler;

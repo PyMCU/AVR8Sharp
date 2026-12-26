@@ -248,10 +248,10 @@ public class TimerAttinyFidelity : AvrTestBase
         public readonly GpioPort Port;
         public readonly AttinyTimer1Peripheral Timer;
 
-        public Board(bool eager)
+        public Board(bool eager, bool attiny15 = false)
         {
             Port = new GpioPort(Cpu, new GpioPortConfig(pin: PINB, ddr: DDRB, port: PORTB));
-            Timer = new AttinyTimer1Peripheral(Cpu) { EagerScheduling = eager };
+            Timer = new AttinyTimer1Peripheral(Cpu) { EagerScheduling = eager, Attiny15Mode = attiny15 };
             Cpu.WriteData(DDRB, 0x1f);
             Cpu.WriteData(SP, 0xff);
             Cpu.WriteData(SPH, 0x01);
@@ -266,11 +266,16 @@ public class TimerAttinyFidelity : AvrTestBase
     [TestCase(3)]
     [TestCase(4)]
     [TestCase(5)]
+    // The ATtiny15 compatibility mode (CKSEL = 0011): its clock select table and synchronisation
+    [TestCase(11)]
+    [TestCase(12)]
+    [TestCase(13)]
     public void LazyScheduleEqualsPerClockSchedule(int seed)
     {
         var rng = new Random(seed);
-        var lazy = new Board(false);
-        var eager = new Board(true);
+        var attiny15 = seed > 10;
+        var lazy = new Board(false, attiny15);
+        var eager = new Board(true, attiny15);
         ushort[] registers = [TCCR1, GTCCR, OCR1A, OCR1B, OCR1C, TCNT1, TIFR, TIMSK, SREG, PLLCSR, DTPS1, DT1A, DT1B];
         for (var step = 0; step < 50_000; step++)
         {

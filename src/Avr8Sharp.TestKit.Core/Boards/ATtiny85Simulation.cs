@@ -154,6 +154,9 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.Attiny85Config, adc);
         SelfProgramming = new SelfProgrammingPeripheral(Cpu, SelfProgrammingPeripheral.Attiny85Config, Frequency);
         clock.FrequencyChanged += hz => SelfProgramming.FrequencyHz = hz;
+        // CKSEL = 0011, the ATtiny15 compatibility mode, gives Timer/Counter1 the ATtiny15's prescaler
+        Timer1.Attiny15Mode = SelfProgramming.Attiny15Mode;
+        SelfProgramming.Attiny15ModeChanged += mode => Timer1.Attiny15Mode = mode;
         // PRR: PRADC, PRUSI, PRTIM0, PRTIM1
         _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Attiny85Prr,
             adc.ClockGate, Usi.ClockGate, t0.ClockGate, Timer1.ClockGate);
