@@ -262,6 +262,46 @@ public class AdcFidelity : AvrTestBase
 		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.Zero);
 	}
 
+	// Sleep
+
+	[Test (Description = "\"Enter ADC Noise Reduction mode (or Idle mode). The ADC will start a conversion once the CPU has been halted\"")]
+	public void Entering_Adc_Noise_Reduction_Starts_A_Conversion ()
+	{
+		Use (AdcPeripheral.AdcConfig);
+		_adc.ChannelValues[0] = 2.5;
+		var program = new AsmProgram (@"
+        RJMP main
+.org 0x54               ; ADC conversion complete
+        LDS r22, 0x78   ; ADCL, then ADCH
+        LDS r23, 0x79
+        RETI
+main:   LDI r16, 0x40   ; ADMUX: AVcc, ADC0
+        STS 0x7c, r16
+        LDI r16, 0x8f   ; ADCSRA: ADEN, ADIE, clk/128
+        STS 0x7a, r16
+        LDI r16, 0x03   ; SMCR: SE, ADC noise reduction
+        OUT 0x33, r16
+        SEI
+        SLEEP
+        INC r20
+        BREAK
+").Compile ();
+		Cpu.LoadProgram (program.Program);
+		var runner = new TestProgramRunner (Cpu, _ => { });
+		var slept = 0UL;
+		Cpu.OnSleep += _ => slept = Cpu.Cycles;
+
+		runner.RunToBreak ();
+
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[20], Is.EqualTo (1), "woken by the conversion complete interrupt");
+			Assert.That (Cpu.Mmio.Data[22] | Cpu.Mmio.Data[23] << 8, Is.EqualTo (512));
+			// the first conversion after ADEN takes 25 ADC clocks from the SLEEP
+			Assert.That (Cpu.Cycles, Is.GreaterThan (slept + 25 * Adck));
+			Assert.That (Cpu.Cycles, Is.LessThan (slept + 25 * Adck + 40));
+		});
+	}
+
 	// Auto trigger from the interrupt flags themselves
 
 	private void WaitFor (int register, int mask)

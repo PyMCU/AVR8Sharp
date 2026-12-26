@@ -234,6 +234,7 @@ public unsafe partial class Cpu
 			// A reserved value: the datasheets do not say what it selects, idle stops the least
 			SleepMode = config.Modes[modeBits] ?? SleepMode.Idle;
 			_sleeping = true;
+			StopClocksForSleep ();
 			var next = Pc + 1u;
 			_sleepReturnPc = next >= _flashWords ? next % _flashWords : next;
 			OnSleep?.Invoke (modeBits);
@@ -255,11 +256,14 @@ public unsafe partial class Cpu
 	{
 		_sleeping = false;
 		Pc = _sleepReturnPc;
-		Cycles += 4UL + SleepMode switch {
+		Cycles += SleepMode switch {
 			SleepMode.PowerDown or SleepMode.PowerSave => (ulong)OscillatorStartUpCycles,
 			SleepMode.Standby or SleepMode.ExtendedStandby => 6UL,
 			_ => 0UL,
 		};
+		// The clocks come back once the oscillator has started; the CPU stays halted four cycles more
+		StartClocksAfterSleep ();
+		Cycles += 4;
 	}
 
 	/// <summary>
@@ -328,6 +332,7 @@ public unsafe partial class Cpu
 		_nextInterrupt = -1;
 		_interruptHold = false;
 		_sleeping = false;
+		ResetClocks ();
 		_clockHead = 0;
 		_clockEventCount = 0;
 		_nextEventCycle = ulong.MaxValue;
@@ -501,10 +506,10 @@ public unsafe partial class Cpu
 	/// Occurrences due on the same cycle run in the order they were scheduled.
 	/// </summary>
 	public ClockEventHandle ScheduleClockEvent(Action callback, int cycles)
-	{
-		var targetCycles = Cycles + (ulong)Math.Max(1, cycles);
-		var id = ++_lastClockEventId;
+		=> InsertClockEvent(callback, Cycles + (ulong)Math.Max(1, cycles), ++_lastClockEventId, null);
 
+	private ClockEventHandle InsertClockEvent(Action callback, ulong targetCycles, ulong id, ClockGate? clock)
+	{
 		if (_clockEventCount == _clockEvents.Length)
 		{
 			// Compact circular buffer into a fresh linear array before growing
@@ -526,7 +531,7 @@ public unsafe partial class Cpu
 			i--;
 		}
 
-		_clockEvents[(_clockHead + i + 1) & (_clockEvents.Length - 1)] = new ClockEventEntry { Callback = callback, Cycles = targetCycles, Id = id };
+		_clockEvents[(_clockHead + i + 1) & (_clockEvents.Length - 1)] = new ClockEventEntry { Callback = callback, Cycles = targetCycles, Id = id, Clock = clock };
 		_clockEventCount++;
 
 		_nextEventCycle = _clockEvents[_clockHead].Cycles;
@@ -537,13 +542,20 @@ public unsafe partial class Cpu
 	public bool CancelClockEvent(ClockEventHandle handle)
 	{
 		var li = FindClockEvent(handle);
-		if (li < 0) return false;
-		RemoveClockEventAt(li);
+		if (li >= 0) {
+			RemoveClockEventAt(li);
+			return true;
+		}
+		// Waiting on a stopped clock
+		var si = _suspendedEvents.Count == 0 ? -1 : FindSuspendedEvent(handle);
+		if (si < 0) return false;
+		_suspendedEvents.RemoveAt(si);
 		return true;
 	}
 
 	/// <summary>False once the occurrence has started running, was cancelled, or a reset dropped it.</summary>
-	public bool IsClockEventPending(ClockEventHandle handle) => FindClockEvent(handle) >= 0;
+	public bool IsClockEventPending(ClockEventHandle handle)
+		=> FindClockEvent(handle) >= 0 || (_suspendedEvents.Count != 0 && FindSuspendedEvent(handle) >= 0);
 
 	private int FindClockEvent(ClockEventHandle handle)
 	{
@@ -625,6 +637,8 @@ public struct ClockEventEntry
 	public Action Callback;
 	public ulong Cycles;
 	public ulong Id;
+	/// <summary>The clock the occurrence was scheduled on, null for the CPU's own cycles.</summary>
+	public ClockGate? Clock;
 }
 
 /// <summary>Names one scheduled occurrence of a clock event. The default value names none.</summary>

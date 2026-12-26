@@ -222,6 +222,51 @@ loop:   SLEEP
 		});
 	}
 
+	[Test (Description = "Power-down stops clkI/O: the ATtiny85 Timer1 stands still while the CPU sleeps and carries on after")]
+	public void PowerDown_StopsTheAttinyTimer ()
+	{
+		const int TCCR1 = 0x50, TCNT1 = 0x4f;
+		var cpu = Build (Firmware ());
+		cpu.SleepConfig = SleepConfig.McucrTiny;
+		cpu.Mmio.Data[MCUCR] = 0x20 | 0x10;   // SE, power-down
+		var timer = new AttinyTimer1Peripheral (cpu);
+		cpu.WriteData (TCCR1, 0x08);          // CK/128
+
+		Step (cpu, 100);
+		Assert.That (cpu.IsSleeping, Is.True);
+		var before = timer.DebugTCNT;
+		Step (cpu, 128 * 50);
+		Assert.That (timer.DebugTCNT, Is.EqualTo (before), "no clock, no count");
+
+		cpu.SetInterruptFlag (HostInterrupt);
+		Step (cpu, 1);
+		Assert.That (cpu.IsSleeping, Is.False);
+		cpu.Mmio.Data[MCUCR] = 0;             // SE clear: the loop of the firmware no longer sleeps
+		var woke = cpu.Cycles;
+		while (cpu.Cycles < woke + 128 * 10) Step (cpu, 1);
+
+		Assert.Multiple (() => {
+			Assert.That (timer.DebugTCNT, Is.InRange (before + 9, before + 11), "ten more counts since the wake-up");
+			Assert.That (cpu.ReadData (TCNT1), Is.EqualTo (timer.DebugTCNT));
+		});
+	}
+
+	[Test (Description = "Idle leaves clkI/O running: the same timer keeps counting")]
+	public void Idle_LeavesTheAttinyTimerRunning ()
+	{
+		var cpu = Build (Firmware ());
+		cpu.SleepConfig = SleepConfig.McucrTiny;
+		cpu.Mmio.Data[MCUCR] = 0x20;          // SE, idle
+		var timer = new AttinyTimer1Peripheral (cpu);
+		cpu.WriteData (0x50, 0x08);
+
+		Step (cpu, 100);
+		var before = timer.DebugTCNT;
+		Step (cpu, 128 * 50);
+
+		Assert.That (timer.DebugTCNT, Is.InRange (before + 49, before + 51));
+	}
+
 	[Test (Description = "Timer 0 overflow wakes an idle CPU every 256 cycles, the same in every decoder and in RunUntil")]
 	public void Idle_TimerInterruptWakes_TheSameInEveryRunLoop ()
 	{

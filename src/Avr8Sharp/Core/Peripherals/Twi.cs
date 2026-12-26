@@ -79,6 +79,11 @@ public class TwiPeripheral
     };
 
     private readonly Cpu _cpu;
+    // Bus events take their time on this clock, which the sleep modes that stop clkI/O hold
+    private readonly ClockGate _clock;
+
+    /// <summary>The TWI's clock, for the power reduction register (PRTWI).</summary>
+    public ClockGate ClockGate => _clock;
     private readonly TwiConfig _config;
     private readonly uint _freqHz;
 
@@ -192,6 +197,7 @@ public class TwiPeripheral
     public TwiPeripheral(Cpu cpu, TwiConfig config, uint freqHz)
     {
         _cpu = cpu;
+        _clock = cpu.CreateClockGate(ClockKind.Io);
         _config = config;
         _freqHz = freqHz;
 
@@ -285,13 +291,13 @@ public class TwiPeripheral
                 {
                     // TWCR written again before the queued event was dispatched: this one gets a
                     // closure of its own, so each keeps its TWCR/TWDR values.
-                    _cpu.ScheduleClockEvent(CaptureDispatch(value, twdrValue), 0);
+                    _cpu.ScheduleClockEvent(CaptureDispatch(value, twdrValue), 0, _clock);
                     return true;
                 }
 
                 _dispatchTwcr = value;
                 _dispatchTwdr = twdrValue;
-                _dispatchEvent = _cpu.ScheduleClockEvent(_dispatchAction ??= () => Dispatch(_dispatchTwcr, _dispatchTwdr), 0);
+                _dispatchEvent = _cpu.ScheduleClockEvent(_dispatchAction ??= () => Dispatch(_dispatchTwcr, _dispatchTwdr), 0, _clock);
                 return true;
             }
 
@@ -354,7 +360,7 @@ public class TwiPeripheral
     {
         _busy = true;
         _awaitingCompletion = true;
-        _eventStartCycle = _cpu.Cycles;
+        _eventStartCycle = _clock.Cycles;
         _eventWireCycles = EmulateBusTiming ? (ulong)sclPeriods * (ulong)SclPeriodCycles : 0;
     }
 
@@ -364,7 +370,7 @@ public class TwiPeripheral
     /// </summary>
     private void Finish(Action apply)
     {
-        var remaining = _busy ? (long)(_eventStartCycle + _eventWireCycles) - (long)_cpu.Cycles : 0;
+        var remaining = _busy ? (long)(_eventStartCycle + _eventWireCycles) - (long)_clock.Cycles : 0;
         if (remaining <= 0)
         {
             _deferred = null;
@@ -382,7 +388,7 @@ public class TwiPeripheral
             _deferred = null;
             _busy = false;
             action();
-        }, (int)remaining);
+        }, (int)remaining, _clock);
     }
 
     // Ends every transfer, as clearing TWEN does: nothing in flight or queued is applied later
@@ -544,7 +550,8 @@ public class TwiPeripheral
     /// </summary>
     public bool SimulateIncomingAddress (byte address, bool isWrite)
     {
-        if (IsClockStretched)
+        // The address watch works in every sleep mode, but not with the TWI switched off in PRR
+        if (IsClockStretched || _clock.PowerReduced)
             return false;
         if (_slaveRole != SlaveRole.None)
         {

@@ -349,6 +349,11 @@ public class AdcPeripheral
     private ClockEventHandle _sampleEvent;
     private ClockEventHandle _completeEvent;
     private bool _dataLocked;
+    // Conversions take their time on clkADC, which runs in idle and ADC noise reduction only
+    private readonly ClockGate _clock;
+
+    /// <summary>The ADC's clock, for the power reduction register (PRADC).</summary>
+    public ClockGate ClockGate => _clock;
 
     public int SampleCycles
     {
@@ -428,6 +433,7 @@ public class AdcPeripheral
     public AdcPeripheral(Cpu cpu, AdcConfig config)
     {
         _cpu = cpu;
+        _clock = cpu.CreateClockGate(ClockKind.Adc);
         _config = config;
         _adc = new InterruptConfig(
             address: _config.AdcInterrupt,
@@ -483,7 +489,7 @@ public class AdcPeripheral
                 if ((value & ADEN) == 0)
                 {
                     // Special case: reading while the ADC is not enabled should return 0
-                    cpu.ScheduleClockEvent(() => CompleteAdcRead(0), SampleCycles);
+                    cpu.ScheduleClockEvent(() => CompleteAdcRead(0), SampleCycles, _clock);
                     return true;
                 }
 
@@ -493,6 +499,14 @@ public class AdcPeripheral
 
             return true;
         });
+
+        // "Enter ADC Noise Reduction mode (or Idle mode). The ADC will start a conversion once the CPU has
+        // been halted", with single conversion mode selected and the ADC interrupt enabled (ADC Noise Canceler)
+        _cpu.OnSleep += _ =>
+        {
+            if (_cpu.SleepMode is not (SleepMode.Idle or SleepMode.AdcNoiseReduction) || _converting) return;
+            if ((_cpu.Mmio.Data[_config.ADCSRA] & (ADEN | ADIE | ADATE)) == (ADEN | ADIE)) StartConversion(3, 26);
+        };
 
         if (config.TriggerFlags != null)
         {
@@ -604,8 +618,8 @@ public class AdcPeripheral
         _convertingInput = input;
         _convertingReference = _cachedReferenceVoltage;
         var prescaler = Prescaler;
-        _sampleEvent = _cpu.ScheduleClockEvent(_sampleAction, sampleHalfClocks * prescaler / 2);
-        _completeEvent = _cpu.ScheduleClockEvent(_completeAdcAction, totalHalfClocks * prescaler / 2);
+        _sampleEvent = _cpu.ScheduleClockEvent(_sampleAction, sampleHalfClocks * prescaler / 2, _clock);
+        _completeEvent = _cpu.ScheduleClockEvent(_completeAdcAction, totalHalfClocks * prescaler / 2, _clock);
     }
 
     private double Volts(int channel) => ReadChannelVolts != null ? ReadChannelVolts(channel) : ChannelValues[channel];

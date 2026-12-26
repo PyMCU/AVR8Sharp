@@ -165,6 +165,11 @@ public class AttinyTimer1Peripheral
     private readonly InterruptConfig _ovf;
     private readonly InterruptConfig _ocfa;
     private readonly InterruptConfig _ocfb;
+    // Counted on this clock, so the timer stands still in the sleep modes that stop clkI/O
+    private readonly ClockGate _clock;
+
+    /// <summary>The timer's clock, for the power reduction register (PRTIM1).</summary>
+    public ClockGate ClockGate => _clock;
 
     /// <param name="cpu">The CPU</param>
     /// <param name="config">The register map, the ATtiny85 one by default</param>
@@ -172,6 +177,7 @@ public class AttinyTimer1Peripheral
     public AttinyTimer1Peripheral(Cpu cpu, AttinyTimer1Config? config = null, uint clockFrequency = 8_000_000)
     {
         _cpu = cpu;
+        _clock = cpu.CreateClockGate(ClockKind.Io);
         _config = config ?? new AttinyTimer1Config();
         _clockFrequency = clockFrequency;
         _countAction = () => Count(true);
@@ -209,7 +215,7 @@ public class AttinyTimer1Peripheral
             _tcntNext = value;
             _tcntUpdated = true;
             _cpu.CancelClockEvent(_countEvent);
-            _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+            _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
             return false;
         });
 
@@ -246,7 +252,7 @@ public class AttinyTimer1Peripheral
             Count(false);
             if ((value & PSR1) != 0)
             {
-                _lastUnit = _cpu.Cycles * _cycleUnits;
+                _lastUnit = _clock.Cycles * _cycleUnits;
             }
 
             // FOC1x and PSRx are strobes and always read as zero, but TSM keeps PSR0 set for Timer0.
@@ -374,7 +380,7 @@ public class AttinyTimer1Peripheral
 
     public void Count(bool reschedule)
     {
-        var now = _cpu.Cycles * _cycleUnits;
+        var now = _clock.Cycles * _cycleUnits;
 
         if (_clockUnits != 0 && now >= _lastUnit + _clockUnits)
         {
@@ -414,7 +420,7 @@ public class AttinyTimer1Peripheral
             // shortcut: an edge still held back by the dead time lands at once when the clock changes
             ApplyRise(0, ulong.MaxValue - 1);
             ApplyRise(1, ulong.MaxValue - 1);
-            _lastUnit = divider != 0 ? _cpu.Cycles * _cycleUnits : 0;
+            _lastUnit = divider != 0 ? _clock.Cycles * _cycleUnits : 0;
             _updateDivider = false;
             // The TCCR1 write that asked for the new divider queued a count of its own: keep one
             _cpu.CancelClockEvent(_countEvent);
@@ -547,8 +553,8 @@ public class AttinyTimer1Peripheral
         }
 
         if (unit == ulong.MaxValue) return;
-        var cycles = (long)((unit + _cycleUnits - 1) / _cycleUnits) - (long)_cpu.Cycles;
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)Math.Min(cycles, int.MaxValue));
+        var cycles = (long)((unit + _cycleUnits - 1) / _cycleUnits) - (long)_clock.Cycles;
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)Math.Min(cycles, int.MaxValue), _clock);
     }
 
     /// <summary>Applies a new clock source or prescaler on the next cycle, restarting the prescaler.</summary>
@@ -556,7 +562,7 @@ public class AttinyTimer1Peripheral
     {
         _updateDivider = true;
         _cpu.CancelClockEvent(_countEvent);
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
     }
 
     private static ulong Gcd(ulong a, ulong b)
