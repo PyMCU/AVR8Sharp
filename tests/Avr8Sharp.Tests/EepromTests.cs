@@ -537,6 +537,26 @@ public class Eeprom : AvrTestBase
 		});
 	}
 
+	[Test(Description = "Safety: one EECR write that sets EEMPE and EEPE together does not start a write; EEMPE must be set before")]
+	public void EempeAndEepeInOneWrite_DoesNotWrite()
+	{
+		Cpu.WriteData(EEARL, 5);
+		Cpu.WriteData(EEDR, 0x42);
+
+		Cpu.WriteData(EECR, (byte)(EEMPE | EEPE));
+		Assert.That(Cpu.ReadData(EECR) & EEPE, Is.Zero, "no write started");
+		Cpu.Cycles += 100_000;
+		Cpu.Tick();
+		Assert.That(_backend.ReadMemory(5), Is.EqualTo(0xFF));
+
+		// The sbi of the procedure writes EEMPE | EEPE too, but EEMPE was set by the write before
+		Cpu.WriteData(EECR, (byte)EEMPE);
+		Cpu.WriteData(EECR, (byte)(EEMPE | EEPE));
+		Cpu.Cycles += 100_000;
+		Cpu.Tick();
+		Assert.That(_backend.ReadMemory(5), Is.EqualTo(0x42));
+	}
+
 	[Test(Description = "Timing: Reading EEPROM must halt the CPU for 4 clock cycles")]
 	public void ReadHaltCycles_ShouldHaltCpuForFourCycles()
 	{

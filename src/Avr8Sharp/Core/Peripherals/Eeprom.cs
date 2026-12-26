@@ -99,6 +99,9 @@ public class EepromPeripheral
         cpu.Mmio.RegisterWrite(_config.EECR, (eecr, _, _, _) =>
         {
             var addr = (ushort)((cpu.Mmio.Data[_config.EEARH] << 8) | cpu.Mmio.Data[_config.EEARL]);
+            // "The EEMPE bit must be written to one before a logical one is written to EEPE, otherwise no
+            // EEPROM write takes place" (EECR): only a window opened by an earlier write counts.
+            var writeEnabled = cpu.Cycles < _writeEnabledCycles;
 
             // EEPE is set only by the write sequence below and cleared by hardware when the
             // programming finishes; writing zero to it (e.g. toggling EERIE) must not clear it.
@@ -129,7 +132,7 @@ public class EepromPeripheral
             if ((eecr & EEPE) != 0)
             {
                 // If EEMPE is zero, setting EEPE will have no effect.
-                if (cpu.Cycles >= _writeEnabledCycles)
+                if (!writeEnabled)
                 {
                     if (cpu.Cycles >= _writeCompleteCycles) cpu.Mmio.Data[_config.EECR] &= ~EEPE & 0xFF;
                     return true;
