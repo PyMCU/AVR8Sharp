@@ -6,15 +6,17 @@ namespace Avr8Sharp.TestKit.Boards;
 /// <summary>
 /// Pre-configured simulation for the <b>Arduino Mega 2560</b> (ATmega2560).
 /// <para>
-/// Includes all 11 GPIO ports (A–L), six timers (0–5), and four USART
-/// channels (Serial0–3). Each serial channel is captured in a
-/// <see cref="SerialProbe"/> accessible via <see cref="Serial0"/>–<see cref="Serial3"/>.
+/// Includes all 11 GPIO ports (A–L), six timers (0–5), four USART channels (Serial0–3), the
+/// EEPROM, SPI, TWI, the ADC, the analog comparator, the watchdog, the clock prescaler, both power
+/// reduction registers and flash self-programming. Each serial channel is captured in a
+/// <see cref="SerialProbe"/> accessible via <see cref="Serial0"/>–<see cref="Serial3"/>. SPI and TWI
+/// are wired to scripted slaves (<see cref="SpiBus"/>, <see cref="TwiBus"/>) so transfers always complete.
 /// </para>
 /// </summary>
 /// <example>
 /// <code>
-/// var mega = new ArduinoMegaSimulation()
-///     .WithHex(File.ReadAllText("sketch.hex"));
+/// var mega = new ArduinoMegaSimulation();
+/// mega.WithHex(File.ReadAllText("sketch.hex"));
 ///
 /// mega.RunMilliseconds(1000);
 ///

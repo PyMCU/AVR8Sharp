@@ -7,15 +7,16 @@ namespace Avr8Sharp.TestKit.Boards;
 /// Pre-configured simulation for the <b>Arduino Uno</b> (ATmega328P).
 /// <para>
 /// All standard peripherals are created automatically:
-/// three GPIO ports (B, C, D), three timers (0, 1, 2), USART0, EEPROM, SPI, TWI, ADC and the watchdog.
+/// three GPIO ports (B, C, D), three timers (0, 1, 2), USART0, EEPROM, SPI, TWI, ADC, the analog
+/// comparator, the watchdog, the clock prescaler, the power reduction register and flash self-programming.
 /// Serial output is captured in <see cref="Serial"/>. SPI and TWI are wired to scripted slaves
 /// (<see cref="SpiBus"/>, <see cref="TwiBus"/>) so transfers always complete.
 /// </para>
 /// </summary>
 /// <example>
 /// <code>
-/// var uno = new ArduinoUnoSimulation()
-///     .WithHex(File.ReadAllText("sketch.hex"));
+/// var uno = new ArduinoUnoSimulation();
+/// uno.WithHex(File.ReadAllText("sketch.hex"));
 ///
 /// uno.RunMilliseconds(500);
 ///

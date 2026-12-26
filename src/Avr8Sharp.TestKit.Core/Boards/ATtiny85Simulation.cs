@@ -6,11 +6,12 @@ namespace Avr8Sharp.TestKit.Boards;
 /// <summary>
 /// Pre-configured simulation for the <b>ATtiny85</b>.
 /// <para>
-/// All standard peripherals are created automatically:
-/// Port B (the only GPIO port), Timer 0, Timer 1 with its PLL, the EEPROM, the ADC, the watchdog
-/// and the clock prescaler (CLKPR).
-/// The ATtiny85 has no hardware USART; use the USI peripheral via
-/// <see cref="AvrTestSimulation.AddUsart"/> if needed.
+/// Its peripherals are created automatically:
+/// Port B (the only GPIO port), Timer 0, Timer 1 with its PLL, the USI, the EEPROM, the ADC, the
+/// analog comparator, the watchdog, the clock prescaler (CLKPR), the power reduction register and
+/// flash self-programming.
+/// The ATtiny85 has no hardware USART; its serial interface is the <see cref="Usi"/>, which firmware
+/// uses for SPI and I2C and whose other side is played through the pins of <see cref="PortB"/>.
 /// </para>
 /// <para>
 /// Timer 1 note: the ATtiny85 TC1 is an 8-bit timer with its own register layout (TCCR1 with
@@ -20,8 +21,8 @@ namespace Avr8Sharp.TestKit.Boards;
 /// </summary>
 /// <example>
 /// <code>
-/// var tiny = new ATtiny85Simulation()
-///     .WithHex(File.ReadAllText("firmware.hex"));
+/// var tiny = new ATtiny85Simulation();
+/// tiny.WithHex(File.ReadAllText("firmware.hex"));
 ///
 /// tiny.RunMilliseconds(250);
 ///
