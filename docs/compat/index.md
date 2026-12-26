@@ -39,22 +39,23 @@ parts without EIND, and `XCH`, `LAC`, `LAS` and `LAT` on every classic core.
 
 Known limitations:
 
-- TWI slave mode works by bytes, with the host as the master, and the TWI does not drive or
-  read SCL and SDA. Lost arbitration and bus errors are statuses the host raises, not an
-  electrical model of the bus. The USART drives TXD and RXD and the SPI its four pins; see
-  [Serial interfaces on the pins](../peripherals/serial-pins.md). XCK and the pins of the
-  USART in master SPI mode are not driven.
 - No USB controller. The ATmega32U4 is not supported.
-- Self-programming exists on the Uno, Mega and ATtiny85 presets only; on the ATtiny13 and
-  ATtiny24/44/84 presets SPM runs as a NOP. The read protection of the boot lock bits is not
-  modelled.
-- The fuses are values the firmware reads. Apart from BOOTRST, BOOTSZ, the boot lock bits and
-  SELFPRGEN, they do not configure the emulator: the clock is set with `WithFrequency` and the
-  wake-up time with `Cpu.OscillatorStartUpCycles`.
-- The ATmega2560 external memory interface (XMCRA/XMCRB) is not modelled.
-- The USART, SPI and TWI report `BaudRate`, `SpiFrequency` and `SclFrequency` from the
-  frequency they were created with; their timing in cycles does not depend on it. Everything
-  else on the presets follows `WithFrequency` and CLKPR.
+- Where no datasheet says what the chip does, the emulator keeps its own rule: the opcodes a
+  part does not have are not refused (`MUL`, `JMP` and `CALL` run on an ATtiny; a reserved
+  opcode and `DES` do nothing), a data address beyond the internal RAM, without external
+  memory, throws, and the registers of a peripheral that the power reduction register has
+  stopped can still be read and written.
+- The serial peripherals run on their pins (see
+  [Serial interfaces on the pins](../peripherals/serial-pins.md)), with what a whole CPU cycle
+  can show: the spike filter and the slew-rate limiter of the TWI are not there.
+- The fuses that act are BOOTRST, BOOTSZ, the boot lock bits, SELFPRGEN, CKDIV8, WDTON, and SUT
+  with CKSEL for the start-up time; the frequency of the clock is the board's
+  (`WithFrequency`), whatever CKSEL says.
+- The external memory interface of the ATmega2560 is a memory, not a bus: ALE, RD, WR and the
+  address lines do not move during an access.
+- `TwiPeripheral.SclFrequency` is computed from the frequency the TWI was created with; its
+  timing in cycles does not depend on it. Everything else on the presets follows
+  `WithFrequency`, CLKPR and, on the ATtinies, OSCCAL.
 - Each peripheral section of the [Peripherals](../peripherals/index.md) page lists what it
   does not model.
 - No ELF loading, and no state snapshot in C#. The EEPROM image of an `.eep` file loads through
