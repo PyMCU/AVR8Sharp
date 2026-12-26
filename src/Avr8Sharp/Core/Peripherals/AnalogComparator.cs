@@ -85,6 +85,12 @@ public class AnalogComparatorPeripheral
     private readonly InterruptConfig _aci;
     private readonly Action _syncAction;
     private ClockEventHandle _syncEvent;
+    // The changes in the synchroniser, oldest first: each with the count of the I/O clock it reaches ACO on
+    private const int Line = 8;
+    private readonly ulong[] _syncDue = new ulong[Line];
+    private readonly bool[] _syncLevel = new bool[Line];
+    private int _syncHead;
+    private int _syncCount;
     // The comparison entering the synchroniser, and the synchronised output (ACO)
     private bool _output;
     private bool _aco;
@@ -143,7 +149,7 @@ public class AnalogComparatorPeripheral
             flagRegister: config.Acsr,
             flagMask: ACI
         );
-        _syncAction = Synchronised;
+        _syncAction = Serve;
 
         cpu.Mmio.RegisterWrite(config.Acsr, WriteAcsr);
         cpu.Mmio.RegisterWrite(config.Adcsra, WriteInputSelect);
@@ -165,18 +171,53 @@ public class AnalogComparatorPeripheral
         var output = Compare();
         if (output == _output) return;
         _output = output;
-        // A change that is undone before it is synchronised never reaches ACO
-        _cpu.CancelClockEvent(_syncEvent);
         // Two cycles from the change of the inputs: from the landing of the register write that chose them (the end of
-        // its cycle), from the clock event or the host's call that moved a voltage (Cpu.EventCycle)
-        if (output != _aco)
-            _syncEvent = _cpu.ScheduleClockEvent(_syncAction, (int)Math.Max(1, (long)(_cpu.EventCycle + SyncCycles) - (long)_cpu.Cycles), _clock);
+        // its cycle), from the clock event or the host's call that moved a voltage (Cpu.EventCycle). "The synchronization
+        // introduces a delay of 1 - 2 clock cycles": a delay, so a change undone a cycle or more later still passes, on its
+        // own cycle; only two changes on the same cycle, which no clock edge can tell apart, are no change at all
+        var due = _clock.Cycles + (ulong)Math.Max(1, (long)(_cpu.EventCycle + SyncCycles) - (long)_cpu.Cycles);
+        if (_syncCount > 0 && _syncDue[(_syncHead + _syncCount - 1) & (Line - 1)] == due)
+        {
+            if (--_syncCount == 0) _cpu.CancelClockEvent(_syncEvent);
+            return;
+        }
+
+        // shortcut: changes far closer than a cycle apart; the oldest arrives early to make room
+        if (_syncCount == Line) Arrive();
+        var tail = (_syncHead + _syncCount) & (Line - 1);
+        _syncDue[tail] = due;
+        _syncLevel[tail] = output;
+        if (++_syncCount == 1) _syncEvent = _cpu.ScheduleClockEvent(_syncAction, (int)(due - _clock.Cycles), _clock);
+    }
+
+    // The synchroniser lets go of everything in it (ACD set, PRADC on the ATtinies, a reset)
+    private void ClearSynchroniser()
+    {
+        _cpu.CancelClockEvent(_syncEvent);
+        _syncCount = 0;
+        _output = _aco;
+    }
+
+    private void Serve()
+    {
+        var now = _clock.Cycles;
+        while (_syncCount > 0 && _syncDue[_syncHead] <= now) Arrive();
+        if (_syncCount > 0) _syncEvent = _cpu.ScheduleClockEvent(_syncAction, (int)Math.Max(1, (long)(_syncDue[_syncHead] - now)), _clock);
+    }
+
+    private void Arrive()
+    {
+        var level = _syncLevel[_syncHead];
+        _syncHead = (_syncHead + 1) & (Line - 1);
+        _syncCount--;
+        Synchronised(level);
     }
 
     // ACO has no reset value ("N/A"): it is the comparison of the inputs, without an event
     private void Reset()
     {
         _writeAddress = 0;
+        _syncCount = 0;
         _output = _aco = Compare();
         var acsr = _cpu.Mmio.Data[_config.Acsr];
         _cpu.Mmio.Data[_config.Acsr] = (byte)(_aco ? acsr | ACO : acsr & ~ACO);
@@ -195,8 +236,7 @@ public class AnalogComparatorPeripheral
         if ((acsr & ACD) != 0 && (old & ACD) == 0)
         {
             // Switched off: whatever was being synchronised is lost
-            _cpu.CancelClockEvent(_syncEvent);
-            _output = _aco;
+            ClearSynchroniser();
         }
 
         if (_config.AcicMask != 0) _timer?.SelectComparatorCapture((acsr & _config.AcicMask) != 0);
@@ -232,16 +272,17 @@ public class AnalogComparatorPeripheral
     private bool AdcShutDown => _adc != null &&
         (_writeAddress == _config.Prr && _config.Prr != 0 ? (_writeValue & 1) != 0 : _adc.ClockGate.PowerReduced);
 
-    private void Synchronised()
+    private void Synchronised(bool level)
     {
         if (Stopped)
         {
             // A comparator that "cannot be used" moves nothing: ACO keeps its value, ACI is not set
-            _output = _aco;
+            ClearSynchroniser();
             return;
         }
 
-        _aco = _output;
+        if (level == _aco) return;
+        _aco = level;
         var acsr = _cpu.Mmio.Data[_config.Acsr];
         _cpu.Mmio.Data[_config.Acsr] = (byte)(_aco ? acsr | ACO : acsr & ~ACO);
         // ACIS1:0 = 00 toggle, 01 reserved, 10 falling edge, 11 rising edge

@@ -83,15 +83,20 @@ public class AnalogComparatorTests : AvrTestBase
 		Assert.That (Acsr & ACO, Is.Zero);
 	}
 
-	[Test (Description = "A change undone before it is synchronised never reaches ACO or ACI")]
+	[Test (Description = "\"The synchronization introduces a delay of 1 - 2 clock cycles\": a change undone on the same cycle never reaches ACO or ACI; one held for a cycle is delayed, not lost")]
 	public void ChangeShorterThanSynchronisationIsLost ()
 	{
+		_comparator.Ain0Volts = 2.0;
+		_comparator.Ain0Volts = 0;
+		RunTo (10);
+		Assert.That (Acsr & (ACO | ACI), Is.Zero, "changed and changed back on the same cycle");
+
 		_comparator.Ain0Volts = 2.0;
 		Cpu.Cycles++;
 		Cpu.Tick ();
 		_comparator.Ain0Volts = 0;
-		RunTo (10);
-		Assert.That (Acsr & (ACO | ACI), Is.Zero);
+		RunTo (20);
+		Assert.That (Acsr & (ACO | ACI), Is.EqualTo (ACI), "held for a cycle: ACO pulses two cycles later and ACI (toggle) is set");
 	}
 
 	[Test (Description = "ACO is read-only and ACI is cleared by writing a one, not a zero")]

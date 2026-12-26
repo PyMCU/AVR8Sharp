@@ -477,8 +477,9 @@ the prescaler, and a running conversion keeps its timing.
 `AnalogComparatorPeripheral` compares AIN0 with AIN1 and sets ACO when AIN0 is higher. Every
 preset mounts it as `Comparator`. It models ACSR: ACD, ACBG (the band gap replaces AIN0), ACO,
 ACI with its interrupt on toggle, falling or rising edge, and ACIE. A new result reaches ACO,
-ACI and the input capture two CPU cycles after the inputs change, and a change undone within
-those two cycles is never seen.
+ACI and the input capture two CPU cycles after the inputs change. The synchroniser delays every
+change by those two cycles, so a short one still passes, late, on its own cycle; only a change
+undone on the same cycle is never seen.
 
 With the ADC shut down by PRADC the megas' comparator cannot use the ADC multiplexer: its
 negative input is AIN1 whatever ACME says (the datasheet excludes the multiplexer and names no
