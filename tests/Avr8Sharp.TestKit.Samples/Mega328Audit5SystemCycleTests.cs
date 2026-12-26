@@ -322,7 +322,8 @@ loop:       rjmp loop");
         uno.RunInstructions(1);
         var c = uno.Cpu.Cycles + 1;
         var tTout = (ulong)uno.Cpu.ResetDelayCycles;
-        Assert.That(tTout, Is.EqualTo(16_384UL + 14 + 1_024_000), "CKSEL 1111, SUT 11 at 16 MHz");
+        // tTOUT's own value (16K CK + 19 CK + 65 ms by DS80000855C 3.1.1) is pinned in Mega328Audit5ResetDelayClarificationFindingTests
+        Assert.That(tTout, Is.GreaterThan(16_384UL + 1_024_000), "CKSEL 1111, SUT 11 at 16 MHz");
         while (passes.Count < 2) uno.RunCycles(363);
         Assert.Multiple(() =>
         {
@@ -336,8 +337,8 @@ loop:       rjmp loop");
 
     [Test(Description = "10.1: \"If an enabled interrupt occurs while the MCU is in a sleep mode, the MCU wakes up. The MCU is then halted for " +
                         "four cycles in addition to the start-up time\"; Table 10-1: the main clock source runs in idle, so no start-up; the " +
-                        "interrupt response takes four cycles (7.7.1). From the cycle the INT0 level is applied: one in which it is seen, 4 " +
-                        "of halt, 4 of response, as the power-down case on the same preset adds the 6 CK start-up")]
+                        "interrupt response takes four cycles (7.7.1). From the cycle the INT0 level is dated: 4 of halt, 4 of response. " +
+                        "The level is dated ahead: an undated one is seen a cycle late (Mega328Audit5InterruptHostEdgeSleepFindingTests)")]
     public void IdleWakeUp_IsFourCyclesBeforeTheResponse()
     {
         var uno = new ArduinoUnoSimulation();
@@ -358,9 +359,9 @@ loop:       sleep
         uno.PortD.SetPinValue(2, true);
         uno.RunMilliseconds(1);
         Assert.That(uno.Cpu.IsSleeping, Is.True);
-        var low = uno.Cpu.Cycles;
-        uno.PortD.SetPinValue(2, false);
+        var low = uno.Cpu.Cycles + 5;
+        uno.PortD.SetPinValue(2, false, low);
         uno.RunMilliseconds(1);
-        Assert.That((long)(dispatched - low), Is.EqualTo(1 + 4 + 4));
+        Assert.That((long)(dispatched - low), Is.EqualTo(4 + 4));
     }
 }
