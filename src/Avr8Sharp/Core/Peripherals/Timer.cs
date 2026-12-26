@@ -1653,7 +1653,7 @@ public class TimerPeripheral
         if (_timerMode == TimerMode.PWMPhaseCorrect || _timerMode == TimerMode.PWMPhaseFrequencyCorrect)
         {
             // The clocks that leave BOTTOM and TOP turn the counter round, or it holds (TOP = 0)
-            if (val == 0 && (_cachedTop == 0 || !_countingUp) || _countingUp && val == _cachedTop) return 0;
+            if (val == 0 && (_cachedTop == 0 || !_countingUp) || val == _cachedTop && (_countingUp || val == _tcntWritten)) return 0;
             if (!_countingUp)
             {
                 next = 0;
@@ -1966,6 +1966,8 @@ public class TimerPeripheral
                 continue;
             }
 
+            // A counter written to a fixed TOP leaves it downwards on this clock, as one that turns there does
+            var fromWrittenTop = prev == blocked && !_countingUp && prev == _cachedTop;
             var turn = false;
             if (_countingUp)
             {
@@ -2016,6 +2018,13 @@ public class TimerPeripheral
 
                 if (_ocrUpdateMode == (_countingUp ? OcrUpdateMode.Bottom : OcrUpdateMode.Top)) UpdateOcrs();
                 if (!_countingUp && _config.Bits == 8) LevelAtTop();
+            }
+            else if (fromWrittenTop && _config.Bits == 8)
+            {
+                // "The timer starts counting from a value higher than the one in OCRnx, and for that reason misses the
+                // Compare Match and hence the OCnx change that would have happened on the way up": at TOP the output
+                // takes the level of the up-counting match all the same
+                LevelAtTop();
             }
 
             blocked = -1;
