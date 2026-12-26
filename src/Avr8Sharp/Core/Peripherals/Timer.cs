@@ -1175,9 +1175,19 @@ public class TimerPeripheral
         if (_readHeld && ReadStillHeld()) return _readAtSleep;
         // A read counts the clocks gone by and nothing more: a TCNTn or TCCRnB write still waiting for its count event is
         // left to that event, so that a read by the host, which may come on the cycle of the write, changes nothing after it
-        _readDefers = (_tcntUpdated || _updateDivider) && _cpu.IsClockEventPending(_countEvent);
-        Count(false);
-        _readDefers = false;
+        if (_tcntUpdated || _updateDivider)
+        {
+            _readDefers = _cpu.IsClockEventPending(_countEvent);
+            Count(false);
+            _readDefers = false;
+        }
+        else
+        {
+            // The common case, a firmware polling the counter: the plain clocks since the last count, and Count only if a
+            // clock that does more than count is due, which it would otherwise find out at length
+            Sync();
+            if (_divider != 0 && Now - _lastCycle >= _divider) Count(false);
+        }
         // A write of TCNTn whose count event has not come yet reads as written
         var tcnt = _tcntUpdated ? _tcntNext : _tcnt;
         // Frozen: the count of the moment PRTIMn stopped it, and the high byte latch stays as it is
