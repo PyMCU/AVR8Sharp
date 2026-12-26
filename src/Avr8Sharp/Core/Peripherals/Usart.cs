@@ -1160,7 +1160,8 @@ public class UsartPeripheral
 
     /// <summary>
     /// Delivers a received frame to the USART: the start bit is detected now, and the frame is
-    /// complete now (<paramref name="immediate"/>) or one frame time later. <paramref name="value"/>
+    /// complete now (<paramref name="immediate"/>) or when its first stop bit has been sampled, as on
+    /// the pins (USBSn does not count: "The Receiver ignores this setting"). <paramref name="value"/>
     /// holds the data bits, with the ninth in bit 8. <paramref name="frameError"/> models a zero
     /// first stop bit (FE; in multi-processor mode with 5 to 8 data bits, a data frame) and
     /// <paramref name="parityError"/> a parity mismatch (UPE, reported only while UPMn1 enables parity checking). Up to two frames wait in the receive
@@ -1185,10 +1186,24 @@ public class UsartPeripheral
             _incomingRxBuffer = value;
             _incomingFrameError = frameError;
             _incomingParityError = parityError;
-            _rxFrameEndEvent = _cpu.ScheduleClockEvent(_rxCompleteAction, _cachedCyclesPerChar, _clock);
+            _rxFrameEndEvent = _cpu.ScheduleClockEvent(_rxCompleteAction, RxFrameCycles, _clock);
         }
 
         return true;
+    }
+
+    // From the start bit to the moment the frame is in the receive buffer: "When the first stop bit is received ... the
+    // contents of the Shift Register will be moved into the receive buffer" (Receiving Frames with 5 to 8 Data Bits),
+    // and USBSn: "The Receiver ignores this setting". The pins give the same moment: the third sample of the first stop
+    // bit (samples 8, 9 and 10 of 16, 4, 5 and 6 of 8), or its sampling edge in mid-bit in synchronous mode.
+    private int RxFrameCycles
+    {
+        get
+        {
+            var stopBit = 1 + BitsPerChar + (ParityEnabled ? 1 : 0);
+            var ticks = SyncMode ? 2 * stopBit + 1 : stopBit * Multiplier + Multiplier / 2 + 1;
+            return ticks * (UBRR + 1);
+        }
     }
 
     // "A Data OverRun occurs when the receive buffer is full (two characters), it is a new character

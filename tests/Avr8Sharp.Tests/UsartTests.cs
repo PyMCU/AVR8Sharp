@@ -741,7 +741,9 @@ public class Usart : AvrTestBase
 			Assert.That ((Cpu.Mmio.Data[UCSR0A] & TXC), Is.EqualTo(TXC));
 		}
 		
-		[Test(Description = "Should be ready to recieve the next byte after ~1.04ms when baudrate set to 9600")]
+		// "When the first stop bit is received ... the contents of the Shift Register will be moved into the receive buffer"
+		// (Receiving Frames with 5 to 8 Data Bits): at its third sample, (9 x 16 + 9) x 104 = 15,912 cycles
+		[Test(Description = "Should be ready to receive the next byte after ~0.99 ms when baudrate set to 9600: the first stop bit sampled")]
 		public void ReadyToReceive()
 		{
 			var rxCompleteCallback = 0;
@@ -750,7 +752,7 @@ public class Usart : AvrTestBase
 			Cpu.WriteData (UCSR0B, RXEN);
 			Cpu.WriteData (UBRR0L, 103); // baud: 9600
 			Assert.That (_usart.WriteByte(0x42), Is.True);
-			Cpu.Cycles += 16_000; // 1ms
+			Cpu.Cycles += 15_911;
 			Cpu.Tick();
             Assert.Multiple(() =>
             {
@@ -758,7 +760,7 @@ public class Usart : AvrTestBase
                 Assert.That(_usart.RxBusy, Is.True);
                 Assert.That(rxCompleteCallback, Is.EqualTo(0));
             });
-            Cpu.Cycles += 800; // 0.05ms
+            Cpu.Cycles += 1;
 			Cpu.Tick();
             Assert.Multiple(() =>
             {
