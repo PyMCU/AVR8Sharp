@@ -291,6 +291,10 @@ public class SelfProgrammingPeripheral
         RstdisblBit = 8 + 7,
         // MCUCR bit 6 BODS, bit 5 BODSE ("only available for picoPower devices ATmega48PA/88PA/168PA/328P")
         BodControl = 0x55, Bods = 0x40, Bodse = 0x20,
+        // Extended fuse BODLEVEL2:0; Table 10-1, column BOD Disable: power-down, power-save, standby, extended standby;
+        // 10.2: "the wake-up time from sleep mode will be approximately 60 µs"
+        BodLevelBits = 0x07 << 16,
+        BodsSleepModes = [SleepMode.PowerDown, SleepMode.PowerSave, SleepMode.Standby, SleepMode.ExtendedStandby],
         FusePins = Atmega328PFusePins,
         StatePins = Atmega328PStatePins,
         Assr = 0xb6,
@@ -364,6 +368,10 @@ public class SelfProgrammingPeripheral
         // ATtiny44 D and ATtiny84 B on; earlier revisions read zero there)
         FusePins = Attiny85FusePins,
         BodControl = 0x55, Bods = 0x80, Bodse = 0x04,
+        // High fuse BODLEVEL2:0; 7.2: BOD disable "in Power-Down sleep mode", and "When the BOD has been disabled, the
+        // wake-up time from sleep mode will be the same as that for wakeing up from RESET"
+        BodLevelBits = 0x07 << 8,
+        BodsWakeUpIsResetTime = true,
         // The PLL clock (0001) multiplies the RC oscillator; 0011 is the same oscillator in ATtiny15 mode
         CalibratedOscillator = low => (low & 0x0f) is 1 or 2 or 3,
         // "The ATtiny15 compatibility mode is selected by writing the code "0011" to the CKSEL fuses"
@@ -405,6 +413,8 @@ public class SelfProgrammingPeripheral
         RstdisblBit = 8 + 0,
         // BODCR (I/O 0x30): bit 1 BODS, bit 0 BODSE
         BodControl = 0x50, Bods = 0x02, Bodse = 0x01,
+        // High fuse BODLEVEL1:0 (bits 2:1); 7.2: BOD disable "in Power-Down sleep mode", wake-up "approximately 60µs"
+        BodLevelBits = 0x06 << 8,
         // CKSEL1:0 = 01 and 10: the 4.8 MHz and 9.6 MHz calibrated oscillators
         CalibratedOscillator = low => (low & 0x03) is 1 or 2,
         Osccal = 0x51,
@@ -455,6 +465,9 @@ public class SelfProgrammingPeripheral
         // ATtiny44 D and ATtiny84 B on; earlier revisions read zero there)
         FusePins = AttinyX4FusePins,
         BodControl = 0x55, Bods = 0x80, Bodse = 0x04,
+        // High fuse BODLEVEL2:0; 7.2: BOD disable "in Power-Down and Stand-By sleep modes", wake-up "approximately 60µs"
+        BodLevelBits = 0x07 << 8,
+        BodsSleepModes = [SleepMode.PowerDown, SleepMode.Standby],
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x51,
         // "The RSIG and SPMEN bits will auto-clear after three CPU cycles"
@@ -1122,6 +1135,27 @@ public class SelfProgrammingPeripheral
         return true;
     }
 
+    /// <summary>
+    /// The sleep that begins now turns the brown-out detector off: BODS is active, the BODLEVEL fuses enable the detector
+    /// ("When the Brown-out Detector (BOD) is enabled by BODLEVEL fuses") and the mode is one where BODS acts.
+    /// </summary>
+    internal bool BodOffInSleep(SleepMode mode) =>
+        _config.BodControl != 0 && (_cpu.Mmio.Data[_config.BodControl] & _config.Bods) != 0
+        && (Fuses & _config.BodLevelBits) != _config.BodLevelBits && Array.IndexOf(_config.BodsSleepModes, mode) >= 0;
+
+    /// <summary>
+    /// The wake-up time, in CPU cycles, after a sleep with the detector off, given the one with it on: the time of a reset
+    /// on the ATtiny25/45/85 ("the wake-up time from sleep mode will be the same as that for wakeing up from RESET"), else
+    /// "approximately 60 µs", taken as 60 µs, or the start-up time where that is longer: the detector settles while the
+    /// oscillator starts.
+    /// </summary>
+    internal ulong BodOffWakeUp(ulong startUp)
+    {
+        if (_config.BodsWakeUpIsResetTime) return Math.Max(startUp, (ulong)Math.Max(0, _cpu.ResetDelayCycles));
+        var hz = _cpu._clock?.Frequency ?? FrequencyHz;
+        return Math.Max(startUp, (ulong)Math.Ceiling(_config.BodsWakeUpSeconds * hz));
+    }
+
     // "The application software must write this bit to the desired value twice within four cycles to change its value"
     private bool WriteJtd(byte value, byte oldValue, ushort address, byte mask)
     {
@@ -1274,6 +1308,14 @@ public class SelfProgrammingConfig
     public ushort BodControl { get; set; }
     /// <summary>The BODS bit of <see cref="BodControl"/>.</summary>
     public byte Bods { get; set; }
+    /// <summary>The BODLEVEL bits in the fuse word (low fuse bits 0-7, high 8-15, extended 16-23): all ones disable the detector.</summary>
+    public int BodLevelBits { get; set; }
+    /// <summary>The sleep modes in which BODS turns the detector off.</summary>
+    public SleepMode[] BodsSleepModes { get; set; } = [SleepMode.PowerDown];
+    /// <summary>The wake-up time after a sleep with the detector off: "approximately 60 µs" on the chips that give it.</summary>
+    public double BodsWakeUpSeconds { get; set; } = 60e-6;
+    /// <summary>The wake-up after a sleep with the detector off takes the time of a reset (ATtiny25/45/85).</summary>
+    public bool BodsWakeUpIsResetTime { get; set; }
     /// <summary>The BODSE bit of <see cref="BodControl"/>.</summary>
     public byte Bodse { get; set; }
     /// <summary>

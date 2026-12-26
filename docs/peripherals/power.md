@@ -161,8 +161,11 @@ BODS, the bit that switches the brown-out detector off for a sleep, can only be 
 timed sequence (BODS and BODSE together, then BODS alone within four cycles) and reads as one
 for three cycles after that. Every timed sequence counts the same way (CLKPCE, IVCE, WDCE,
 EEMPE, BODSE, JTD, SPMEN): the second write is taken up to the fourth cycle after the first,
-and the enable bit reads one until the end of that cycle. What the detector being off changes, the wake-up time, is not
-modelled: the datasheets give it as "approximately 60 µs".
+and the enable bit reads one until the end of that cycle. A sleep entered while BODS is active, with the BODLEVEL fuses
+enabling the detector and in a mode where BODS acts, wakes more slowly: in 60 µs on the
+ATmega328P, ATtiny24/44/84 and ATtiny13A ("approximately 60 µs"), or the start-up time where
+that is longer, and in the time of a reset on the ATtiny25/45/85 ("the same as that for wakeing
+up from RESET"). The ATmega2560 has no BODS.
 
 ## Clock gates and the power reduction register
 

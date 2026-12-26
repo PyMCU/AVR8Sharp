@@ -51,6 +51,8 @@ public unsafe partial class Cpu
 	private bool _sleeping;
 	// The cycle at which the wake-up in progress ends (the oscillator has started), 0 while fast asleep
 	private ulong _wakeAt;
+	// The sleep in progress began with BODS active: the brown-out detector is off, and the wake-up lasts longer
+	private bool _bodOffInSleep;
     #endregion
 
 	#region Public Properties
@@ -427,6 +429,8 @@ public unsafe partial class Cpu
 			var modeBits = (byte)((register >> config.ModeShift) & (config.Modes.Length - 1));
 			// A reserved value: the datasheets do not say what it selects, idle stops the least
 			SleepMode = config.Modes[modeBits] ?? SleepMode.Idle;
+			// "A sleep instruction must be executed while BODS is active in order to turn off the BOD for the actual sleep mode"
+			_bodOffInSleep = _selfProgramming?.BodOffInSleep (SleepMode) == true;
 			_sleeping = true;
 			_wakeAt = 0;
 			StopClocksForSleep ();
@@ -477,7 +481,8 @@ public unsafe partial class Cpu
 			_ => 0UL,
 		};
 		var divider = (ulong)Math.Max (1, _clock?.Prescaler ?? 1);
-		return (ck + divider - 1) / divider;
+		var cycles = (ck + divider - 1) / divider;
+		return _bodOffInSleep ? _selfProgramming!.BodOffWakeUp (cycles) : cycles;
 	}
 
 	/// <summary>
