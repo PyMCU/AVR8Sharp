@@ -473,11 +473,14 @@ public class SpiPeripheral
 	/// firmware has not read yet (the SPI is "double buffered in the receive direction" only, ATmega328P
 	/// datasheet, SPI overview). SPIF is set, and the SPI interrupt fires if SPIE is set.
 	/// The caller models the SS pin: it calls this only while it holds this slave selected.
+	/// The slave's "control logic will sample the incoming signal of the SCK pin", which needs its clock: with clkI/O
+	/// stopped by a sleep mode deeper than idle, or by PRSPI, the byte is not taken, as on the pins.
 	/// </summary>
-	/// <returns>False, with <paramref name="slaveByte"/> 0xFF, when the device is not an enabled slave or PRSPI stops it.</returns>
+	/// <returns>False, with <paramref name="slaveByte"/> 0xFF and nothing changed, when the device is not an enabled slave
+	/// or its clock is stopped (a sleep mode that stops clkI/O, or PRSPI).</returns>
 	public bool SimulateMasterTransfer (byte masterByte, out byte slaveByte)
 	{
-		if ((_cpu.Mmio.Data[_config.SPCR] & SPCR_SPE) == 0 || IsMaster || _clock.PowerReduced) {
+		if ((_cpu.Mmio.Data[_config.SPCR] & SPCR_SPE) == 0 || IsMaster || !_clock.Running) {
 			slaveByte = 0xFF;
 			return false;
 		}

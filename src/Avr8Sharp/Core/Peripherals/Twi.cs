@@ -821,11 +821,13 @@ public class TwiPeripheral
     /// after a general call, and raises TWINT. After a NACK the device is no longer addressed.
     /// </summary>
     /// <returns>True when the device acknowledges the byte; false on a NACK, and when it is not addressed as
-    /// a receiver or still holds SCL (<see cref="IsClockStretched"/>), in which cases nothing changes.</returns>
+    /// a receiver, still holds SCL (<see cref="IsClockStretched"/>) or has its clock stopped (the bits of a data byte
+    /// need clkI/O, which a sleep mode deeper than idle and PRTWI stop; only the address match runs without it), in
+    /// which cases nothing changes.</returns>
     public bool SimulateIncomingData (byte data)
     {
         BusOnPins = false;
-        if (IsClockStretched || _clock.PowerReduced || _slaveRole is not (SlaveRole.Receiver or SlaveRole.GeneralCallReceiver))
+        if (IsClockStretched || !_clock.Running || _slaveRole is not (SlaveRole.Receiver or SlaveRole.GeneralCallReceiver))
             return false;
 
         var ack = (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEA) != 0;
@@ -880,13 +882,14 @@ public class TwiPeripheral
     /// ACK asks for another byte and sets TWSR to 0xB8. NACK ends the transfer with 0xC0. ACK after a byte
     /// the firmware sent with TWEA clear, its last one, gives 0xC8. After 0xC0 and 0xC8 the device is no
     /// longer addressed, and a master that keeps reading gets 0xFF (datasheet, status codes for Slave
-    /// Transmitter mode). Does nothing unless the device is addressed as a slave transmitter and has
-    /// released SCL (<see cref="IsClockStretched"/>).
+    /// Transmitter mode). Does nothing unless the device is addressed as a slave transmitter, has
+    /// released SCL (<see cref="IsClockStretched"/>) and has its clock running (a sleep mode deeper than idle and PRTWI
+    /// stop it, and the bits of a data byte need it).
     /// </summary>
     public void SimulateIncomingAck (bool ack)
     {
         BusOnPins = false;
-        if (!IsClockStretched && !_clock.PowerReduced && _slaveRole == SlaveRole.Transmitter)
+        if (!IsClockStretched && _clock.Running && _slaveRole == SlaveRole.Transmitter)
             TransmitAcked (ack);
     }
 
