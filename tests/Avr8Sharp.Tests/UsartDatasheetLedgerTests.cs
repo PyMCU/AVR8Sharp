@@ -257,6 +257,8 @@ public class UsartDatasheetLedger : AvrTestBase
 	[TestCase (0, UMSEL_SYNC | UCSZ_8BIT, 0, 19 * 2, Description = "USART byte path, 20.7.1: synchronous 8N1, UBRR = 1: RXC on the sampling edge of the stop bit, 19 half periods of 2 cycles after the start bit")]
 	public void WriteByte_RxcWhenTheFirstStopBitIsReceived (int ucsra, int ucsrc, int ucsz2, int cycles)
 	{
+		// A synchronous master: a slave's bit time is that of the external XCK, and a frame given to it is taken at once
+		if ((ucsrc & UMSEL_SYNC) != 0) W (DDRD, 1 << XCK);
 		W (UCSR0A, ucsra);
 		W (UBRR0L, 1);
 		W (UCSR0C, ucsrc);
