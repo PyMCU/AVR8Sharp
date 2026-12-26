@@ -294,7 +294,8 @@ public class WatchdogPeripheral
     {
         // The timeout is counted on the 128 kHz oscillator, whatever the CPU clock
         _timeoutFrequency = _clock.Frequency;
-        _watchdogTimeout = _cpu.Cycles + Period();
+        // From the landing of the write or of WDR that restarts the count, or the cycle of the time-out that does
+        _watchdogTimeout = _cpu.EventCycle + Period();
     }
 
     // The time-out of the prescaler selected, in CPU cycles at the frequency the count is kept at

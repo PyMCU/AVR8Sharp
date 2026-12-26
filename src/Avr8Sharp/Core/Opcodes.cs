@@ -998,7 +998,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void WDR(Cpu cpu, ushort opcode)
     {
-        cpu.OnWatchdogReset();
+        cpu.WatchdogResetByInstruction();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

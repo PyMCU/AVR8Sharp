@@ -14,6 +14,15 @@ public partial class Cpu
 	// The clock and watchdog mounted on this CPU, which the CKDIV8 and WDTON fuses of _selfProgramming drive.
 	internal ClockPeripheral? _clock;
 	internal WatchdogPeripheral? _watchdog;
+
+	// WDR: "The WDR - Watchdog Reset - instruction resets the Watchdog Timer", in effect at the end of its one cycle, as a
+	// register write is (see EventCycle)
+	internal void WatchdogResetByInstruction ()
+	{
+		_instructionWrite = true;
+		try { OnWatchdogReset (); }
+		finally { _instructionWrite = false; }
+	}
 	// The EEPROM, whose EE READY request waits for a page operation of _selfProgramming on some chips
 	internal EepromPeripheral? _eeprom;
 
