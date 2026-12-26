@@ -625,7 +625,9 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   frozen and the I/O registers can not be read or written": while its power reduction bit is
   set, a write to a register of a timer, the USART, the SPI, the TWI, the ADC or the USI changes
   nothing, a one written to a flag does not clear it, and a read has no side effect. In a
-  shared register only the stopped peripheral's bits are frozen.
+  shared register only the stopped peripheral's bits are frozen. What reaches a stopped
+  peripheral on its pins waits for its clock too. PRTIM2 does not stop Timer/Counter2 on its
+  crystal: it "shuts down the Timer/Counter2 module in synchronous mode (AS2 is 0)".
 - **XCK stood still between frames.** In synchronous master mode XCK is the baud rate generator
   and runs for as long as the mode is on (the clock generation figure has no gate on it), so a
   master now receives without transmitting, and a frame starts on the next leading edge.
