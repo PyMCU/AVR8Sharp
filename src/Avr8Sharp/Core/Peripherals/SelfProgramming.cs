@@ -264,6 +264,8 @@ public class SelfProgrammingPeripheral
         HighFuse = 0xdf,
         ExtendedFuse = 0xfd,
         LockBits = 0xff,
+        // Table 28-1: lock bits 7:6 "–"; Table 28-6: extended fuse bits 7:3 "–"
+        LockBitBits = 0x3f, ExtendedFuseBits = 0x07,
         SignatureRow = [0x1e, 0x80, 0x95, 0xff, 0x0f],
         StartUpCycles = MegaStartUpCycles,
         ResetTimeOut = Atmega328PResetTimeOut,
@@ -296,6 +298,8 @@ public class SelfProgrammingPeripheral
         HighFuse = 0xd9,
         ExtendedFuse = 0xfd,
         LockBits = 0xff,
+        // Table 30-1: lock bits 7:6 "–"; Table 30-3: extended fuse bits 7:3 "–"
+        LockBitBits = 0x3f, ExtendedFuseBits = 0x07,
         SignatureRow = [0x1e, 0x80, 0x98, 0xff, 0x01],
         StartUpCycles = MegaStartUpCycles,
         ResetTimeOut = Atmega2560ResetTimeOut,
@@ -331,6 +335,8 @@ public class SelfProgrammingPeripheral
         HighFuse = 0xdf,
         ExtendedFuse = 0xff,
         LockBits = 0xff,
+        // Table 20-1: lock bits 7:2 "–"; Table 20-3: extended fuse bits 7:1 "–"
+        LockBitBits = 0x03, ExtendedFuseBits = 0x01,
         SignatureRow = [0x1e, 0x80, 0x93, 0x80, 0x0b],
         StartUpCycles = AttinyStartUpCycles,
         ResetTimeOut = AttinyResetTimeOut,
@@ -368,6 +374,8 @@ public class SelfProgrammingPeripheral
         HighFuse = 0xff,
         ExtendedFuse = 0xff,
         LockBits = 0xff,
+        // Table 17-1: lock bits 7:2 "–"; Table 17-3: high fuse bits 7:5 "–"
+        LockBitBits = 0x03, HighFuseBits = 0x1f,
         // "The calibration data for 4.8 MHz operation is located in the high byte at address 0x01"
         // OSCCAL has seven bits on this part, so the two calibration bytes (9.6 MHz and 4.8 MHz) do too
         SignatureRow = [0x1e, 0x58, 0x90, 0x58, 0x07],
@@ -417,6 +425,8 @@ public class SelfProgrammingPeripheral
         HighFuse = 0xdf,
         ExtendedFuse = 0xff,
         LockBits = 0xff,
+        // Table 19-1: lock bits 7:2 "–"; Table 19-3: extended fuse bits 7:1 "–"
+        LockBitBits = 0x03, ExtendedFuseBits = 0x01,
         // Address 0x03 is "Reserved for internal use" (Device Signature Imprint Table)
         SignatureRow = [0x1e, 0x80, signature1, 0xff, signature2],
         StartUpCycles = AttinyStartUpCycles,
@@ -475,7 +485,7 @@ public class SelfProgrammingPeripheral
         set
         {
             var old = Fuses;
-            _lowFuse = value;
+            _lowFuse = (byte)(value | ~_config.LowFuseBits);
             ApplyFuses(old);
             ApplyClockSource();
         }
@@ -487,7 +497,7 @@ public class SelfProgrammingPeripheral
         set
         {
             var old = Fuses;
-            _extendedFuse = value;
+            _extendedFuse = (byte)(value | ~_config.ExtendedFuseBits);
             ApplyFuses(old);
         }
     }
@@ -501,7 +511,7 @@ public class SelfProgrammingPeripheral
         get { return _lockBits; }
         set
         {
-            _lockBits = value;
+            _lockBits = (byte)(value | ~_config.LockBitBits);
             UpdateRedirect();
         }
     }
@@ -534,7 +544,7 @@ public class SelfProgrammingPeripheral
         set
         {
             var old = Fuses;
-            _highFuse = value;
+            _highFuse = (byte)(value | ~_config.HighFuseBits);
             ApplyFuses(old);
             if (_boot && (_cpu.Mmio.Data[_config.Mcucr] & IVSEL) != 0) _cpu._vectorBase = BootStart;
         }
@@ -569,9 +579,9 @@ public class SelfProgrammingPeripheral
         _readRegister = address => cpu.Mmio.Data[address];
         _boot = config.BootSizeWords != null;
         _frequencyHz = frequencyHz == 0 ? 16_000_000 : frequencyHz;
-        _lowFuse = config.LowFuse;
-        _highFuse = config.HighFuse;
-        _extendedFuse = config.ExtendedFuse;
+        _lowFuse = (byte)(config.LowFuse | ~config.LowFuseBits);
+        _highFuse = (byte)(config.HighFuse | ~config.HighFuseBits);
+        _extendedFuse = (byte)(config.ExtendedFuse | ~config.ExtendedFuseBits);
         LockBits = config.LockBits;
         SignatureRow = (byte[])config.SignatureRow.Clone();
         _buffer = new ushort[PageWords];
@@ -1163,6 +1173,16 @@ public class SelfProgrammingConfig
     public byte HighFuse { get; set; }
     public byte ExtendedFuse { get; set; }
     public byte LockBits { get; set; }
+    // The bits each byte has, from the chip's fuse and lock bit tables; the others are "–" with the default value
+    // "1 (unprogrammed)", and read as one whatever is stored
+    /// <summary>The bits of the low fuse byte that exist; the others read as one.</summary>
+    public byte LowFuseBits { get; set; } = 0xff;
+    /// <summary>The bits of the high fuse byte that exist; the others read as one.</summary>
+    public byte HighFuseBits { get; set; } = 0xff;
+    /// <summary>The bits of the extended fuse byte that exist; the others read as one.</summary>
+    public byte ExtendedFuseBits { get; set; } = 0xff;
+    /// <summary>The bits of the lock bit byte that exist; the others read as one.</summary>
+    public byte LockBitBits { get; set; } = 0xff;
     public byte[] SignatureRow { get; set; } = [];
     /// <summary>Data address of OSCCAL, which a reset loads with <c>SignatureRow[1]</c> (<c>SignatureRow[3]</c> in the ATtiny85's ATtiny15 compatibility mode); 0 for none.</summary>
     public ushort Osccal { get; set; }
