@@ -80,4 +80,16 @@ public class Attiny85Timer1WriteLandingTests
         sim.Cpu.WriteData(0x47, PLLE);
         sim.Cpu.WriteData(0x47, PLLE | 0x04);
     }
+
+    // GTCCR passes the input synchronisation as TCNT1 does (GTCCR_SI, Figure 12-2): FOC1A acts on OC1A when it is through,
+    // in W + 2 for a write landing at the start of W + 1, the model's rounding of 1/2 + 1 CK. The port dates the edge W + 2
+    // and PINx reads it from W + 3 ("a level on the pin at cycle t reads in PINx from t + 1", Figure 14-4)
+    [Test, Description("FOC1A written in W with COM1A = 11: PB1 reads high in PINB from W + 3, by IN, LDS and LDD alike, written by OUT or STS")]
+    public void Foc1aMovesTheFirstPinReadFromW3([Values(false, true)] bool sts, [Values] Reader reader, [Values(2, 3)] int after)
+    {
+        // DDRB1 set, COM1A = 11 (set on match), the timer stopped; the set-up is long through the synchronisation
+        const string setup = "ldi r17, 0x02\nout 0x17, r17\nldi r17, 0x30\nout 0x30, r17\nnop\nnop\nnop\nnop";
+        var pinb = WriteThenRead(sts, reader == Reader.Lds, 0x2c, 0x04, 0x16, after, setup, ldd: reader == Reader.Ldd);
+        Assert.That(pinb & 0x02, Is.EqualTo(after >= 3 ? 0x02 : 0));
+    }
 }
