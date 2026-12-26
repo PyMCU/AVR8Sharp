@@ -31,7 +31,7 @@ public class ReviewKeptInputsDefectTests
         var tiny = Idle();
         tiny.Cpu.WriteData(0x2D, 0x80);   // USISIE
         tiny.Cpu.WriteData(0x34, 0x04);   // ADC1D
-        Assume.That(Pb2(tiny), Is.EqualTo(0x04), "USISIE alone keeps the input");
+        Assert.That(Pb2(tiny), Is.EqualTo(0x04), "USISIE alone keeps the input");
         tiny.Cpu.WriteData(0x35, 0x02);   // PCMSK = PCINT1 only
         tiny.Cpu.WriteData(0x5B, 0x20);   // PCIE
         Assert.That(Pb2(tiny), Is.EqualTo(0x04), "DIEOV = PCINT2 • PCIE + USISIE: USISIE still holds");
@@ -42,10 +42,10 @@ public class ReviewKeptInputsDefectTests
     {
         var tiny = Idle();
         tiny.Cpu.WriteData(0x34, 0x04);   // ADC1D
-        Assume.That(Pb2(tiny), Is.Zero);
+        Assert.That(Pb2(tiny), Is.Zero);
         tiny.Cpu.WriteData(0x40, 0x02);   // PRUSI
         tiny.Cpu.WriteData(0x2D, 0x80);   // refused: USICR stays 0
-        Assume.That(tiny.Cpu.Mmio.Data[0x2D], Is.Zero, "USICR took no write");
+        Assert.That(tiny.Cpu.Mmio.Data[0x2D], Is.Zero, "USICR took no write");
         Assert.That(Pb2(tiny), Is.Zero, "USISIE is clear: ADC1D disables the input");
     }
 
@@ -57,7 +57,7 @@ public class ReviewKeptInputsDefectTests
         tiny.Reset();
         tiny.PortB.SetPinValue(2, true);
         tiny.RunCycles(10);
-        Assume.That(tiny.Cpu.Mmio.Data[0x2D], Is.Zero, "USICR reset");
+        Assert.That(tiny.Cpu.Mmio.Data[0x2D], Is.Zero, "USICR reset");
         tiny.Cpu.WriteData(0x34, 0x04);   // ADC1D
         Assert.That(Pb2(tiny), Is.Zero, "USISIE is clear after the reset: ADC1D disables the input");
     }

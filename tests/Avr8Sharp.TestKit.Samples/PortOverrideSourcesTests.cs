@@ -74,7 +74,7 @@ public class PortOverrideSourcesTests
         cpu.WriteData(0x4F, 0x30);          // COM1B1:0 = 11, set OC1B on compare match
         cpu.WriteData(0x4E, 0x01);          // clk/1
         sim.RunCycles(100);
-        Assume.That(cpu.ReadData(0x39) & 0x20, Is.EqualTo(0x20), "OC1B set by the match");
+        Assert.That(cpu.ReadData(0x39) & 0x20, Is.EqualTo(0x20), "OC1B set by the match");
         cpu.WriteData(0x2D, 0x10);          // three-wire: DO (USIDR = 0) takes the pin
         sim.RunCycles(4);
         cpu.WriteData(0x2D, 0x00);          // USI off again
@@ -156,7 +156,7 @@ public class PortOverrideSourcesTests
         cpu.WriteData(0x37, 0x01);          // DDB0, PORTB0 = 0: drive
         cpu.WriteData(0x2D, 0x20);          // two-wire, USIDR = 0
         sim.RunCycles(2);
-        Assume.That(sim.PortB.GetPinState(0), Is.EqualTo(PinState.Low));
+        Assert.That(sim.PortB.GetPinState(0), Is.EqualTo(PinState.Low));
         ForceOc0a(cpu, true);
         sim.RunCycles(2);
         Assert.That(sim.PortB.GetPinState(0), Is.EqualTo(PinState.Input));

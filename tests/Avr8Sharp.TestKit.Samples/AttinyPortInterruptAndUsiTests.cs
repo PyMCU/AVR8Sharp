@@ -145,7 +145,7 @@ public class AttinyPortInterruptAndUsiTests
         cpu.WriteData(0x55, 0x02);      // ISC01:0 = 10, falling edge; INT0 masked
         sim.PortB.SetPinValue(2, false);
         sim.RunCycles(4);
-        Assume.That(cpu.ReadData(0x5A) & 0x40, Is.EqualTo(0x40), "the edge set INTF0");
+        Assert.That(cpu.ReadData(0x5A) & 0x40, Is.EqualTo(0x40), "the edge set INTF0");
         sim.PortB.SetPinValue(2, true);
         sim.RunCycles(4);
         cpu.WriteData(0x55, 0x00);      // low level

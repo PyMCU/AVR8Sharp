@@ -226,13 +226,17 @@ public unsafe class DecodeTableTests
 		});
 	}
 
-	[Test]
-	[Explicit ("Finding: DES (0x940B to 0x94FB) is in the manual but runs as NOP")]
-	public void Instructions_The_Manual_Defines_Are_Not_NOP ()
+	[Test (Description = "Every instruction of the manual has a handler but DES, which the manual has for the XMEGA core (\"This instruction is not " +
+	                     "available in all devices. Refer to the device specific instruction set summary\") and no supported chip's Instruction Set " +
+	                     "Summary lists: its opcodes, 0x940B to 0x94FB, are reserved on these chips and run as a no-op, as the other reserved opcodes do")]
+	public void Instructions_The_Manual_Defines_Are_Not_NOP_Except_Des ()
 	{
 		var silent = Enumerable.Range (0, 0x10000)
 			.Where (op => ManualFor (op) is { } m && m.Handler != "NOP" && LutHandler (op) == "NOP")
-			.Select (op => $"0x{op:X4} {ManualFor (op)!.Value.Handler}");
-		Assert.That (silent, Is.Empty);
+			.ToList ();
+		Assert.Multiple (() => {
+			Assert.That (silent.Select (op => ManualFor (op)!.Value.Handler).Distinct (), Is.EqualTo (new[] { "DES" }));
+			Assert.That (silent, Is.EqualTo (Enumerable.Range (0, 16).Select (k => 0x940b | k << 4)));
+		});
 	}
 }

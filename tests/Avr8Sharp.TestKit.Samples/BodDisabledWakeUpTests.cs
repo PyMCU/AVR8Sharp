@@ -189,7 +189,7 @@ loop:       {bods}
         loop:
             rjmp loop");
         sim.RunCycles(500);
-        Assume.That(sim.Cpu.IsSleeping, Is.True);
+        Assert.That(sim.Cpu.IsSleeping, Is.True);
         var dispatched = 0UL;
         sim.Cpu.OnInterruptDispatch += (_, _) => dispatched = sim.Cpu.Cycles;
         var request = sim.Cpu.Cycles;

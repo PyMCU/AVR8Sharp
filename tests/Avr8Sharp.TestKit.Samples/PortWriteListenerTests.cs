@@ -17,12 +17,12 @@ public class PortWriteListenerTests
         cpu.WriteData(0x25, 0x11);        // PORTB0, PORTB4
         cpu.WriteData(0x4C, 0x40);        // SPCR: SPE, slave
         // MISO is forced to an input while not selected: PORTB4 pulls it up
-        Assume.That(uno.Data[0x23] & 0x10, Is.EqualTo(0x10));
+        Assert.That(uno.Data[0x23] & 0x10, Is.EqualTo(0x10));
         // A host chip-select: PB0 low selects the slave
         uno.PortB.AddListener((value, _) => { if ((value & 0x01) == 0) uno.PortB.SetPinValue(2, false); });
         cpu.WriteData(0x25, 0x10);        // PB0 low
         var miso = uno.PortB.GetPinState(4);
-        Assume.That(miso, Is.EqualTo(PinState.Low), "MISO drives the slave's first bit, 0");
+        Assert.That(miso, Is.EqualTo(PinState.Low), "MISO drives the slave's first bit, 0");
         Assert.That(uno.Data[0x23] & 0x10, Is.Zero, "PINB4 reads the level MISO drives");
     }
 }

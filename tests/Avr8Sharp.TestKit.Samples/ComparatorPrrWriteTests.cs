@@ -22,7 +22,7 @@ public class ComparatorPrrWriteTests
         comparator.Ain1Volts = 2.5;
         comparator.Ain0Volts = 2.0;
         run(4);
-        Assume.That(cpu.ReadData(0x50) & 0x20, Is.EqualTo(0x20), "2 V above ADC1");
+        Assert.That(cpu.ReadData(0x50) & 0x20, Is.EqualTo(0x20), "2 V above ADC1");
 
         cpu.WriteData(0x64, 0x01);          // PRADC: the multiplexer goes, AIN1 is the negative input
         run(1);
@@ -46,7 +46,7 @@ public class ComparatorPrrWriteTests
         cpu.WriteData(0x40, 0x01);          // PRR: PRADC
         tiny.Comparator.Ain0Volts = 3.0;
         tiny.RunCycles(4);
-        Assume.That(cpu.ReadData(0x28) & 0x20, Is.Zero, "stood still");
+        Assert.That(cpu.ReadData(0x28) & 0x20, Is.Zero, "stood still");
         cpu.WriteData(0x40, 0x00);
         tiny.RunCycles(2);
         Assert.That(cpu.ReadData(0x28) & 0x30, Is.EqualTo(0x30), "ACO and ACI two cycles after the write");

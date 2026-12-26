@@ -150,10 +150,12 @@ public class PinLandingRouteTests
         }
     }
 
-    [TestCaseSource(nameof(Routes))]
+    // The routes whose pin has a pin change interrupt behind it
+    public static IEnumerable<Route> RoutesWithAPinChangeFlag() => Routes().Where(r => r.FlagIo != 0);
+
+    [TestCaseSource(nameof(RoutesWithAPinChangeFlag))]
     public void PinChangeFlagRisesTwoClocksAfterPinSync(Route r)
     {
-        if (r.FlagIo == 0) Assert.Ignore("no pin change interrupt behind this pin");
         foreach (var byOut in OutReaches(r) ? new[] { true, false } : new[] { false })
         {
             var how = byOut ? "OUT" : "STS";

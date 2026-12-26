@@ -105,7 +105,7 @@ public class TakenPinPullUpListenerTests
         byte level = 0;
         tiny.PortB.AddListener((value, _) => level = value);
         tiny.Cpu.WriteData(0x37, 0x01);   // DDRB: the listener now holds PB5 high (reset pull-up)
-        Assume.That(level & 0x20, Is.EqualTo(0x20));
+        Assert.That(level & 0x20, Is.EqualTo(0x20));
         tiny.SelfProgramming.HighFuse = 0x5F;   // RSTDISBL programmed: PB5 an I/O pin, PORTB5 = 0
         Assert.Multiple(() =>
         {
@@ -132,7 +132,7 @@ public class TakenPinPullUpListenerTests
         byte level = 0;
         mega.PortG.AddListener((value, _) => level = value);
         mega.Cpu.WriteData(0x34, 0x18);   // PORTG4 and PORTG3: pull-ups
-        Assume.That(level & 0x18, Is.EqualTo(0x18));
+        Assert.That(level & 0x18, Is.EqualTo(0x18));
         mega.Cpu.WriteData(0xB6, 0x20);   // AS2
         Assert.That(level & 0x18, Is.Zero, "AS2 set");
         mega.Cpu.WriteData(0xB6, 0x00);
@@ -147,7 +147,7 @@ public class TakenPinPullUpListenerTests
         byte level = 0;
         mega.PortF.AddListener((value, _) => level = value);
         mega.Cpu.WriteData(0x30, 0x01);   // DDRF: PF0 an output, so the listener is told the port
-        Assume.That(level & 0xF0, Is.EqualTo(0xB0));
+        Assert.That(level & 0xF0, Is.EqualTo(0xB0));
         mega.Cpu.WriteData(0x55, 0x80);
         mega.Cpu.WriteData(0x55, 0x80);   // JTD twice within four cycles
         Assert.That(level & 0xF0, Is.Zero);

@@ -82,7 +82,7 @@ public class Audit4UsiPinInputEnableTests
             rjmp loop
         ");
         tiny.RunCycles(200);
-        Assume.That(tiny.Cpu.IsSleeping, Is.True);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
         tiny.PortA.SetPinValue(6, false);
         tiny.RunCycles(50);
         Assert.That(tiny.Data[USISR] & USISIF, Is.Zero);
@@ -118,11 +118,11 @@ public class Audit4UsiPinInputEnableTests
         tiny.Cpu.WriteData(0x2F, 0xFF);           // the latch releases SDA
         tiny.PortB.SetPinValue(0, false);         // start: SDA falls, SCL released high
         tiny.RunCycles(2);
-        Assume.That(tiny.Data[USISR] & USISIF, Is.EqualTo(USISIF));
+        Assert.That(tiny.Data[USISR] & USISIF, Is.EqualTo(USISIF));
         tiny.PortB.SetPinValue(2, false);         // the master pulls SCL low: the hold takes it
         tiny.PortB.ReleasePin(2);
         tiny.RunCycles(2);
-        Assume.That(tiny.PortB.GetPinState(2), Is.EqualTo(AVR8Sharp.Core.Peripherals.PinState.Low), "held");
+        Assert.That(tiny.PortB.GetPinState(2), Is.EqualTo(AVR8Sharp.Core.Peripherals.PinState.Low), "held");
         tiny.Reset();
         Assert.That(tiny.PortB.GetPinState(2), Is.Not.EqualTo(AVR8Sharp.Core.Peripherals.PinState.Low), "released by the reset");
     }

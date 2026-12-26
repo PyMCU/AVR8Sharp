@@ -191,7 +191,7 @@ public class Audit4Attiny84PortsTests
         var sim = Sleeper(mcucr, int0 ? LowLevelInt0 : PinChange0);
         sim.PortB.SetPinValue(2, true);
         sim.RunMilliseconds(1);
-        Assume.That(sim.Cpu.IsSleeping, Is.True);
+        Assert.That(sim.Cpu.IsSleeping, Is.True);
         if (int0) sim.PortB.SetPinValue(2, false);
         else sim.PortA.SetPinValue(0, true);
         sim.RunMicroseconds(20);
@@ -213,7 +213,7 @@ public class Audit4Attiny84PortsTests
         var sim = Sleeper((byte)(mcucr | 0x02), "ldi r16, 0x40\n out 0x3B, r16\n");     // ISC01:00 = 10, falling edge
         sim.PortB.SetPinValue(2, true);
         sim.RunMilliseconds(1);
-        Assume.That(sim.Cpu.IsSleeping, Is.True);
+        Assert.That(sim.Cpu.IsSleeping, Is.True);
         sim.PortB.SetPinValue(2, false);
         sim.RunMilliseconds(1);
         Assert.Multiple(() =>
@@ -231,13 +231,13 @@ public class Audit4Attiny84PortsTests
     {
         var sim = Sleeper(0x30, LowLevelInt0);
         sim.SelfProgramming.LowFuse = 0xFF;     // crystal, CKSEL 1111 SUT 11: 16K CK from power-down
-        Assume.That(sim.Cpu.OscillatorStartUpCycles, Is.GreaterThan(1000));
+        Assert.That(sim.Cpu.OscillatorStartUpCycles, Is.GreaterThan(1000));
         sim.PortB.SetPinValue(2, true);
         sim.RunMilliseconds(1);
-        Assume.That(sim.Cpu.IsSleeping, Is.True);
+        Assert.That(sim.Cpu.IsSleeping, Is.True);
         sim.PortB.SetPinValue(2, false);
         sim.RunCycles(20);
-        Assume.That(sim.Cpu.IsSleeping, Is.True, "still starting up");
+        Assert.That(sim.Cpu.IsSleeping, Is.True, "still starting up");
         if (!held) sim.PortB.SetPinValue(2, true);
         sim.RunCycles(sim.Cpu.OscillatorStartUpCycles + 100);
         if (held) sim.PortB.SetPinValue(2, true);
@@ -372,10 +372,10 @@ public class Audit4Attiny84PortsTests
         loop:
             rjmp loop");
         sim.RunMilliseconds(1);
-        Assume.That(sim.PortA.GetPinState(7), Is.EqualTo(PinState.InputPullup));
-        Assume.That(sim.PortA.GetPinState(0), Is.EqualTo(PinState.High));
+        Assert.That(sim.PortA.GetPinState(7), Is.EqualTo(PinState.InputPullup));
+        Assert.That(sim.PortA.GetPinState(0), Is.EqualTo(PinState.High));
         for (var i = 0; i < 400 && !sim.Cpu.InReset; i++) sim.RunCycles(500);
-        Assume.That(sim.Cpu.InReset, Is.True, "in the reset time-out after the watchdog reset");
+        Assert.That(sim.Cpu.InReset, Is.True, "in the reset time-out after the watchdog reset");
         var a = Enumerable.Range(0, 8).Select(n => sim.PortA.GetPinState((byte)n));
         var b = Enumerable.Range(0, 3).Select(n => sim.PortB.GetPinState((byte)n));
         Assert.That(a.Concat(b), Is.All.EqualTo(PinState.Input));

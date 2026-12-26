@@ -146,9 +146,9 @@ public class Audit4ComparatorTests
         x4.Comparator.Ain0Volts = 1.0;
         x4.Cpu.WriteData(0x20, 0x01);               // PRR: PRADC
         x4.Comparator.Ain0Volts = 3.0;
-        Assume.That(x4.Cpu.ReadData(0x28) & 0x30, Is.Zero);
+        Assert.That(x4.Cpu.ReadData(0x28) & 0x30, Is.Zero);
         x4.RunCycles(2);                            // the CBI
-        Assume.That(x4.Cpu.ReadData(0x20) & 0x01, Is.Zero, "PRADC cleared");
+        Assert.That(x4.Cpu.ReadData(0x20) & 0x01, Is.Zero, "PRADC cleared");
         x4.RunCycles(2);
         Assert.That(x4.Cpu.ReadData(0x28) & 0x30, Is.EqualTo(0x30));
     }
@@ -163,7 +163,7 @@ public class Audit4ComparatorTests
         t13.Cpu.WriteData(0x45, 0x01);
         t13.Comparator.Ain0Volts = 3.0;
         t13.RunCycles(4);
-        Assume.That(t13.Cpu.ReadData(0x28) & 0x30, Is.Zero);
+        Assert.That(t13.Cpu.ReadData(0x28) & 0x30, Is.Zero);
         t13.Cpu.WriteData(0x45, 0x00);
         t13.RunCycles(1);
         Assert.That(t13.Cpu.ReadData(0x28) & 0x30, Is.Zero, "not at once");
@@ -220,7 +220,7 @@ public class Audit4ComparatorTests
         r.Cpu.WriteData(r.Adcsrb, ACME);
         r.Step(4);
         r.Cpu.WriteData(r.Acsr, ACI);
-        Assume.That(r.Acsr_ & ACO, Is.EqualTo(ACO), "2 V above ADC1");
+        Assert.That(r.Acsr_ & ACO, Is.EqualTo(ACO), "2 V above ADC1");
         r.Cpu.WriteData(r.Prr, 0x20);               // PRTIM0 only
         r.Step(4);
         Assert.That(r.Acsr_ & (ACO | ACI), Is.EqualTo(ACO), "PRADC unchanged");
@@ -228,7 +228,7 @@ public class Audit4ComparatorTests
         r.Cpu.WriteData(r.Adcsra, 0x80);            // ADEN: AIN1
         r.Step(4);
         r.Cpu.WriteData(r.Acsr, ACI);
-        Assume.That(r.Acsr_ & ACO, Is.Zero, "2 V below AIN1");
+        Assert.That(r.Acsr_ & ACO, Is.Zero, "2 V below AIN1");
         r.Cpu.WriteData(r.Prr, 0x01);
         r.Step(4);
         r.Cpu.WriteData(r.Prr, 0x00);

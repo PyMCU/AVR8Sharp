@@ -57,7 +57,7 @@ public class AdcWriteLandingTests
         // ADEN with clk/2 by OUT in cycle 1: the prescaler from 2, edges at 3, 5, 7 ...; MCUCR = SE (idle) in cycle 3; SLEEP in 4
         tiny.WithAsm("ldi r16, 0x81\nout 0x06, r16\nldi r16, 0x20\nout 0x35, r16\nsleep\nbreak\n");
         tiny.RunCycles(4 + 1);
-        Assume.That(tiny.Cpu.IsSleeping, Is.True);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
         var adif = new List<bool>();
         for (var cycle = 5; cycle < 60; cycle++)
         {

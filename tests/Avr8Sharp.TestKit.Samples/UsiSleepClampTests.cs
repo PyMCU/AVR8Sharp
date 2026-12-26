@@ -46,7 +46,7 @@ public class UsiSleepClampTests
     public void UsisieKeepsTheInputs()
     {
         var tiny = Sleeper("0xA0");
-        Assume.That(tiny.Cpu.IsSleeping, Is.True);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
         tiny.PortB.SetPinValue(0, false);   // SDA falls while SCL is high
         tiny.RunMilliseconds(0.1);
         Assert.Multiple(() =>
@@ -60,7 +60,7 @@ public class UsiSleepClampTests
     public void WithoutUsisieTheInputsAreClamped()
     {
         var tiny = Sleeper("0x20");
-        Assume.That(tiny.Cpu.IsSleeping, Is.True);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
         tiny.PortB.SetPinValue(0, false);
         tiny.RunMilliseconds(0.1);
         tiny.PortB.SetPinValue(0, true);    // and a stop condition
@@ -73,7 +73,7 @@ public class UsiSleepClampTests
     {
         // PCMSK = PCINT0 | PCINT2, GIMSK = PCIE; the pin change vector is a RETI
         var tiny = Sleeper("0x20", "ldi r16, 0x05\n out 0x15, r16\n ldi r16, 0x20\n out 0x3B, r16");
-        Assume.That(tiny.Cpu.IsSleeping, Is.True);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
         tiny.PortB.SetPinValue(0, false);
         tiny.RunMilliseconds(0.1);
         Assert.That(tiny.Cpu.Mmio.Data[0x2E] & 0x80, Is.EqualTo(0x80), "the detector heard the start condition");

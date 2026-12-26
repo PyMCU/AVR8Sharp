@@ -192,7 +192,7 @@ public class Attiny84PortTableTests
     {
         var sim = Sleeper(mcucr);
         sim.RunMilliseconds(2);
-        Assume.That(sim.Cpu.IsSleeping, Is.True);
+        Assert.That(sim.Cpu.IsSleeping, Is.True);
         sim.PortA.SetPinValue(0, true);
         sim.RunCycles(20);
         sim.PortA.SetPinValue(0, false);
@@ -213,7 +213,7 @@ public class Attiny84PortTableTests
         var sim = Sleeper(0x30, setup);
         sim.PortB.SetPinValue(2, true);
         sim.RunMilliseconds(1);
-        Assume.That(sim.Cpu.IsSleeping, Is.True);
+        Assert.That(sim.Cpu.IsSleeping, Is.True);
         sim.PortB.SetPinValue(2, false);
         sim.RunMilliseconds(1);
         Assert.That(sim.Data[18], Is.EqualTo(1), "woken before the watchdog's 16 ms");
@@ -261,7 +261,7 @@ public class Attiny84PortTableTests
         sim.PortA.SetPinValue(6, true);
         sim.PortA.SetPinValue(4, true);
         sim.RunMilliseconds(1);
-        Assume.That(sim.Cpu.IsSleeping, Is.True);
+        Assert.That(sim.Cpu.IsSleeping, Is.True);
         sim.PortA.SetPinValue(6, false);
         sim.RunMicroseconds(100);
         Assert.Multiple(() =>

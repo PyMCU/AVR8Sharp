@@ -114,7 +114,7 @@ public class Audit4Attiny84PortAndSleepTermTests
         var sim = Sleeper(setup);
         var gpio = port == 0 ? sim.PortA : sim.PortB;
         sim.RunMilliseconds(2);
-        Assume.That(sim.Cpu.IsSleeping, Is.True);
+        Assert.That(sim.Cpu.IsSleeping, Is.True);
         gpio.SetPinValue((byte)pin, true);
         sim.RunCycles(20);
         gpio.SetPinValue((byte)pin, false);
@@ -241,7 +241,7 @@ public class Audit4Attiny84PortAndSleepTermTests
         loop:
             rjmp loop");
         sim.RunCycles(200);
-        Assume.That(sim.Cpu.IsSleeping, Is.True);
+        Assert.That(sim.Cpu.IsSleeping, Is.True);
         sim.Comparator.Ain0Volts = 3;
         sim.Comparator.Update();
         sim.RunCycles(200);

@@ -29,8 +29,8 @@ public class Audit3UsiAttiny84Tests
         cpu.WriteData(USICR, USICLK);
         cpu.WriteData(USISR, 0x07);
         cpu.WriteData(USICR, 0xC0 | USIWM0 | USICS1);
-        Assume.That(tiny.Data[USIBR], Is.EqualTo(0x80));
-        Assume.That(tiny.Data[USISR], Is.EqualTo(USIOIF | 0x07));
+        Assert.That(tiny.Data[USIBR], Is.EqualTo(0x80));
+        Assert.That(tiny.Data[USISR], Is.EqualTo(USIOIF | 0x07));
         tiny.Reset();
         Assert.Multiple(() =>
         {
@@ -102,7 +102,7 @@ public class Audit3UsiAttiny84Tests
         var tiny = ATtinyX4Simulation.ATtiny84();
         var cpu = tiny.Cpu;
         cpu.WriteData(PORTA, (1 << SDA) | (1 << SCL));
-        Assume.That(tiny.PortA.GetPinState(SDA), Is.EqualTo(PinState.InputPullup));
+        Assert.That(tiny.PortA.GetPinState(SDA), Is.EqualTo(PinState.InputPullup));
         cpu.WriteData(USICR, (byte)mode);
         Assert.Multiple(() =>
         {
@@ -237,7 +237,7 @@ public class Audit3UsiAttiny84Tests
     public void StartConditionWakesFromEverySleepMode(string mcucr)
     {
         var tiny = Sleeper(mcucr, "0xA0");
-        Assume.That(tiny.Cpu.IsSleeping, Is.True);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
         tiny.PortA.SetPinValue(SCL, true);
         tiny.RunCycles(50);
         tiny.PortA.SetPinValue(SDA, false);
@@ -250,7 +250,7 @@ public class Audit3UsiAttiny84Tests
     public void OverflowWakesFromIdleOnly(string mcucr, bool wakes)
     {
         var tiny = Sleeper(mcucr, "0x58");    // USIOIE | USIWM0 | USICS1
-        Assume.That(tiny.Cpu.IsSleeping, Is.True);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
         for (var edge = 0; edge < 16; edge++)
         {
             tiny.PortA.SetPinValue(SCL, edge % 2 == 0);

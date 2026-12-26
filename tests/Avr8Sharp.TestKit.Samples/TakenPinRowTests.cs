@@ -164,7 +164,7 @@ public class TakenPinRowTests
         tiny.PortB.SetPinValue(0, false);
         tiny.WithAsm(Tiny84Sleep(gimsk, mcucr));
         tiny.RunCycles(300);
-        Assume.That(tiny.Cpu.IsSleeping, Is.True, "asleep");
+        Assert.That(tiny.Cpu.IsSleeping, Is.True, "asleep");
         tiny.PortB.SetPinValue(0, true);
         tiny.RunCycles(50);
         tiny.PortB.SetPinValue(0, false);

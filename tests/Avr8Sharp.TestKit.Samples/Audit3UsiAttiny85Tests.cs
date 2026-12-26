@@ -356,7 +356,7 @@ public class Audit3UsiAttiny85Tests
         var tiny = new ATtiny85Simulation();
         tiny.Cpu.WriteData(USISR, 0x0F);
         tiny.Cpu.WriteData(USICR, USICLK);
-        Assume.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(USIOIF));
+        Assert.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(USIOIF));
         tiny.Cpu.WriteData(USISR, 0x05);
         Assert.That(tiny.Data[USISR], Is.EqualTo(USIOIF | 0x05));
     }
@@ -371,7 +371,7 @@ public class Audit3UsiAttiny85Tests
         cpu.WriteData(USICR, USICLK);           // overflow: USIBR = 0x80, USIOIF
         cpu.WriteData(USISR, 0x07);
         cpu.WriteData(USICR, USISIE | USIOIE | USIWM0 | USICS1);
-        Assume.That(tiny.Data[USIBR], Is.EqualTo(0x80));
+        Assert.That(tiny.Data[USIBR], Is.EqualTo(0x80));
         tiny.Reset();
         Assert.Multiple(() =>
         {
@@ -443,7 +443,7 @@ public class Audit3UsiAttiny85Tests
             rjmp done
         ");
         tiny.RunCycles(50);
-        Assume.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(USIOIF));
+        Assert.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(USIOIF));
         tiny.PortB.SetPinValue(USCK, true);
         tiny.RunCycles(50);
         Assert.That(tiny.Data[22], Is.EqualTo(1), "the vector ran right after the enable");
@@ -495,6 +495,8 @@ public class Audit3UsiAttiny85Tests
         main:
             ldi r16, 0xA0          ; USISIE | USIWM1
             out 0x0D, r16
+            ldi r16, 0xF0          ; USISIF was set by the edge that brought USCK up in output disable mode
+            out 0x0E, r16
             ldi r16, " + mcucr + @"
             out 0x35, r16
             sei
@@ -504,7 +506,8 @@ public class Audit3UsiAttiny85Tests
             rjmp loop
         ");
         tiny.RunCycles(200);
-        Assume.That(tiny.Cpu.IsSleeping, Is.True);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True, "asleep until the start condition");
+        Assert.That(tiny.Data[17], Is.Zero);
         tiny.PortB.SetPinValue(DI, false);
         tiny.RunCycles(200);
         Assert.That(tiny.Data[17], Is.EqualTo(1));
