@@ -54,4 +54,21 @@ public class UsartInjectedFrameTiming : AvrTestBase
         Assert.That(cpu.Mmio.Data[UCSR0A] & RXC, Is.EqualTo(RXC));
         Assert.That(usart.WriteByte(0x42), Is.True, "free for the next frame");
     }
+
+    [Test(Description = "Synchronous slave (XCK an input): its bit time is the master's XCK, not UBRR, so a frame given by the host is taken at once, and the next one with it")]
+    public void WriteByte_SynchronousSlave_TakenAtOnce()
+    {
+        const int UCSR0A = 0xc0, UCSR0B = 0xc1, UCSR0C = 0xc2, UBRR0L = 0xc4, UDR0 = 0xc6, RXC = 0x80, RXEN = 0x10;
+        var cpu = new AvrCpu(new ushort[1024], 8192);
+        _ = new GpioPort(cpu, GpioPort.PortDConfig);
+        var usart = new UsartPeripheral(cpu, UsartPeripheral.Usart0Config, DefaultFreq);
+        cpu.WriteData(UBRR0L, 103);
+        cpu.WriteData(UCSR0C, 0x46); // synchronous, 8 bits; DDRD4 clear: a slave
+        cpu.WriteData(UCSR0B, RXEN);
+        Assert.That(usart.WriteByte(0x41), Is.True);
+        Assert.That(cpu.Mmio.Data[UCSR0A] & RXC, Is.EqualTo(RXC));
+        Assert.That(usart.WriteByte(0x42), Is.True);
+        Assert.That(cpu.ReadData(UDR0), Is.EqualTo(0x41));
+        Assert.That(cpu.ReadData(UDR0), Is.EqualTo(0x42));
+    }
 }

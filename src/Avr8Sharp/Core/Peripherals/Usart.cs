@@ -1177,7 +1177,9 @@ public class UsartPeripheral
     /// <summary>
     /// Delivers a received frame to the USART: the start bit is detected now, and the frame is
     /// complete now (<paramref name="immediate"/>) or when its first stop bit has been sampled, as on
-    /// the pins (USBSn does not count: "The Receiver ignores this setting"). <paramref name="value"/>
+    /// the pins (USBSn does not count: "The Receiver ignores this setting"), about 9.6 bit times after the
+    /// start bit for 8N1; the receiver takes the next frame from then. A synchronous slave, whose bit time
+    /// is the external XCK, takes the frame at once. <paramref name="value"/>
     /// holds the data bits, with the ninth in bit 8. <paramref name="frameError"/> models a zero
     /// first stop bit (FE; in multi-processor mode with 5 to 8 data bits, a data frame) and
     /// <paramref name="parityError"/> a parity mismatch (UPE, reported only while UPMn1 enables parity checking). Up to two frames wait in the receive
@@ -1192,7 +1194,10 @@ public class UsartPeripheral
         if (_rxBusyValue || !RxEnable || MasterSpiMode || !_clock.Running) return false;
 
         RxStartBit();
-        if (immediate)
+        // A synchronous slave's bits come at the rate of the master's XCK, which the host does not give: UBRR plays no
+        // part ("Internal clock generation is used for the asynchronous and the synchronous master modes of
+        // operation"), so the frame it delivers is taken as clocked in already
+        if (immediate || (SyncMode && _xckPort != null && !_xckPort.IsDdrOutput(_config.XckPin)))
         {
             RxFrameEnd(value, frameError, parityError);
         }
