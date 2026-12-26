@@ -164,12 +164,14 @@ tiny.PortB.Should().HavePinHigh(0);   // the firmware's response on PB0
 ## ATtiny13
 
 **Preset class:** `ATtiny13Simulation`  
-**Properties:** `PortB`, `Timer0`, `Eeprom`, `Adc`, `Comparator`, `Watchdog`, `Clock`
+**Properties:** `PortB`, `Timer0`, `Eeprom`, `Adc`, `Comparator`, `Watchdog`, `Clock`,
+`SelfProgramming`
 
 One port, PB0–PB5 (PB5 is RESET by default). The preset mounts Timer/Counter0 (OC0A on PB0,
 OC0B on PB1, T0 on PB2), INT0 on PB1, the pin change interrupt on PB0–PB5, the ADC (ADC0 PB5,
 ADC1 PB2, ADC2 PB4, ADC3 PB3), the analog comparator (AIN0 PB0, AIN1 PB1), 64 bytes of EEPROM,
-the watchdog, CLKPR and PRR. There is no self-programming unit. Default clock 9.6 MHz.
+the watchdog, CLKPR, PRR and self-programming with the fuses (the ATtiny13A cannot read its
+signature). Default clock 9.6 MHz.
 
 ---
 
@@ -178,13 +180,14 @@ the watchdog, CLKPR and PRR. There is no self-programming unit. Default clock 9.
 **Preset class:** `ATtinyX4Simulation`, created with `ATtinyX4Simulation.ATtiny24()`,
 `ATtiny44()` or `ATtiny84()`  
 **Properties:** `PortA`, `PortB`, `Timer0`, `Timer1`, `Usi`, `Eeprom`, `Adc`, `Comparator`,
-`Watchdog`, `Clock`
+`Watchdog`, `Clock`, `SelfProgramming`
 
 Port A has PA0–PA7 and Port B PB0–PB3 (PB3 is RESET by default). The preset mounts
 Timer/Counter0 (OC0A on PB2, OC0B on PA7), the 16-bit Timer/Counter1 (OC1A on PA6, OC1B on PA5,
 ICP1 on PA7), INT0 on PB2, the pin change interrupts of both ports, the USI (DI PA6, DO PA5,
 USCK PA4), the ADC, the analog comparator, the EEPROM (128, 256 or 512 bytes), the watchdog,
-CLKPR and PRR. There is no self-programming unit. Default clock 8 MHz.
+CLKPR, PRR and self-programming with the fuses and the signature of the chip created. Default
+clock 8 MHz.
 
 ```csharp
 var tiny = ATtinyX4Simulation.ATtiny84();

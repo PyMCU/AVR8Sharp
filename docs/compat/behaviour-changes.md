@@ -97,12 +97,22 @@ and the other API changes are in `CHANGELOG.md`.
   by writing a one and leave the other flags alone.
 - **ATtiny85 Timer1.** TOV1 is set by an overflow from 0xFF in normal mode and at OCR1C in PWM
   mode only, not by the CTC1 clear. PLOCK in PLLCSR reads 1 from 100 us after PLLE is set.
+- **`SpiPeripheral.SpiMode`** returns the SPI mode number: it had 1 and 2 the wrong way round.
+  A slave refuses a write to SPDR in the middle of a byte and sets WCOL.
+- **EEPROM.** EEMPE and EEPE written to EECR in one write start no write: EEMPE has to be set
+  first.
+- **ADC.** ADSC written with ADEN clear reads back zero and starts nothing. The temperature
+  channel of the ATtinies reads 300 by default, 25 °C in their datasheets.
 
 ## Instructions and memory
 
-- **SPM programs flash** on the Uno, Mega and ATtiny85 presets, and LPM right after SIGRD or
-  BLBSET reads the signature, fuses and lock bits instead of flash. SPM is still a NOP where
-  no self-programming unit is mounted.
+- **SPM programs flash** on every preset (on the ATtinies once SELFPRGEN is programmed), and LPM
+  right after SIGRD or BLBSET reads the signature, fuses and lock bits instead of flash. SPM is
+  still a NOP on a custom board with no self-programming unit.
+- **Flash that no image programmed reads 0xFF**, not 0x00, and `WithHex` erases the chip before
+  it loads: a second image replaces the first unless it is loaded with `erase: false`.
+- **Code in the boot section of the Uno and Mega presets takes no interrupt** while the vectors
+  are in the application section: their lock byte, 0xCF, programs BLB12.
 - **`SPM Z+` (0x95F8) throws** `AvrUnsupportedInstructionException` on the classic core, as
   `XCH`, `LAC`, `LAS` and `LAT` do. So do `ELPM` on parts without RAMPZ and `EIJMP` and
   `EICALL` on parts without EIND.

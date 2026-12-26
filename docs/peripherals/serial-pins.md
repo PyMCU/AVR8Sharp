@@ -18,8 +18,9 @@ PD2/PD3, PH0/PH1 and PJ0/PJ1 for USART0 to USART3 of the ATmega2560.
 
 **Transmit.** TXD carries each frame bit by bit: start bit, data bits least significant first,
 parity, stop bits, each level change on its own cycle. This happens only while something
-listens to the port with `AddListener`. With no listener TXD stays at its idle level, which
-costs nothing; the bytes still reach `OnByteTransmit` and the `SerialProbe`.
+listens to the port, with `AddListener` or `AddPinInputListener`. With no listener TXD stays at
+its idle level, which costs nothing; the bytes still reach `OnByteTransmit` and the
+`SerialProbe`.
 
 **Receive.** A falling edge on RXD starts a frame. Each bit is decided by majority over samples
 8, 9 and 10 of 16 (4, 5 and 6 of 8 at double speed), a start bit that does not hold is
@@ -50,8 +51,14 @@ uno.RunMilliseconds(20);
 
 ### Two chips talking to each other
 
-Wire TXD of each chip to RXD of the other with a listener, and step both chips in short
-slices, so that a level reaches the other chip soon after it changes:
+Wire TXD of each chip to RXD of the other, and step both chips in slices. A listener is told
+of an edge at the end of the instruction in which it happened, and a chip that runs second
+would get all the edges of a slice at once, at the start of its own. So the host dates each
+edge and hands it over with its date:
+
+- `Cpu.EventCycle`, read in a listener, is the cycle the edge happened on.
+- `SetPinValue(pin, value, atCycle)` makes the pin take the value on that cycle of the
+  receiving chip.
 
 ```csharp
 var a = new ArduinoUnoSimulation();
@@ -63,26 +70,40 @@ b.WithHex(File.ReadAllText("receiver.hex"));
 a.PortD.SetPinValue(0, true);
 b.PortD.SetPinValue(0, true);
 
-// TXD of each chip (PD1) drives RXD of the other (PD0)
-a.PortD.AddListener((value, _) => b.PortD.SetPinValue(0, (value & 0x02) != 0));
-b.PortD.AddListener((value, _) => a.PortD.SetPinValue(0, (value & 0x02) != 0));
+// TXD of each chip (PD1) drives RXD of the other (PD0): note each edge with its cycle
+var fromA = new List<(ulong Cycle, bool Level)>();
+var fromB = new List<(ulong Cycle, bool Level)>();
+a.PortD.AddPinInputListener(1, level => fromA.Add((a.Cpu.EventCycle, level)));
+b.PortD.AddPinInputListener(1, level => fromB.Add((b.Cpu.EventCycle, level)));
 
-for (var i = 0; i < 100_000; i++)
+const ulong Slice = 500;
+for (var now = Slice; now <= 1_600_000; now += Slice)
 {
-    a.RunCycles(16);
-    b.RunCycles(16);
+    a.RunCycles((long)(now - a.Cpu.Cycles));
+    // B has not run this slice yet: it sees the edges of A on the cycles they happened on
+    foreach (var (cycle, level) in fromA) b.PortD.SetPinValue(0, level, cycle);
+    fromA.Clear();
+
+    b.RunCycles((long)(now - b.Cpu.Cycles));
+    // A is already past these: it sees them one slice late, with their spacing intact
+    foreach (var (cycle, level) in fromB) a.PortD.SetPinValue(0, level, cycle + Slice);
+    fromB.Clear();
 }
 Console.WriteLine($"A sent {a.Serial.Text}, B sent {b.Serial.Text}");
 ```
 
-A level reaches the other chip up to one slice late. Keep the slice well below the receiver's
-sample period, the bit time divided by 16 (by 8 at double speed): at 9600 baud and 16 MHz that
-is 104 cycles, so 16 is ample, while 115200 baud needs a few cycles at most. As on the chip, a
-receiver enabled after the first start bit has gone by picks up the frame in the middle and
-reads garbage, so let the receiving firmware start first.
+The slice can be much longer than a bit: 115200 baud, where a bit is 139 cycles, works in
+slices of 1000. What a dated edge needs is that the receiving chip has not run past its cycle;
+where it has, as from B to A here, the host adds a fixed delay. Run both chips to the same
+cycle, as the loop does, not for the same number of cycles: a run ends on an instruction
+boundary, and the difference would add up.
 
-The listener is also called when the firmware writes PORTD or DDRD; forwarding the TXD bit
-again then does no harm.
+Without dates (`SetPinValue(pin, value)` in the listener itself) a level reaches the other
+chip up to one slice late, and the slice has to stay well below the receiver's sample period,
+the bit time divided by 16: fine at 9600 baud in slices of 16 cycles, hopeless at 115200.
+
+As on the chip, a receiver enabled after the first start bit has gone by picks up the frame in
+the middle and reads garbage, so let the receiving firmware start first.
 
 ## SPI: SCK, MOSI, MISO and SS
 

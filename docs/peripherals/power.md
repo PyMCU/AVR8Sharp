@@ -66,6 +66,9 @@ Two sources follow rules of their own:
   interrupt.
 - **EEPROM ready and SPM ready** wake the chip from idle and ADC noise reduction only. In the
   deeper modes the request waits and is served once something else has woken the chip.
+- **The USI counter overflow** wakes the chip from idle only, although a master can clock the
+  USI while the chip sleeps: of the USI only the start condition is a wake-up source of the
+  deeper modes.
 
 Entering ADC noise reduction or idle starts a conversion when the ADC is enabled in single
 conversion mode. With ADIE set, the end of that conversion wakes the CPU.
@@ -198,8 +201,9 @@ tiny.WithHex(File.ReadAllText("firmware.hex"));
 tiny.RunMilliseconds(100);   // 100 ms at whatever clock the firmware selects
 ```
 
-`Ckdiv8` is off by default, as on an Arduino. `WithFrequency` on a preset sets
-`BaseFrequency`. A CLKPR write inside the last 100 microseconds of a timed run can make the run
+`Ckdiv8` is off by default, as on an Arduino. On a preset the low fuse sets it too:
+`tiny.SelfProgramming.LowFuse = 0x62` is the chip as it leaves the factory. `WithFrequency` on
+a preset sets `BaseFrequency`. A CLKPR write inside the last 100 microseconds of a timed run can make the run
 overshoot by up to that much.
 
 The USART, SPI and TWI still report `BaudRate`, `SpiFrequency` and `SclFrequency` from the

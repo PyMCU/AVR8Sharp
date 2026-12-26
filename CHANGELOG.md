@@ -343,6 +343,12 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   as the alternate function tables of the datasheet say: `GetPinState` and listeners on those pins
   see the peripheral, not PORT and DDR.
 - In the sleep modes below idle the timers, the USART, the SPI and the ADC stand still.
+- Waking from power-down takes the start-up time of the oscillator (16,384 cycles on the Uno and
+  Mega presets), and not every interrupt wakes the chip from the deeper modes: see Core below.
+- A compare match sets its flag one timer clock later than before, on the clock after TCNTn
+  equals OCRnx. At clk/64 that is 64 cycles.
+- Flash that no image programmed reads 0xFF, not 0, and a hex load erases the chip first.
+- `SpiPeripheral.SpiMode` returned 2 for mode 1 and 1 for mode 2.
 - SPM Z+ (0x95F8) throws on the classic core, as the other AVRxm-only instructions do; it ran as a
   NOP.
 
@@ -366,6 +372,28 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   reads the signature, the calibration byte, the fuses or the lock bits gets the values of the
   chip instead of flash bytes. Interrupts always went to the application vectors; IVSEL moves
   them to the boot section. Optiboot programs and starts a sketch over the USART.
+- **Too many things woke the chip.** The analog comparator wakes it from idle only, EEPROM ready
+  and SPM ready from idle and ADC noise reduction, the USI counter overflow from idle, and an
+  edge on INT0 of an ATtiny or on INT7:4 of the ATmega2560 from idle, because those edges are
+  detected with the I/O clock. The low level of INTn, the pin changes, the TWI address match, the
+  USI start condition and the watchdog wake it from every mode. On the ATmega328P the datasheet
+  puts the edges of INT0 and INT1 in the first group, but the chips are reported to wake on
+  them, so the Uno preset lets them (`ExternalInterrupt.EdgeNeedsIoClock` decides).
+- **A wake-up was one jump of the cycle counter.** The request now starts the oscillator, the
+  start-up time passes like the sleep itself, and the interrupt is served after it, if it is
+  still there: a low level on INTn that ends during the start-up time wakes the chip without an
+  interrupt. A run no longer overshoots its target by the start-up time, and the watchdog keeps
+  time through it.
+- **Only one run loop passed a sleep in one step.** The Lut and Switch decoders of the runner and
+  every TestKit run that counts instructions executed one SLEEP per cycle, so asleep
+  `RunUntil(predicate)` spent its 100,000 instructions on 6 ms. Every loop passes a sleep now.
+- **A page erase or write in the NRWW section added 4.1 ms to the cycle counter at once**, and
+  every timer event of that time ran in a burst at its end. The CPU halt passes in time.
+- **The boot lock bits did not disable interrupts.** With BLB12 programmed, as on the Uno, code
+  in the boot section takes no interrupt while the vectors are in the application section, and
+  the mirror image with BLB02.
+- **Unprogrammed flash read 0x00.** It reads 0xFF, which bootloaders look for to tell whether an
+  application is there, and which a page written through SPM without an erase is ANDed with.
 
 **Ports and external interrupts**
 
@@ -415,6 +443,18 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   with no drift over long runs. Writes to TCNT2, OCR2x and TCCR2x take effect on the second
   TOSC1 edge, with the update busy flags set until then, and the interrupt flags arrive one
   timer clock and three CPU cycles late.
+- **Compare matches came one timer clock early.** The datasheet sets OCFnx "at the next timer
+  clock cycle", on the clock that takes TCNTn past OCRnx, and in CTC mode on the clock that
+  clears it. The model did it when the counter reached OCRnx, so at clk/64 the interrupt came 64
+  cycles early and a CTC handler read TOP in TCNTn where the chip has BOTTOM. The flags, OCnx in
+  the non-PWM modes and `OnTimerEvent` come one clock later; periods and duty cycles are
+  unchanged. OCRnx = 0 matches on the first clock after the timer starts.
+- **Phase correct PWM: TOVn, ICFn and the buffered OCRnx came one clock early.** They act on the
+  clock that leaves TOP or BOTTOM, as figure 15-12 of the datasheet draws them.
+- **A TCNTn write blocked only the fast PWM pin.** It blocks the compare match of the next timer
+  clock in every mode, flags included, and written equal to an OCRnA or ICRn that is TOP it
+  makes the counter miss TOP and run on to MAX.
+- **GTCCR did nothing to Timer/Counter0 of the ATtiny85**: TSM with PSR0 now holds it.
 
 **USART**
 
@@ -431,6 +471,12 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   middle samples of 16, or of 8 with U2X, by majority; a start bit that reads high is rejected),
   with parity and framing errors. Two emulated chips whose TXD and RXD a host forwards to each
   other can talk.
+- **A frame was received with the USART's clock stopped** (PRUSART0, or a sleep mode below idle).
+- **The start bit was taken on the exact cycle of its edge.** The receiver sees it on the next
+  tick of the baud rate generator, up to one sample late, which is what decides whether a sender
+  a few percent fast is still received.
+- **`BaudRate` ignored CLKPR**, as `SpiPeripheral.SpiFrequency` did: both follow the clock on
+  the presets.
 
 **SPI**
 
@@ -442,6 +488,8 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   byte is shifted in from MISO. SS as an input driven low clears MSTR and sets SPIF. In slave
   mode a high SS drops a partial byte and releases MISO, and clock edges from outside shift a
   byte in and out.
+- **`SpiMode` had modes 1 and 2 the wrong way round** (CPHA as the high bit).
+- **A slave took a write to SPDR in the middle of a byte.** The write is refused and WCOL set.
 
 **USI**
 
@@ -487,8 +535,12 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   rising edge of the interrupt flag ADTS selects (a timer compare match or overflow, INT0, a
   pin change, the analog comparator), with the interrupt of that flag enabled or not. The flag
   has to be cleared before it can trigger again, as on the chip.
-- **Entering ADC noise reduction or idle did not start a conversion.** With single conversion
-  mode and the ADC interrupt enabled it does, and the interrupt wakes the CPU.
+- **Entering ADC noise reduction or idle did not start a conversion.** With the ADC enabled in
+  single conversion mode it does, and with ADIE set the end of it wakes the CPU.
+- **ADSC written with ADEN clear started a conversion** that ended with a result of 0, and cut
+  short a real one started in the meantime.
+- **The temperature sensor of the ATtinies read 77 °C.** Their default is the 300 LSB that the
+  datasheets give for 25 °C.
 
 **Watchdog**
 
@@ -498,6 +550,11 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   after 918 ms.
 - **WDE could not be set without the timed sequence.** Only clearing WDE or changing the
   prescaler needs it.
+
+**EEPROM**
+
+- **EEMPE and EEPE written in one write to EECR started a write.** The chip needs EEMPE first
+  and EEPE within four cycles after it.
 
 **Board presets**
 
@@ -510,6 +567,11 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **CLKPR did not change the run time.** `RunMilliseconds` and the waits built on it used the
   frequency set at construction, so firmware that halved its clock ran for twice the simulated
   time. `WithFrequency` called after construction did not reach the watchdog or the EEPROM.
+- **The ATtiny13 and ATtiny24/44/84 presets had no fuses or signature.** `boot.h` reads them, and
+  SPM works with SELFPRGEN programmed. The ATtiny13A has no way to read its signature.
+- **The fuses were only values to read.** CKDIV8 sets the reset value of CLKPR and WDTON keeps
+  the watchdog on in reset mode. The presets keep both unprogrammed. OSCCAL holds the
+  calibration byte after a reset.
 
 ### New: fidelity additions
 
@@ -541,8 +603,16 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   that is not transmitting.
 - Sleep: `Cpu.IsSleeping`, `Cpu.SleepMode` and `Cpu.SleepConfig` (where the chip keeps SE and
   the mode bits: `SleepConfig.Smcr`, `McucrTiny`, `McucrTinyX4`), and
-  `Cpu.OscillatorStartUpCycles` for the wake-up time from power-down. A run through
-  `NativeLutDecoder.RunUntil` passes a sleep in one step and stops on its target.
+  `Cpu.OscillatorStartUpCycles` for the wake-up time from power-down. Every run passes a sleep
+  in one step and stops on its target; a loop of the host's own sets `Cpu.SleepLimit` for that.
+  `InterruptConfig.WakesFromIdleAndAdcOnly` and `WakesFromIdleOnly` limit what a request wakes
+  the chip from, and `ExternalInterrupt.EdgeNeedsIoClock` says how an INTn detects its edges.
+- Two chips wired pin to pin: `Cpu.EventCycle` is the cycle an edge happened on, whatever the
+  instruction boundary it is reported at, and `GpioPort.SetPinValue(pin, value, atCycle)` gives
+  it to the other chip on that cycle. A host that steps both in slices can carry a serial line
+  at 115200 baud across slices of 1000 cycles. A pin listener now counts as watching the port.
+- Flash images: `LoadHex`, `TryLoadHex` and `WithHex` take `erase: false` to put an image beside
+  what flash holds (a bootloader and a sketch); `AvrRunner.ErasedFlash` is a blank chip.
 - Clock gates: `Cpu.CreateClockGate(kind)` gives a peripheral a clock that the sleep modes stop
   according to its kind (I/O, ADC, asynchronous). While it is stopped `ClockGate.Cycles` stand
   still and events scheduled with `ScheduleClockEvent(callback, cycles, clock)` wait.
@@ -556,7 +626,8 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - `SelfProgrammingPeripheral`: SPMCSR and SPM (page buffer, erase, write, RWW section, boot lock
   bits, with the programming time of the datasheet), the fuses, lock bits, signature and
   calibration byte behind LPM, BOOTSZ, BOOTRST and IVSEL. Fuses are those of an Arduino, with
-  BOOTRST unprogrammed until the host programs it.
+  BOOTRST unprogrammed until the host programs it. Configurations for the five chip families;
+  CKDIV8 and WDTON act (`WatchdogPeripheral.AlwaysOn`).
 - Pin-level serial: `UsartConfig` names RXD and TXD and `SpiConfig` names SS, SCK, MOSI and
   MISO; the built-in configurations of the ATmega328P and ATmega2560 carry them.
   `SpiPeripheral.OnSlaveSelect` is raised. `SerialProbe.Usart` gives the USART behind a probe.
@@ -571,7 +642,10 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - `GpioPort.AddPinInputListener(pin, listener)` reports every change of the level a pin reads
   as an input, from any cause, to any number of listeners. `GpioPortConfig` takes the PUD bit
   and the DIDR register of the port.
-- `TimerConfig.Gtccr` and `AsyncPrescaler` place a timer on a shared prescaler.
+- `TimerConfig.Gtccr` and `AsyncPrescaler` place a timer on a shared prescaler; `GtccrShared`
+  is for the ATtiny85, where Timer/Counter1 owns the rest of the register.
+- `UsartPeripheral.FrequencyHz` and `SpiPeripheral.FrequencyHz` are settable;
+  `AdcConfig.TemperatureVoltage` is the temperature sensor's default per chip.
 - `AttinyTimer1Peripheral` takes the CPU clock in Hz (`ClockFrequency`), drives the inverted
   outputs on PB0 and PB3 with their dead time, and owns PLLCSR.
 - USART: `OnFrameTransmit` carries the data bits of a frame with TXB8; `OnSpiTransfer` supplies

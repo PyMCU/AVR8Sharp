@@ -5,10 +5,10 @@ LPM reads after SIGRD or BLBSET (fuses, lock bits, signature and calibration byt
 boot section. With it a bootloader such as Optiboot runs, firmware can write its own flash,
 and code that reads its signature or fuses gets the values a chip would return.
 
-The Uno, Mega and ATtiny85 presets mount it as `SelfProgramming`. The ATtiny13 and
-ATtiny24/44/84 presets do not: there SPM runs as a NOP and LPM always reads flash. A custom
+Every preset mounts it as `SelfProgramming`. A custom
 board creates it with `new SelfProgrammingPeripheral(cpu, config, frequencyHz)`, using
-`Atmega328PConfig`, `Atmega2560Config` or `Attiny85Config`.
+`Atmega328PConfig`, `Atmega2560Config`, `Attiny85Config`, `Attiny13Config`, `Attiny24Config`,
+`Attiny44Config` or `Attiny84Config`.
 
 ## SPM
 
@@ -17,14 +17,19 @@ board creates it with `new SelfProgrammingPeripheral(cpu, config, frequencyHz)`,
   or writes a page, re-enables the RWW section, or sets the boot lock bits.
 - A page erase or write takes 4.1 ms, scaled to the CPU clock, and SPMEN stays set until it
   ends. While a page of the RWW section is programmed the CPU runs on from the NRWW section and
-  RWWSB is set; for a page of the NRWW section the CPU is halted. The SPM ready interrupt is a
-  level.
-- On the megas SPM programs only when it runs from the boot loader section. On the ATtiny85 it
-  works from anywhere once SELFPRGEN is programmed, and halts the CPU. The preset starts with
-  SELFPRGEN unprogrammed; set `tiny.SelfProgramming.ExtendedFuse = 0xFE` to program it.
+  RWWSB is set; for a page of the NRWW section the CPU is halted. The halt passes in time: the
+  timers and the other peripherals run through it, no interrupt is served, and a run that ends
+  in the middle of it stops on its target. The SPM ready interrupt is a level.
+- On the megas SPM programs only when it runs from the boot loader section. On the ATtinies it
+  works from anywhere once SELFPRGEN is programmed, and halts the CPU. The presets start with
+  SELFPRGEN unprogrammed; program it with `ExtendedFuse = 0xFE` on the ATtiny85 and the
+  ATtiny24/44/84, and with `HighFuse = 0xEF` on the ATtiny13.
 - The ATmega2560 addresses the page with RAMPZ:Z.
 - The boot lock bits protect the sections they name, and a write to SPMCSR is ignored while an
-  EEPROM write is in progress.
+  EEPROM write is in progress. They also disable interrupts as the datasheet says: with BLB12
+  programmed, which the lock byte of the Uno and Mega presets does, code in the boot section
+  takes no interrupt while the vectors are in the application section, and BLB02 is the mirror
+  image.
 - `SPM Z+` (0x95F8) belongs to the AVRxm and AVRxt cores and throws
   `AvrUnsupportedInstructionException` on the classic core.
 
@@ -44,16 +49,23 @@ host can set them before a run. The defaults are those of the board:
 | `ArduinoUnoSimulation` | 1E 95 0F | 0xFF | 0xDF | 0xFD | 0xCF |
 | `ArduinoMegaSimulation` | 1E 98 01 | 0xFF | 0xD9 | 0xFD | 0xCF |
 | `ATtiny85Simulation` | 1E 93 0B | 0xE2 | 0xDF | 0xFF | 0xFF |
+| `ATtinyX4Simulation` | 1E 91 0B, 1E 92 07 or 1E 93 0C | 0xE2 | 0xDF | 0xFF | 0xFF |
+| `ATtiny13Simulation` | not readable by firmware | 0x7A | 0xFF | | 0xFF |
 
 There is one deliberate difference from a real Uno or Mega: BOOTRST starts unprogrammed (high
 fuse 0xDF and 0xD9 instead of 0xDE and 0xD8), because a preset normally runs a sketch with no
 bootloader and starts at address 0. The calibration byte is a placeholder, 0x80; real chips
 differ from one another.
 
-The fuses describe the chip to the firmware; they do not reconfigure the emulator. The clock
-comes from `WithFrequency` and `ClockPeripheral.Ckdiv8`, the wake-up time from
-`Cpu.OscillatorStartUpCycles`. Only BOOTRST and BOOTSZ in the high fuse of the megas, the boot
-lock bits, and SELFPRGEN on the ATtiny85 change what the emulator does.
+The ATtiny presets have CKDIV8 unprogrammed, as a board set up for its nominal frequency; the
+chips leave the factory with it programmed (low fuse 0x62, or 0x6A on the ATtiny13).
+
+Some fuse bits change what the emulator does: BOOTRST and BOOTSZ in the high fuse of the megas,
+the boot lock bits, SELFPRGEN on the ATtinies, CKDIV8, which makes CLKPR start at divide by 8,
+and WDTON, which keeps the watchdog on in reset mode. The others only describe the chip to the
+firmware: the clock source comes from `WithFrequency`, the wake-up time from
+`Cpu.OscillatorStartUpCycles`. After a reset OSCCAL holds the calibration byte, which has no
+effect on the clock.
 
 ```csharp
 var uno = new ArduinoUnoSimulation();
@@ -73,18 +85,14 @@ behind the timed sequence with IVCE.
 
 To run a bootloader in front of a sketch, as on a real board:
 
-1. Load the sketch, then parse the bootloader into a copy of flash so the sketch stays, and
-   load the copy.
+1. Load the sketch, then the bootloader with `erase: false`, so that the sketch stays.
 2. Program BOOTRST: high fuse 0xDE on the Uno, 0xD8 on the Mega (the boards' own values).
 3. Reset. The CPU starts in the boot section.
 
 ```csharp
 var uno = new ArduinoUnoSimulation();
 uno.WithHex(File.ReadAllText("blink.hex"));
-
-var image = uno.Cpu.ProgBytes.ToArray();
-IntelHex.Parse(File.ReadAllText("optiboot_atmega328.hex"), image);   // at 0x7E00
-uno.Cpu.LoadProgram(image);
+uno.WithHex(File.ReadAllText("optiboot_atmega328.hex"), erase: false);   // at 0x7E00
 
 uno.SelfProgramming.HighFuse = 0xDE;   // BOOTRST programmed, 256-word boot section
 uno.Reset();                           // PC is now 0x3F00, the boot section

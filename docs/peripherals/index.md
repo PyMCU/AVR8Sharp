@@ -24,7 +24,7 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 | Clock prescaler (CLKPR) | ✅ | CLKPR, the CKDIV8 fuse, `FrequencyChanged` | |
 | Sleep modes | ✅ | All six modes, with the clocks each one stops | |
 | Power reduction (PRR) | ✅ | Each bit stops one peripheral's clock | Access to the registers of a stopped peripheral is not blocked |
-| Self-programming (SPM) | ✅ | SPM, SPMCSR, the boot section, BOOTRST, IVSEL, fuses, lock bits, signature (ATmega328P, ATmega2560, ATtiny85) | The read protection of the boot lock bits; a fetch from an RWW section that is busy (a read returns 0xFF); the loss of the page buffer when the EEPROM is written during a page load |
+| Self-programming (SPM) | ✅ | SPM, SPMCSR, the boot section, BOOTRST, IVSEL, fuses, lock bits, signature, on all five chip families; the CKDIV8 and WDTON fuses act; the boot lock bits disable interrupts as the datasheet says | The read protection of the boot lock bits; a fetch from an RWW section that is busy (a read returns 0xFF); the loss of the page buffer when the EEPROM is written during a page load |
 | USB | ❌ | | Not modelled |
 
 What each preset mounts:
@@ -34,11 +34,8 @@ What each preset mounts:
 | `ArduinoUnoSimulation` | Ports B, C, D; Timer0-2; USART0; EEPROM; SPI; TWI; ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |
 | `ArduinoMegaSimulation` | Ports A-L; Timer0-5; USART0-3; EEPROM; SPI; TWI; ADC; analog comparator; watchdog; CLKPR; PRR0 and PRR1; self-programming |
 | `ATtiny85Simulation` | Port B with INT0 and pin-change interrupts; Timer0; TC1 with its PLL; USI; EEPROM; ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |
-| `ATtiny13Simulation` | Port B with INT0 and pin-change interrupts; Timer0; EEPROM (64 bytes); ADC; analog comparator; watchdog; CLKPR; PRR |
-| `ATtinyX4Simulation` | Ports A and B with INT0 and pin-change interrupts; Timer0; the 16-bit Timer1 (ICP1 on PA7); USI; EEPROM; ADC; analog comparator; watchdog; CLKPR; PRR |
-
-The ATtiny13 and ATtiny24/44/84 presets have no self-programming unit: SPM runs as a NOP on
-them, and LPM always reads flash.
+| `ATtiny13Simulation` | Port B with INT0 and pin-change interrupts; Timer0; EEPROM (64 bytes); ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |
+| `ATtinyX4Simulation` | Ports A and B with INT0 and pin-change interrupts; Timer0; the 16-bit Timer1 (ICP1 on PA7); USI; EEPROM; ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |
 
 For the mapping between Arduino pin numbers and simulator port/pin properties, see
 [Board pin maps](board-maps.md). Sleep, clocks and the watchdog are on
