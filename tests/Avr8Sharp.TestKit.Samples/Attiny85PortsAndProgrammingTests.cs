@@ -265,4 +265,55 @@ public class Attiny85PortsAndProgrammingTests
             Assert.That(signature[1], Is.EqualTo(sim.Cpu.ReadData(0x51)), "8 MHz calibration byte, loaded into OSCCAL");
         });
     }
+
+    [Test]
+    [Description("19.1 \"The CPU is halted during the Page Erase operation\"; 19.9.1 SPMEN \"will remain high until the operation is completed\" " +
+                 "and Table 19-1 3.7 to 4.5 ms: the instruction after SPM runs some 4 ms later and reads SPMEN clear")]
+    public void Page_Erase_Halts_The_Cpu_Until_Spmen_Clears()
+    {
+        var sim = Programmer("rcall erase\nin r20, 0x37");
+        sim.RunToBreak(1_000_000);
+        Assert.Multiple(() =>
+        {
+            Assert.That(sim.Cpu.ReadData(20), Is.Zero);
+            Assert.That(sim.Cpu.Cycles, Is.InRange(8_000_000UL * 37 / 10_000, 8_000_000UL * 45 / 10_000 + 100));
+        });
+    }
+
+    [Test]
+    [Description("5.3.1 the EEPROM registers in the I/O space (EEARH 0x1F, EEARL 0x1E, EEDR 0x1D, EECR 0x1C); 5.5.4 EEPE: \"When EEPE has " +
+                 "been set, the CPU is halted for two cycles before the next instruction is executed\"; EERE: \"the CPU is halted for four " +
+                 "cycles\"; 5.1/5.3 512 bytes: address 0x1FF holds what was written")]
+    public void Eeprom_Write_And_Read_Through_The_Io_Registers()
+    {
+        var sim = new ATtiny85Simulation();
+        sim.WithAsm(@"
+            ldi r16, 0x01
+            out 0x1f, r16
+            ldi r16, 0xFF
+            out 0x1e, r16
+            ldi r16, 0x5A
+            out 0x1d, r16
+            sbi 0x1c, 2
+            sbi 0x1c, 1
+            nop
+        wait:
+            sbic 0x1c, 1
+            rjmp wait
+            out 0x1d, r1
+            sbi 0x1c, 0
+            nop
+            in r20, 0x1d
+            break");
+        sim.RunInstructions(7);
+        var before = sim.Cpu.Cycles;
+        sim.RunInstructions(1);             // sbi EEPE
+        var write = sim.Cpu.Cycles - before;
+        sim.RunUntil(s => s.Cpu.ProgramMemory[s.Cpu.Pc] == 0x9AE0, 1_000_000);   // sbi 0x1c, 0
+        before = sim.Cpu.Cycles;
+        sim.RunInstructions(1);
+        var read = sim.Cpu.Cycles - before;
+        sim.RunToBreak();
+        Assert.That((write, read, sim.Cpu.ReadData(20)), Is.EqualTo((2UL + 2, 2UL + 4, (byte)0x5A)));
+    }
 }
