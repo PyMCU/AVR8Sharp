@@ -242,4 +242,46 @@ public class AttinyCharacteristicsRowsInCyclesTests
         var lengthening = (double)WakeUp(chip, highFuse, bods: true) - WakeUp(chip, highFuse, bods: false);
         Assert.That(lengthening, Is.InRange(30e-6 * hz, 90e-6 * hz));
     }
+
+    // ATtiny85: PCINT0 on PB0 (PCMSK 0x15, PCIE bit 5 of GIMSK, vector 2), MCUCR 0x35 with BODS bit 7 and BODSE bit 2
+    static ulong Attiny85WakeUp(byte highFuse, bool bods)
+    {
+        var sim = new ATtiny85Simulation();
+        sim.SelfProgramming.HighFuse = highFuse;
+        sim.WithAsm("rjmp main\nreti\nreti\nmain:\nldi r16, 0x01\nout 0x15, r16\nldi r16, 0x20\nout 0x3B, r16\nldi r16, 0x30\n" +
+                    "out 0x35, r16\nldi r17, 0xB4\nldi r18, 0xB0\nsei\n" + (bods ? "out 0x35, r17\nout 0x35, r18\n" : "nop\nnop\n") +
+                    "sleep\nloop:\nrjmp loop\n");
+        sim.RunCycles(500);
+        Assert.That(sim.Cpu.IsSleeping, Is.True, "asleep");
+        var dispatched = 0UL;
+        sim.Cpu.OnInterruptDispatch += (_, _) => { if (dispatched == 0) dispatched = sim.Cpu.Cycles; };
+        var edge = sim.Cpu.Cycles;
+        sim.PortB.SetPinValue(0, true);
+        sim.RunCycles(600_000);
+        Assert.That(dispatched, Is.Not.Zero, "woken");
+        return dispatched - edge;
+    }
+
+    [TestCase((byte)0xDD, Description = "Table 21-7 BODLEVEL 101 (2.7 V): BODS before a power-down gives the wake-up time of a reset (7.2), " +
+        "14CK + 64 ms more with the default low fuse 0xE2 (Table 6-7), 512,014 cycles at 8 MHz")]
+    [TestCase((byte)0xD8, Description = "Table 21-7 BODLEVEL 0XX \"Reserved\" (000 here): the emulator counts the detector as enabled, as for " +
+        "every code but 111, so BODS lengthens the wake-up as it does with 101")]
+    public void Attiny85_Bodlevel_Codes_Other_Than_111_Enable_The_Detector(byte highFuse)
+    {
+        var lengthening = (double)Attiny85WakeUp(highFuse, bods: true) - Attiny85WakeUp(highFuse, bods: false);
+        Assert.That(lengthening, Is.EqualTo(14 + 512_000).Within(64));
+    }
+
+    [Test(Description = "ATtiny13A Table 17-1 lock bits all 1, Table 17-3 high fuse all 1 (SELFPRGEN, DWEN, BODLEVEL1:0, RSTDISBL unprogrammed), " +
+                        "Table 17-4 low fuse 0x6A; the preset has CKDIV8 unprogrammed (0x7A, docs/peripherals/self-programming.md)")]
+    public void Attiny13_Default_Fuses_And_Lock_Bits()
+    {
+        var sim = new ATtiny13Simulation();
+        Assert.Multiple(() =>
+        {
+            Assert.That(sim.SelfProgramming.LockBits, Is.EqualTo(0xFF));
+            Assert.That(sim.SelfProgramming.HighFuse, Is.EqualTo(0xFF));
+            Assert.That(sim.SelfProgramming.LowFuse, Is.EqualTo(0x7A));
+        });
+    }
 }
