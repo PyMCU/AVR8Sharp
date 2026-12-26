@@ -141,11 +141,11 @@ public class Attiny13Audit5PortsSynchroniserAndInterruptCycleTests
     }
 
     [Test(Description = "9.3.1: \"The value on the INT0 pin is sampled before detecting edges\", and 9.2: recognition of an edge " +
-                        "\"requires the presence of an I/O clock\": the edge is flagged on the sampled pin. OUT in c: GIFR still reads " +
-                        "INTF0 clear in c + 1, where PINB shows the old level too, and set from c + 2")]
+                        "\"requires the presence of an I/O clock\": the edge is flagged one clock after the synchronised pin, as the " +
+                        "chip's other sampled inputs are. OUT in c: GIFR reads INTF0 clear in c + 1 and c + 2, and set from c + 3")]
     public void Int0EdgeFlagIsSetOnTheSampledPin()
     {
-        foreach (var (nops, intf0) in new[] { (0, 0), (1, 0x40) })
+        foreach (var (nops, intf0) in new[] { (0, 0), (1, 0), (2, 0x40) })
         {
             var sim = new ATtiny13Simulation();
             sim.Cpu.WriteData(MCUCR, 0x03);
