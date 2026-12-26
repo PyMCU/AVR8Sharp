@@ -194,7 +194,8 @@ public class TimerPeripheral
         comparatorPortB: GpioPort.Mega2560PortGConfig.PORT,
         comparatorPinB: 5,
         externalClockPort: GpioPort.Mega2560PortDConfig.PORT,
-        externalClockPin: 7);
+        externalClockPin: 7,
+        modulatorChannel: 'A');
 
     /// <summary>ATmega2560 Timer1: 16-bit with channel C (OCR1C 0x8C), OC1A = PB5, OC1B = PB6, OC1C = PB7, T1 = PD6, ICP1 = PD4. Vectors CAPT 0x20, COMPA 0x22, COMPB 0x24, COMPC 0x26, OVF 0x28.</summary>
     public static readonly TimerConfig Mega2560Timer1Config = Timer1Config.CreateNew(
@@ -215,7 +216,8 @@ public class TimerPeripheral
         externalClockPort: GpioPort.Mega2560PortDConfig.PORT,
         externalClockPin: 6,
         icpPort: GpioPort.Mega2560PortDConfig.PORT,
-        icpPin: 4);
+        icpPin: 4,
+        modulatorChannel: 'C');
 
     /// <summary>ATmega2560 Timer2: 8-bit async, OC2A = PB4, OC2B = PH6. Vectors COMPA 0x1A, COMPB 0x1C, OVF 0x1E.</summary>
     public static readonly TimerConfig Mega2560Timer2Config = Timer2Config.CreateNew(
@@ -1882,22 +1884,19 @@ public class TimerPeripheral
         }
     }
 
-    private void UpdateCompA(PinOverrideMode mode)
-    {
-        _cpu.GpioByPort.TryGetValue(_config.ComparatorPortA, out var port);
-        port?.TimerOverridePin(_config.ComparatorPinA, mode);
-    }
+    private void UpdateCompA(PinOverrideMode mode) => OverrideCompPin(_config.ComparatorPortA, _config.ComparatorPinA, mode, 'A');
 
-    private void UpdateCompB(PinOverrideMode mode)
-    {
-        _cpu.GpioByPort.TryGetValue(_config.ComparatorPortB, out var port);
-        port?.TimerOverridePin(_config.ComparatorPinB, mode);
-    }
+    private void UpdateCompB(PinOverrideMode mode) => OverrideCompPin(_config.ComparatorPortB, _config.ComparatorPinB, mode, 'B');
 
-    private void UpdateCompC(PinOverrideMode mode)
+    private void UpdateCompC(PinOverrideMode mode) => OverrideCompPin(_config.ComparatorPortC, _config.ComparatorPinC, mode, 'C');
+
+    private void OverrideCompPin(ushort portAddress, byte pin, PinOverrideMode mode, char channel)
     {
-        _cpu.GpioByPort.TryGetValue(_config.ComparatorPortC, out var port);
-        port?.TimerOverridePin(_config.ComparatorPinC, mode);
+        if (!_cpu.GpioByPort.TryGetValue(portAddress, out var port)) return;
+        // Tells the port's own TimerOverridePin, also through a host's wrapper, which modulator input this is
+        port.ModulatorChannel = _config.ModulatorChannel == channel ? channel : '\0';
+        port.TimerOverridePin(pin, mode);
+        port.ModulatorChannel = '\0';
     }
 
     private static PinOverrideMode CompToOverride(byte comp)
@@ -1984,6 +1983,12 @@ public class TimerConfig
 
     /// <summary>ASSR address (EXCLK, AS2 and the update busy flags) of a timer that can be clocked from TOSC1. Optional: 0 if there is none.</summary>
     public ushort Assr { get; init; }
+
+    /// <summary>
+    /// The channel whose output feeds the Output Compare Modulator, which shares one pin between two timers: 'A' on
+    /// Timer0 and 'C' on Timer1 of the ATmega2560 (OC0A and OC1C on PB7). '\0', the default, for none.
+    /// </summary>
+    public char ModulatorChannel { get; init; }
 
     public TimerConfig(
         byte bits = 0,
@@ -2105,7 +2110,8 @@ public class TimerConfig
         ushort? externalClockPort = null,
         byte? externalClockPin = null,
         ushort? icpPort = null,
-        byte? icpPin = null)
+        byte? icpPin = null,
+        char? modulatorChannel = null)
     {
         return new TimerConfig(
             bits: bits ?? Bits,
@@ -2145,7 +2151,8 @@ public class TimerConfig
             externalClockPin: externalClockPin ?? ExternalClockPin,
             icpPort: icpPort ?? IcpPort,
             icpPin: icpPin ?? IcpPin
-        ) { Gtccr = Gtccr, GtccrShared = GtccrShared, AsyncPrescaler = AsyncPrescaler, Assr = Assr };
+        ) { Gtccr = Gtccr, GtccrShared = GtccrShared, AsyncPrescaler = AsyncPrescaler, Assr = Assr,
+            ModulatorChannel = modulatorChannel ?? ModulatorChannel };
     }
 }
 

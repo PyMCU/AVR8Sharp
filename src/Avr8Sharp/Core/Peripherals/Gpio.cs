@@ -390,6 +390,7 @@ public class GpioPort
 	{
 		_overrideMask = 0xff;
 		_overrideValue = 0;
+		_modulatorOc = _modulatorEnabled = 0;
 		_altDdrMask = _altDdrValue = _altValueMask = _altValue = 0;
 		foreach (var external in _externalInts) {
 			if (external != null) external.Constant = false;
@@ -474,10 +475,21 @@ public class GpioPort
 		return false;
 	}
 	
+	/// <summary>
+	/// Set by a timer around its call of <see cref="TimerOverridePin"/> when the channel feeds the Output Compare
+	/// Modulator of the ATmega2560: the channel letter, A for OC0A and C for OC1C. '\0' for any other output.
+	/// </summary>
+	internal char ModulatorChannel;
+	// The OCnx register and the COMnx enable of each modulator input: bit 0 for OC0A, bit 1 for OC1C
+	private byte _modulatorOc;
+	private byte _modulatorEnabled;
+
 	private void DelegateTimerOverridePin (byte pin, PinOverrideMode mode)
 	{
 		var bitMask = 1 << pin;
-		if (mode == PinOverrideMode.None) {
+		if (ModulatorChannel != '\0') {
+			OverrideModulatorInput (bitMask, ModulatorChannel == 'A' ? 1 : 2, mode);
+		} else if (mode == PinOverrideMode.None) {
 			_overrideMask |= (byte)bitMask;
 			_overrideValue &= (byte)~bitMask;
 		} else {
@@ -503,7 +515,56 @@ public class GpioPort
 		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddrMask);
 		UpdatePinRegister (ddrMask);
 	}
-	
+
+	/// <summary>
+	/// OC0A and OC1C share PB7: "The outputs of the Output Compare units (OC1C and OC0A) overrides the normal PORTB7
+	/// Register when one of them is enabled ... When both OC1C and OC0A are enabled at the same time, the modulator is
+	/// automatically enabled", and then "the type of modulation (logical AND or OR) can be selected by the PORTB7
+	/// Register" (ATmega2560 datasheet, 19.2): AND with PORTB7 = 0, OR with PORTB7 = 1 (Figure 19-3).
+	/// </summary>
+	private void OverrideModulatorInput (int bitMask, int input, PinOverrideMode mode)
+	{
+		switch (mode) {
+			case PinOverrideMode.None:
+				_modulatorEnabled &= (byte)~input;
+				break;
+			case PinOverrideMode.Enable:
+				_modulatorEnabled |= (byte)input;
+				// Like any other OCnx override: the register starts from the PORT bit
+				_modulatorOc = (byte)((_modulatorOc & ~input) | ((_cpu.Mmio.Data[_portConfig.PORT] & bitMask) != 0 ? input : 0));
+				break;
+			case PinOverrideMode.Set:
+				_modulatorOc |= (byte)input;
+				break;
+			case PinOverrideMode.Clear:
+				_modulatorOc &= (byte)~input;
+				break;
+			case PinOverrideMode.Toggle:
+				_modulatorOc ^= (byte)input;
+				break;
+		}
+
+		// The pin reads (PORT & mask) | value: one input alone overrides PORT, both give (PORTB7 & (a ^ c)) | (a & c),
+		// which is a AND c with PORTB7 clear and a OR c with it set, so a write to PORTB7 changes the modulation at once
+		bool useMask, value;
+		switch (_modulatorEnabled) {
+			case 0:
+				useMask = true;
+				value = false;
+				break;
+			case 3:
+				useMask = _modulatorOc is 1 or 2;
+				value = _modulatorOc == 3;
+				break;
+			default:
+				useMask = false;
+				value = (_modulatorOc & _modulatorEnabled) != 0;
+				break;
+		}
+		_overrideMask = (byte)(useMask ? _overrideMask | bitMask : _overrideMask & ~bitMask);
+		_overrideValue = (byte)(value ? _overrideValue | bitMask : _overrideValue & ~bitMask);
+	}
+
 	// A host watches the port or one of its pins: the serial peripherals then move their pins bit by bit
 	internal bool HasListeners => OnGpioChange != null || _watchers > 0;
 	private int _watchers;
