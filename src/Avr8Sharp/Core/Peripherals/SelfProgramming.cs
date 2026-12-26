@@ -158,7 +158,8 @@ public class SelfProgrammingPeripheral
     /// ATmega328P: "XTAL1 ... Used for all chip clock sources except internal calibrated RC Oscillator", "XTAL2 ... Used
     /// as clock pin for crystal Oscillator or Low-frequency crystal Oscillator", "If PB7 is used as a clock pin, DDB7,
     /// PORTB7 and PINB7 will all read 0" (and PB6), "If PC6 is used as a reset pin, DDC6, PORTC6 and PINC6 will all read
-    /// 0". The 128 kHz oscillator is internal as the calibrated one is: neither needs a pin.
+    /// 0", and CLKO on PB0 "if the CKOUT Fuse is programmed, regardless of the PORTB0 and DDB0 settings". The 128 kHz
+    /// oscillator is internal as the calibrated one is: neither needs a pin.
     /// </summary>
     public static FusePinSet[] Atmega328PFusePins(int fuses)
     {
@@ -166,8 +167,12 @@ public class SelfProgrammingPeripheral
         var xtal1 = cksel is 2 or 3 ? 0 : 0x40;
         var xtal2 = cksel >= 4 ? 0x80 : 0;
         var reset = Unprogrammed(fuses, 15) ? 0x40 : 0;
-        return [new(0x25, (byte)(xtal1 | xtal2), 0, 0), new(0x28, (byte)reset, 0, 0)];
+        var clockOut = Unprogrammed(fuses, 6) ? 0 : 0x01;
+        return [new(0x25, (byte)(xtal1 | xtal2), 0, (byte)clockOut), new(0x28, (byte)reset, 0, 0)];
     }
+
+    /// <summary>ATmega2560: the clock and RESET pins are its own; "The divided system clock can be output on the PE7 pin".</summary>
+    public static FusePinSet[] Atmega2560FusePins(int fuses) => [new(0x2E, 0, 0, (byte)(Unprogrammed(fuses, 6) ? 0 : 0x80))];
 
     // The ATtinies: "Pullup is activated and output driver and digital input are deactivated when the pin is used as
     // the RESET pin"; XTAL1 (and CLKI) "Used for all chip clock sources except internal calibrateble RC oscillator",
@@ -180,18 +185,20 @@ public class SelfProgrammingPeripheral
         var crystal = cksel >= 8 || cksel == 6;
         var clockPins = crystal ? xtal1 | xtal2 : cksel == 0 ? xtal1 : 0;
         var resetPin = Unprogrammed(fuses, 15) ? reset : 0;
-        return [new(0x38, 0, (byte)(clockPins | resetPin), 0)];
+        // ATtiny85: "Crystal oscillators (XTAL1, XTAL2) can not be used for clock output on CLKO"
+        var output = Unprogrammed(fuses, 6) || (clockPins & clockOut) != 0 ? 0 : clockOut;
+        return [new(0x38, 0, (byte)(clockPins | resetPin), (byte)output)];
     }
 
-    /// <summary>ATtiny25/45/85: RESET on PB5, XTAL1/CLKI on PB3, XTAL2 on PB4.</summary>
+    /// <summary>ATtiny25/45/85: RESET on PB5, XTAL1/CLKI on PB3, XTAL2 on PB4, CLKO on PB4.</summary>
     public static FusePinSet[] Attiny85FusePins(int fuses) => AttinyFusePins(fuses, 0x08, 0x10, 0x20, 0x10);
 
-    /// <summary>ATtiny24/44/84: RESET on PB3, XTAL1/CLKI on PB0, XTAL2 on PB1.</summary>
+    /// <summary>ATtiny24/44/84: RESET on PB3, XTAL1/CLKI on PB0, XTAL2 on PB1, CKOUT on PB2.</summary>
     public static FusePinSet[] AttinyX4FusePins(int fuses) => AttinyFusePins(fuses, 0x01, 0x02, 0x08, 0x04);
 
     /// <summary>
     /// ATtiny13A: RESET on PB5 with RSTDISBL (high fuse bit 0) unprogrammed, by its override table (Table 10-4, which
-    /// has no entry for CLKI on PB3: an external clock leaves the port alone).
+    /// has no entry for CLKI on PB3: an external clock leaves the port alone). It has no clock output.
     /// </summary>
     public static FusePinSet[] Attiny13FusePins(int fuses) => [new(0x38, 0, (byte)(Unprogrammed(fuses, 8) ? 0x20 : 0), 0)];
 
@@ -238,6 +245,7 @@ public class SelfProgrammingPeripheral
         SignatureRow = [0x1e, 0x80, 0x98, 0xff, 0x01],
         StartUpCycles = MegaStartUpCycles,
         ResetTimeOut = Atmega2560ResetTimeOut,
+        FusePins = Atmega2560FusePins,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
@@ -1000,7 +1008,11 @@ public class SelfProgrammingConfig
 /// <summary>
 /// The pins of one port that the fuses take: <see cref="ReadZero"/> read 0 in PINx, DDRx and PORTx and ignore writes (the
 /// megas' clock and RESET pins); <see cref="Disconnected"/> are not driven and read 0 in PINx while DDRx and PORTx keep
-/// what is written (the ATtinies'); <see cref="ClockOut"/> is the clock output.
+/// what is written (the ATtinies'); <see cref="ClockOut"/> is the clock output: "The divided system clock will be output
+/// if the CKOUT Fuse is programmed, regardless of the PORTB0 and DDB0 settings". DDRx and PORTx keep what is written; the
+/// pin is an output the port does not set. Its two edges per CPU cycle cannot be shown: the pin stays low, which is
+/// what PINx reads. "The signal value is latched when the system clock goes low" (Reading the Pin Value), the moment a
+/// clock in phase with it falls, so the synchroniser figure does not settle the level; low is a choice.
 /// </summary>
 /// <param name="Port">Data address of PORTx.</param>
 public readonly record struct FusePinSet(ushort Port, byte ReadZero, byte Disconnected, byte ClockOut);

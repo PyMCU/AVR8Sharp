@@ -31,7 +31,7 @@ public class FusePinsTests
         return (sim.Data[17], sim.Data[18], sim.Data[19]);
     }
 
-    private const int UnoPinB = 0x03, UnoPinC = 0x06, TinyPinB = 0x16;
+    private const int UnoPinB = 0x03, UnoPinC = 0x06, MegaPinE = 0x0C, TinyPinB = 0x16;
 
     [TestCase(0xFF, 0xDE, 0x3F, 0x3F, TestName = "Uno fuses (crystal, RSTDISBL unprogrammed): PB7, PB6 and PC6 read 0")]
     [TestCase(0xE2, 0xDE, 0xFF, 0x3F, TestName = "Calibrated RC oscillator: PB6 and PB7 back, PC6 still the reset pin")]
@@ -108,6 +108,56 @@ public class FusePinsTests
         external.SelfProgramming.LowFuse = 0x78;
         external.SelfProgramming.HighFuse = 0xFE;
         Assert.That(WriteAndRead(external, TinyPinB), Is.EqualTo((0x3F, 0x3F, 0x3F)), "external clock, RSTDISBL programmed");
+    }
+
+    // "The divided system clock will be output if the CKOUT Fuse is programmed, regardless of the PORTB0 and DDB0 settings"
+    [TestCase(0xFF, TestName = "Uno CKOUT, DDRB and PORTB written 0xFF")]
+    [TestCase(0x00, TestName = "Uno CKOUT, DDRB and PORTB written 0x00")]
+    public void Uno_CkoutTakesPb0(int written)
+    {
+        var uno = new ArduinoUnoSimulation();
+        uno.SelfProgramming.LowFuse = 0xBF;
+        uno.WithAsm($@"
+            LDI r16, {written}
+            OUT 0x04, r16
+            OUT 0x05, r16
+            NOP
+            IN r17, 0x04
+            IN r18, 0x05
+            IN r19, 0x03
+            BREAK
+        ");
+        uno.RunToBreak();
+        Assert.Multiple(() =>
+        {
+            Assert.That(uno.Data[17] & 1, Is.EqualTo(written & 1), "DDB0 keeps what is written");
+            Assert.That(uno.Data[18] & 1, Is.EqualTo(written & 1), "PORTB0 keeps what is written");
+            Assert.That(uno.Data[19] & 1, Is.Zero, "PINB0");
+            Assert.That(uno.PortB.GetPinState(0), Is.EqualTo(PinState.Low), "PB0 is an output the port does not drive");
+        });
+    }
+
+    [Test(Description = "ATtiny85 CKOUT on PB4 with the RC oscillator; a crystal holds PB4 as XTAL2 and gives no clock output")]
+    public void Attiny85_Ckout()
+    {
+        var tiny = new ATtiny85Simulation();
+        tiny.SelfProgramming.LowFuse = 0xA2;
+        Assert.That(WriteAndRead(tiny, TinyPinB), Is.EqualTo((0x3F, 0x3F, 0x0F)));
+        Assert.That(tiny.PortB.GetPinState(4), Is.EqualTo(PinState.Low), "PB4 is CLKO");
+        var crystal = new ATtiny85Simulation();
+        crystal.SelfProgramming.LowFuse = 0xBF;
+        Assert.That(WriteAndRead(crystal, TinyPinB), Is.EqualTo((0x3F, 0x3F, 0x07)));
+        Assert.That(crystal.PortB.GetPinState(4), Is.Not.EqualTo(PinState.Low).And.Not.EqualTo(PinState.High), "PB4 is XTAL2");
+    }
+
+    [Test(Description = "Mega CKOUT on PE7")]
+    public void Mega_CkoutTakesPe7()
+    {
+        var mega = new ArduinoMegaSimulation();
+        Assert.That(WriteAndRead(mega, MegaPinE).Pin, Is.EqualTo(0xFF), "CKOUT unprogrammed");
+        var clockOut = new ArduinoMegaSimulation();
+        clockOut.SelfProgramming.LowFuse = 0xBF;
+        Assert.That(WriteAndRead(clockOut, MegaPinE), Is.EqualTo((0xFF, 0xFF, 0x7F)));
     }
 
     // avr-gcc 8.5 -Os for the ATmega328P:
