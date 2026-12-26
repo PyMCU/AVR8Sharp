@@ -159,3 +159,44 @@ public class Timer2AsyncSleep : AvrTestBase
 		});
 	}
 }
+
+/// <summary>
+/// Timer/Counter2 of the ATmega2560 on its crystal, where its chapter (20.8) differs from the ATmega328P's.
+/// </summary>
+[TestFixture]
+public class Timer2AsyncSleep2560
+{
+
+	[Test (Description = "ATmega2560 20.8: \"The interrupt logic needs one TOSC1 cycle to be reset. If the time between " +
+	                     "wake-up and re-entering sleep mode is less than one TOSC1 cycle, the interrupt will not occur, and " +
+	                     "the device will fail to wake up.\" (the ATmega328P's 18.9 says the opposite, which SleepingAgainWithinTheToscCycleWakesAgain pins)")]
+	public void ReenteringPowerSaveWithinOneTosc1CycleFailsToWakeUp ()
+	{
+		const string firmware = @"
+        RJMP main
+.org 0x3C               ; TIMER2 OVF of the ATmega2560 (word 0x1E)
+        INC r21
+        RETI
+main:   LDI r16, 0x20   ; ASSR = AS2
+        STS 0xb6, r16
+        LDI r16, 0x01
+        STS 0xb1, r16   ; TCCR2B: the crystal undivided, an overflow every 125,000 cycles
+        STS 0x70, r16   ; TIMSK2 = TOIE2
+wait:   LDS r17, 0xb6
+        ANDI r17, 0x01  ; TCR2BUB
+        BRNE wait
+        LDI r16, 0x07   ; SMCR = SE, power-save
+        OUT 0x33, r16
+        SEI
+loop:   SLEEP           ; back to sleep at once after each wake-up, well within one TOSC1 cycle
+        INC r20
+        RJMP loop
+";
+		var cpu = new AVR8Sharp.Core.Cpu (new Avr8Sharp.Tests.Utils.AsmProgram (firmware).Compile ().Program, 8192);
+		_ = new TimerPeripheral (cpu, TimerPeripheral.Mega2560Timer2Config);
+
+		new AVR8Sharp.Core.Decoders.NativeLutDecoder ().RunUntil (cpu, 1_010_000);
+
+		Assert.That (cpu.Mmio.Data[21], Is.EqualTo (1), "the first overflow wakes the device, which then fails to wake up");
+	}
+}

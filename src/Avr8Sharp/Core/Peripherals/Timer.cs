@@ -227,7 +227,8 @@ public class TimerPeripheral
         comparatorPortA: GpioPort.Mega2560PortBConfig.PORT,
         comparatorPinA: 4,
         comparatorPortB: GpioPort.Mega2560PortHConfig.PORT,
-        comparatorPinB: 6);
+        comparatorPinB: 6,
+        sleepWithinTosc1CycleLosesInterrupt: true);
 
     /// <summary>ATmega2560 Timer3: 16-bit, OC3A/B/C = PE3/PE4/PE5, T3 = PE6, ICP3 = PE7. Vectors CAPT 0x3E, COMPA 0x40, COMPB 0x42, COMPC 0x44, OVF 0x46.</summary>
     public static readonly TimerConfig Mega2560Timer3Config = new TimerConfig(
@@ -1031,6 +1032,7 @@ public class TimerPeripheral
         _upMatchA = _upMatchB = false;
         _wakeEvents = 0;
         _wakeWindowEnd = 0;
+        _interruptLogicNotReset = false;
         _prescalerHeld = false;
         _highByteTemp = 0;
         _oc = 0;
@@ -1705,6 +1707,12 @@ public class TimerPeripheral
 
     private void RaiseFlag(InterruptConfig flag, TimerEvent name)
     {
+        if (_interruptLogicNotReset)
+        {
+            // The sleep that began too soon after the wake-up lasts: "the interrupt will not occur"
+            if (_cpu.IsSleeping) return;
+            _interruptLogicNotReset = false;
+        }
         _cpu.SetInterruptFlag(flag);
         OnTimerEvent?.Invoke(name);
         if (_async) RememberWake(name);
@@ -1727,6 +1735,8 @@ public class TimerPeripheral
     // interrupt"
     private int _wakeEvents;
     private ulong _wakeWindowEnd;
+    // ATmega2560: a sleep entered within the TOSC1 cycle of a wake-up, until something else wakes the CPU
+    private bool _interruptLogicNotReset;
 
     private void RememberWake(TimerEvent name)
     {
@@ -1744,7 +1754,15 @@ public class TimerPeripheral
     {
         if (!_async) return;
         var mode = _cpu.SleepMode;
-        if ((mode is SleepMode.PowerSave or SleepMode.AdcNoiseReduction) && Now < _wakeWindowEnd)
+        if ((mode is SleepMode.PowerSave or SleepMode.AdcNoiseReduction) && Now < _wakeWindowEnd &&
+            _config.SleepWithinTosc1CycleLosesInterrupt)
+        {
+            // ATmega2560 20.8: "The interrupt logic needs one TOSC1 cycle to be reset. If the time between wake-up and
+            // re-entering sleep mode is less than one TOSC1 cycle, the interrupt will not occur, and the device will
+            // fail to wake up"
+            _interruptLogicNotReset = true;
+        }
+        else if ((mode is SleepMode.PowerSave or SleepMode.AdcNoiseReduction) && Now < _wakeWindowEnd)
         {
             if ((_wakeEvents & 1 << (int)TimerEvent.Overflow) != 0) _cpu.SetInterruptFlag(_ovf);
             if ((_wakeEvents & 1 << (int)TimerEvent.CompareA) != 0) _cpu.SetInterruptFlag(_ocfa);
@@ -2294,6 +2312,13 @@ public class TimerConfig
     /// </summary>
     public bool GtccrShared { get; init; }
 
+    /// <summary>
+    /// Timer/Counter2 of the ATmega2560: a sleep entered within one TOSC1 cycle of the wake-up loses the next interrupt
+    /// ("the interrupt will not occur, and the device will fail to wake up", 20.8). Clear, as on the ATmega328P, the
+    /// interrupts of that TOSC1 cycle come again ("the interrupt will immediately occur and the device wake up again", 18.9).
+    /// </summary>
+    public bool SleepWithinTosc1CycleLosesInterrupt { get; init; }
+
     /// <summary>The timer is clocked by the Timer/Counter2 prescaler, reset by PSRASY, instead of the synchronous one reset by PSRSYNC.</summary>
     public bool AsyncPrescaler { get; init; }
 
@@ -2427,7 +2452,8 @@ public class TimerConfig
         byte? externalClockPin = null,
         ushort? icpPort = null,
         byte? icpPin = null,
-        char? modulatorChannel = null)
+        char? modulatorChannel = null,
+        bool? sleepWithinTosc1CycleLosesInterrupt = null)
     {
         return new TimerConfig(
             bits: bits ?? Bits,
@@ -2468,7 +2494,8 @@ public class TimerConfig
             icpPort: icpPort ?? IcpPort,
             icpPin: icpPin ?? IcpPin
         ) { Gtccr = Gtccr, GtccrShared = GtccrShared, AsyncPrescaler = AsyncPrescaler, Assr = Assr,
-            ModulatorChannel = modulatorChannel ?? ModulatorChannel };
+            ModulatorChannel = modulatorChannel ?? ModulatorChannel,
+            SleepWithinTosc1CycleLosesInterrupt = sleepWithinTosc1CycleLosesInterrupt ?? SleepWithinTosc1CycleLosesInterrupt };
     }
 }
 
