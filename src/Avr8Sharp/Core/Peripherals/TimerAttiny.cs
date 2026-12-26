@@ -325,6 +325,10 @@ public class AttinyTimer1Peripheral
             var arrived = SettleFlags();
             _cpu.Mmio.Data[_config.TIFR] = (byte)((_cpu.Mmio.Data[_config.TIFR] & ~mine) | ((oldValue | arrived) & mine));
             if (Frozen) return true;
+            // shortcut: the flags are "cleared, after synchronization clock cycle, by writing a logic one" (12.3.8) and
+            // Figure 12-2 sends OCF1A, OCF1B and TOV1 through the input synchronisation registers, so the clear should read
+            // back as late as a TCNT1 write does; the text does not say when the interrupt request goes, which decides
+            // whether TIFR = flag followed by SEI takes a stale interrupt, so the clear is immediate, request and all
             _cpu.ClearInterruptByFlag(_ovf, value);
             _cpu.ClearInterruptByFlag(_ocfa, value);
             _cpu.ClearInterruptByFlag(_ocfb, value);

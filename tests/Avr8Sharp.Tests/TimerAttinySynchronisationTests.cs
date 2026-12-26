@@ -124,7 +124,7 @@ public class TimerAttinySynchronisation : AvrTestBase
         Assert.That(Cpu.Pc, Is.EqualTo(3), "COMPA taken");
     }
 
-    [Test(Description = "A one written to TIFR clears the flag at once (the text gives the clear no delay); a request still on its way is dropped")]
+    [Test(Description = "A one written to TIFR clears the flag at once, and a request still on its way is dropped. The text has the flags \"cleared, after synchronization clock cycle\" and Figure 12-2 a way in through the input synchronisation, but nothing on the request in those cycles: the model clears at once")]
     public void ClearingTheFlagStopsTheRequest()
     {
         Cpu.WriteData(OCR1C, 99);
