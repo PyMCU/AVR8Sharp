@@ -987,6 +987,17 @@ public class TwiPeripheral
         _applying = false;
     }
 
+    // BusTimes: the times Table 29-14 (ATmega2560 Table 31-7) gives as minimums, "requirements for devices connected to the
+    // 2-wire Serial Bus" which the TWI "meets or exceeds", are made of whole half periods of SCL, the unit the bit rate
+    // generator works in: the smallest number that meets the minimum at every bit rate the table covers. A half period
+    // lasts 1 / (2 fSCL) at any CPU clock, so the worst corners are 100 kHz and 400 kHz: 5 us and 1.25 us.
+    //   tSU;STO 4.0 us (<= 100 kHz), 0.6 us (> 100 kHz): one half period
+    //   tSU;STA 4.7 us, 0.6 us: one half period
+    //   tHD;STA 4.0 us, 0.6 us: one half period (after a START and after a repeated START)
+    //   tBUF 4.7 us, 1.3 us: two half periods (one is 1.25 us at 400 kHz)
+    private ulong _lastStopAt;
+    private bool _stopSeen;
+
     // Timing of the master, from the bit rate generator: an SCL period of 16 + 2 * TWBR * prescaler cycles,
     // low for one half and high for the other. SDA changes a quarter period into the low half, where the data
     // is not sampled ("The level of the data line must be stable when the clock line is high", datasheet,
@@ -1022,6 +1033,13 @@ public class TwiPeripheral
                     _startPending = true;
                     _busy = _awaitingCompletion = _onPins = false;
                     return;
+                }
+                // tBUF, the bus free time between a STOP and a START: two half periods from the last STOP on the bus
+                var free = _stopSeen ? _lastStopAt + (ulong)(2 * _half) : 0UL;
+                if (sample && free > _wireDue)
+                {
+                    ScheduleWire(9, (int)(free - _wireDue));
+                    break;
                 }
                 StartCondition();
                 break;
@@ -1093,6 +1111,17 @@ public class TwiPeripheral
                 if (++_bit < 9) ScheduleWire(0, _quarter);
                 else WireEnd();
                 break;
+            case 9:
+                // The bus free time is over: unless another master has started meanwhile, the START goes out
+                if (_busBusy)
+                {
+                    _wire = Wire.None;
+                    _startPending = true;
+                    _busy = _awaitingCompletion = _onPins = false;
+                    break;
+                }
+                StartCondition();
+                break;
             case 10:
                 _masterSclLow = true;
                 ApplyPins();
@@ -1109,9 +1138,10 @@ public class TwiPeripheral
                 ScheduleWire(_wireStage == 20 ? 1 : 33, _half - _quarter);
                 break;
             case 22:
+                // tHD;STA after a repeated START, as after a START: one half period before SCL falls
                 _masterSdaLow = true;
                 ApplyPins();
-                ScheduleWire(23, _half - _quarter);
+                ScheduleWire(23, _half);
                 break;
             case 23:
                 _masterSclLow = true;
@@ -1179,10 +1209,12 @@ public class TwiPeripheral
         switch (_wire)
         {
             case Wire.RepeatedStart:
-                ScheduleWire(22, _quarter);
+                // tSU;STA, the set-up time for a repeated START: one half period of SCL (see BusTimes)
+                ScheduleWire(22, _half);
                 break;
             case Wire.Stop:
-                ScheduleWire(32, _quarter);
+                // tSU;STO, the set-up time for a STOP: one half period
+                ScheduleWire(32, _half);
                 break;
             default:
                 ScheduleWire(2, _half);
@@ -1265,6 +1297,11 @@ public class TwiPeripheral
         // bus is kept with PRTWI set too. Only a START on an idle bus dates a start "at the same time": a repeated
         // START leaves the bus busy.
         if (!high && !_busBusy) _busStartAt = ClockNow;
+        if (high)
+        {
+            _lastStopAt = ClockNow;
+            _stopSeen = true;
+        }
         _busBusy = !high;
         // The master needs its clock: a START that waits for the bus goes out when the clock runs again, if the bus is
         // still free then. The event waits while the clock is stopped.

@@ -211,6 +211,17 @@ SCL low the master waits, as the chip does. With a handler attached, as the pres
 their `TwiBus` stub, the handler answers each byte as before; the pins then show the master's
 side while something watches the port.
 
+The times that Table 29-14 (ATmega2560: Table 31-7) gives as minimums for the bus are whole
+half periods of SCL, the unit of the bit rate generator, each the smallest number that meets
+the minimum at every bit rate the table covers (a half period lasts 5 µs at 100 kHz and 1.25 µs
+at 400 kHz, whatever the CPU clock): the set-up time for a STOP (tSU;STO) and for a repeated
+START (tSU;STA) and the hold time after a START or a repeated START (tHD;STA) are one half
+period, and the bus free time between a STOP and the next START (tBUF) is two, counted from
+the last STOP on the bus, the master's own or another master's. The low and high periods of
+SCL are a half period each, as the frequency formula has them; at 400 kHz the low period,
+1.25 µs, is under the table's 1.3 µs. The data hold and set-up times, a quarter period each,
+are within the table at both rates.
+
 **Slave.** It listens to the pins while `BusOnPins` is true: its address (TWAR, TWAMR, the
 general call), the ACK from TWEA, data in both directions, a repeated START and a STOP. While
 TWINT is set it holds SCL low. An address on the pins wakes the chip from every sleep mode.

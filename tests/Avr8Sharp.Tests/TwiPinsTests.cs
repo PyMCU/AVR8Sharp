@@ -227,10 +227,11 @@ public class TwiPins : AvrTestBase
         _edges.Clear();
 
         var stop = Command(TWINT | TWSTO | TWEN);
-        Run(17);
+        Run(21);
+        // Table 29-14: tSU;STA, tHD;STA and tSU;STO are one half period of SCL, tBUF two (see Twi.cs, BusTimes)
         Assert.Multiple(() =>
         {
-            Assert.That(_edges, Is.EqualTo(new[] { (stop + 4, 'D', false), (stop + 8, 'C', true), (stop + 12, 'D', true) }));
+            Assert.That(_edges, Is.EqualTo(new[] { (stop + 4, 'D', false), (stop + 8, 'C', true), (stop + 16, 'D', true) }));
             Assert.That(Cpu.Mmio.Data[TWCR] & TWSTO, Is.Zero);
             Assert.That(TwintSet, Is.False);
             Assert.That(Status, Is.EqualTo(0xf8));
@@ -404,7 +405,8 @@ public class TwiPins : AvrTestBase
         RunUntil(() => TwintSet);
 
         Assert.That(Status, Is.EqualTo(0x10));
-        Assert.That(_edges, Is.EqualTo(new[] { (repeated + 8, 'C', true), (repeated + 12, 'D', false), (repeated + 16, 'C', false) }));
+        // Table 29-14: tSU;STA, tHD;STA and tSU;STO are one half period of SCL, tBUF two (see Twi.cs, BusTimes)
+        Assert.That(_edges, Is.EqualTo(new[] { (repeated + 8, 'C', true), (repeated + 16, 'D', false), (repeated + 24, 'C', false) }));
     }
 
     [Test(Description = "Master: a START while another master holds the bus waits for its STOP")]
@@ -421,10 +423,11 @@ public class TwiPins : AvrTestBase
 
         var stop = Cpu.Cycles;
         _portC.SetPinValue(SDA, true);
-        Run(16);
+        Run(32);
 
+        // Table 29-14: tSU;STA, tHD;STA and tSU;STO are one half period of SCL, tBUF two (see Twi.cs, BusTimes): the START waits two half periods after the STOP
         Assert.That(Status, Is.EqualTo(0x08));
-        Assert.That(_edges.Where(e => e.Cycle >= stop), Is.EqualTo(new[] { (stop, 'D', true), (stop, 'D', false), (stop + 8, 'C', false) }));
+        Assert.That(_edges.Where(e => e.Cycle >= stop), Is.EqualTo(new[] { (stop, 'D', true), (stop + 16, 'D', false), (stop + 24, 'C', false) }));
     }
 
     [Test(Description = "Master with a byte-level handler and nothing watching the port: the pins stay still and the handler answers")]
@@ -1050,7 +1053,7 @@ public class TwiPins : AvrTestBase
             if (Status == 0x18) acked++;
             falls = -1;
             Command(TWINT | TWSTO | TWEN);
-            Run(17);
+            Run(37); // the STOP, and the bus free time before the next START (Table 29-14, tBUF: two half periods)
         });
         Assert.That(acked, Is.EqualTo(1064));
 
