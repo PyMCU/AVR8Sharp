@@ -654,6 +654,9 @@ public unsafe partial class Cpu
 	// cycle duration. On the falling edge of this pulse, the delay timer starts counting the Time-out period tTOUT")
 	internal void Reset (int pulseCycles)
 	{
+		// The hold counts from the reset's own instant: the cycle of the clock event that resets (the watchdog's time-out,
+		// served up to an instruction later) or, between two instructions, the cycle counter
+		var from = EventCycle;
 		ResetState ();
 		var delay = ResetDelayCycles;
 		// Only where the time-out is modelled: without it the release comes at once, as it always did
@@ -662,7 +665,7 @@ public unsafe partial class Cpu
 			_resetHoldUntil = 0;
 			return;
 		}
-		_resetHoldUntil = Cycles + (ulong)delay;
+		_resetHoldUntil = from + (ulong)delay;
 		// Nothing runs while the reset is held: what the reset handlers scheduled is scheduled again at the release
 		DropClockEvents ();
 		PassResetHold ();

@@ -106,13 +106,14 @@ public class ResetTimeOut
 		cpu.WriteData (WDTCSR, WDE); // 16 ms: 256,000 cycles
 		// The reset sequence runs at the reset and again at the release
 		var passes = new List<(ulong Cycle, bool InReset)> ();
-		cpu.OnPeripheralReset += () => passes.Add ((cpu.Cycles, cpu.InReset));
+		// Dated by EventCycle: the reset is the watchdog's clock event, served up to an instruction after its cycle
+		cpu.OnPeripheralReset += () => passes.Add ((cpu.EventCycle, cpu.InReset));
 		var decoder = new NativeLutDecoder ();
 		ulong target = 0;
 		while (passes.Count == 0) decoder.RunUntil (cpu, target += 363);
 		var resetAt = passes[0].Cycle;
 		Assert.Multiple (() => {
-			Assert.That (resetAt, Is.EqualTo (256_000).Within (4), "the time-out");
+			Assert.That (resetAt, Is.EqualTo (256_000), "the time-out");
 			Assert.That (cpu.InReset, Is.True);
 			Assert.That (cpu.Mmio.Data[MCUSR], Is.EqualTo (WDRF), "MCUSR at the reset");
 		});
