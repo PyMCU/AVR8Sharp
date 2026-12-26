@@ -96,6 +96,10 @@ public class EepromPeripheral
             _completionQueued = false;
             CompleteWrite(_pendingErase, _pendingWrite, _pendingAddr, _pendingData);
         };
+        // "If a write operation is in progress, it is neither possible to read the EEPROM, nor to change the EEAR Register"
+        Func<byte, byte, ushort, byte, bool> lockAddress = (_, _, _, _) => cpu.Cycles < _writeCompleteCycles;
+        cpu.Mmio.RegisterWrite(_config.EEARL, lockAddress);
+        if (_config.EEARH != 0) cpu.Mmio.RegisterWrite(_config.EEARH, lockAddress);
         cpu.Mmio.RegisterWrite(_config.EECR, (eecr, _, _, _) =>
         {
             var addr = (ushort)((cpu.Mmio.Data[_config.EEARH] << 8) | cpu.Mmio.Data[_config.EEARL]);

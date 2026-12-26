@@ -117,4 +117,30 @@ public class EepromFidelity : AvrTestBase
 		Cpu.WriteData (EECR, EEPM1);
 		Assert.That (Cpu.Mmio.Data[EECR] & (EEPM1 | EEPM0), Is.EqualTo (EEPM1), "EEPM1:0 written after the write");
 	}
+
+	// "If a write operation is in progress, it is neither possible to read the EEPROM, nor to change the EEAR
+	// Register" (ATmega328P, 8.6.3 EECR, EERE)
+	[Test (Description = "EEARH and EEARL keep their value while a write is in progress")]
+	public void EearWritesIgnoredDuringWrite ()
+	{
+		var backend = new EepromMemoryBackend (1024);
+		var eeprom = new EepromPeripheral (Cpu, backend);
+		StartWrite (eeprom, 3, 0x12);
+		Cpu.WriteData (EEARL, 4);
+		Cpu.WriteData (EEARH, 1);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[EEARL], Is.EqualTo (3), "EEARL written during the write");
+			Assert.That (Cpu.Mmio.Data[EEARH], Is.Zero, "EEARH written during the write");
+		});
+
+		Cpu.Cycles += 54_400;
+		Cpu.Tick ();
+		Cpu.WriteData (EEARL, 4);
+		Cpu.WriteData (EEARH, 1);
+		Assert.Multiple (() => {
+			Assert.That (backend.ReadMemory (3), Is.EqualTo (0x12), "the byte written");
+			Assert.That (Cpu.Mmio.Data[EEARL], Is.EqualTo (4), "EEARL written after the write");
+			Assert.That (Cpu.Mmio.Data[EEARH], Is.EqualTo (1), "EEARH written after the write");
+		});
+	}
 }
