@@ -259,6 +259,7 @@ public class GpioPort
 	private byte _lastDdr = 0;
 	private byte _lastPin = 0;
 	private readonly Action<bool>?[] _inputListeners = new Action<bool>?[8];
+	private readonly int _didrMask;
 
 	// MCUCR, home of PUD, is at this data address on every supported chip
 	private const ushort Mcucr = 0x55;
@@ -288,6 +289,7 @@ public class GpioPort
 	{
 		_cpu = cpu;
 		_portConfig = portConfig;
+		_didrMask = portConfig.DIDRMask;
 		
 		_cpu.GpioPorts.Add (this);
 		_cpu.GpioByPort[_portConfig.PORT] = this;
@@ -860,9 +862,10 @@ public class GpioPort
 		// here, and must compare against this state, not find the same edge again
 		_lastPin = newPin;
 		Synchronise (lastPin, from);
-		for (var index = 0; index < 8; index++)
+		// The pins that changed, lowest first: one as a rule, so the loop is not over all eight
+		for (var changed = (uint)(newPin ^ lastPin); changed != 0; changed &= changed - 1)
 		{
-			if (((newPin & (1 << index)) == (lastPin & (1 << index)))) continue;
+			var index = System.Numerics.BitOperations.TrailingZeroCount (changed);
 			var value = (newPin & (1 << index)) != 0;
 			ToggleInterrupt ((byte)index, value, from);
 			var listener = ExternalClockListeners[index];
@@ -877,7 +880,9 @@ public class GpioPort
 	// A DIDR bit disables the digital input unless the pin change interrupt of the pin is enabled (DIEOE/DIEOV)
 	private int DisabledInputs ()
 	{
-		var disabled = (_cpu.Mmio.Data[_portConfig.DIDR] & _portConfig.DIDRMask) << _portConfig.DIDRShift;
+		// Most ports have no DIDR, and every write of a pin comes through here
+		if (_didrMask == 0) return 0;
+		var disabled = (_cpu.Mmio.Data[_portConfig.DIDR] & _didrMask) << _portConfig.DIDRShift;
 		var pinChange = _portConfig.PinChange;
 		if (disabled != 0 && pinChange != null && (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) != 0) {
 			disabled &= ~((_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask);
