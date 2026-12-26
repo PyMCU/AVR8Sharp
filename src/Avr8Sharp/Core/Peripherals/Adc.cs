@@ -106,6 +106,7 @@ public class AdcPeripheral
     {
         TriggerFlags = MegaTriggerFlags,
         DifferentialSynchronisation = true,
+        AdcsrbMask = 0x4f,
     };
 
     /// <summary>Alias of <see cref="Atmega2560AdcConfig"/> following the Mega2560&lt;Peripheral&gt;Config naming scheme.</summary>
@@ -180,6 +181,8 @@ public class AdcPeripheral
         TriggerFlags = Attiny85TriggerFlags,
         TemperatureVoltage = AttinyTemperatureVoltage,
         RefsChangeExtendsConversion = true,
+        AdcsrbMask = 0xe7,
+        Didr0Mask = 0x3f,
     };
 
     /// <summary>
@@ -279,6 +282,9 @@ public class AdcPeripheral
         RefsMask = 0x1,
         TriggerSources = AttinyTriggerSources,
         TriggerFlags = Attiny13TriggerFlags,
+        AdmuxMask = 0x63,
+        AdcsrbMask = 0x47,
+        Didr0Mask = 0x3f,
     };
 
     public static readonly AdcMuxInput FallbackMuxInput = new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 0);
@@ -305,6 +311,9 @@ public class AdcPeripheral
     )
     {
         TriggerFlags = MegaTriggerFlags,
+        AdmuxMask = 0xef,
+        AdcsrbMask = 0x47,
+        Didr0Mask = 0x3f,
     };
 
     public const int ADPS_MASK = 0x7;
@@ -475,6 +484,7 @@ public class AdcPeripheral
         _cpu.Mmio.RegisterWrite(config.ADMUX, (value, oldValue, _, _) => {
             // "The current state of the peripheral is frozen and the I/O registers can not be read or written" (Power Reduction Register)
             if (_clock.PowerReduced) return true;
+            value &= config.AdmuxMask;
             _cpu.Mmio.Data[config.ADMUX] = value;
             UpdateCaches();
             // "Whenever these bits are changed, the next conversion will take 25 ADC clock cycles" (ATtiny25/45/85 and ATtiny24/44/84, REFS)
@@ -541,7 +551,7 @@ public class AdcPeripheral
         if (config.TriggerFlags != null) _cpu.InterruptFlagRaised += FlagRaised;
         _cpu.Mmio.RegisterWrite(config.ADCSRB, (value, oldValue, address, mask) =>
         {
-            var newValue = (byte)((oldValue & ~mask) | (value & mask));
+            var newValue = (byte)(((oldValue & ~mask) | (value & mask)) & config.AdcsrbMask);
             if (_clock.PowerReduced)
             {
                 // Only ACME, the comparator's bit, is written while the ADC is shut down
@@ -556,6 +566,16 @@ public class AdcPeripheral
             SelectionWritten(address, oldValue, newValue);
             return true;
         });
+
+        // Reserved bits read as zero. DIDR0 is the port's register; this hook, registered after the port's, has the last word
+        if (config.Didr0Mask != 0xff)
+        {
+            _cpu.Mmio.RegisterWrite(config.DIDR0, (value, oldValue, address, mask) =>
+            {
+                _cpu.Mmio.Data[address] = (byte)(((oldValue & ~mask) | (value & mask)) & config.Didr0Mask);
+                return true;
+            });
+        }
 
         // A read of a shut down ADC moves nothing: the lock stays where it is
         _cpu.Mmio.RegisterRead(config.ADCL, _ => {
@@ -952,6 +972,15 @@ public class AdcConfig(
 
     /// <summary>A change of the REFS bits makes the next conversion an extended one of 25 ADC clocks (ATtiny25/45/85, ATtiny24/44/84).</summary>
     public bool RefsChangeExtendsConversion { get; init; }
+
+    /// <summary>The bits of ADMUX the register table marks R/W; the others read as zero.</summary>
+    public byte AdmuxMask { get; init; } = 0xff;
+
+    /// <summary>The bits of ADCSRB the register table marks R/W; the others read as zero.</summary>
+    public byte AdcsrbMask { get; init; } = 0xff;
+
+    /// <summary>The bits of DIDR0 the register table marks R/W; the others read as zero.</summary>
+    public byte Didr0Mask { get; init; } = 0xff;
 }
 
 /// <summary>Where the interrupt flag of an auto trigger source is; a zero mask means the source has none.</summary>
