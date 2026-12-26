@@ -430,7 +430,10 @@ mega.PortG.AddPinInputListener(1, high =>
 Loads and stores to the internal SRAM show the address and an ALE pulse without the strobes,
 as the datasheet says an internal access does. Stack instructions on the internal SRAM, and
 accesses to the registers and the I/O space, show nothing. With nobody listening on ports A,
-C and G only the final levels are set, which is all PINx can see.
+C and G only the final levels are set, which is all PINx can see. An `IN`, `SBIC` or `SBIS`
+on PINA, PINC or PING right after an access reads the bus as it was the cycle before, by the
+rule of the input synchroniser; the one after it reads the pins as the access left them,
+which for a write is one cycle before the data has gone from AD7:0.
 
 ## SPI and TWI with the firmware as the slave
 

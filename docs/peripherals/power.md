@@ -158,7 +158,10 @@ read returns what the register holds without a side effect (UDR does not advance
 TEMP latch and the ADCL lock do not move). So set a peripheral up after `power_xxx_enable()`,
 not before. In a register that two peripherals share only the bits of the stopped one are
 frozen: TIMSK and TIFR of the ATtiny85, ACME in ADCSRB, and GTCCR, whose prescaler bits are not
-part of a timer.
+part of a timer. What happens on the pins of a stopped peripheral waits for its clock as well:
+an SS level is looked at when PRSPI is cleared, a TWI master waiting for SCL takes the rise
+then, and a START that waited for the bus goes out if the bus is free. PRTIM2 does not stop
+Timer/Counter2 on its crystal: it "shuts down the Timer/Counter2 module in synchronous mode".
 
 Both mechanisms work through `ClockGate`, the clock of one peripheral. A host that writes a
 peripheral of its own uses it to get the same behaviour without code of its own:
