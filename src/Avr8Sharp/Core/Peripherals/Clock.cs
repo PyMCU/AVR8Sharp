@@ -229,7 +229,9 @@ public class ClockPeripheral
                 // The last write the window takes is four cycles on: the bit is gone at the cycle after it
                 _closeWindowEvent = cpu.ScheduleClockEvent(closeWindow, 5);
             }
-            else if (open)
+            // "Rewriting the CLKPCE bit within this time-out period does neither extend the time-out period, nor
+            // clear the CLKPCE bit": only a write with CLKPCE zero sets CLKPS
+            else if (open && (clkpr & CLKPCE) == 0)
             {
                 _clockEnabledCycles = 0;
                 cpu.CancelClockEvent(_closeWindowEvent);

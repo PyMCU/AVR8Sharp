@@ -45,6 +45,27 @@ public class ClockFidelity : AvrTestBase
 		});
 	}
 
+	[Test (Description = "ATmega328P 9.12.2 CLKPR: \"Rewriting the CLKPCE bit within this time-out period does neither extend the time-out period, nor clear the CLKPCE bit\"")]
+	public void RewritingClkpceChangesNothing ()
+	{
+		Cpu.WriteData (CLKPR, CLKPCE);
+		PassCycles (2);
+		Cpu.WriteData (CLKPR, CLKPCE);
+		var afterRewrite = Cpu.ReadData (CLKPR);
+		Cpu.WriteData (CLKPR, 3);
+		var divided = Clock.Frequency;
+		Cpu.WriteData (CLKPR, CLKPCE);
+		PassCycles (3);
+		Cpu.WriteData (CLKPR, CLKPCE);
+		PassCycles (2);
+		Cpu.WriteData (CLKPR, 0);
+		Assert.Multiple (() => {
+			Assert.That (afterRewrite, Is.EqualTo (CLKPCE), "the rewrite neither clears CLKPCE nor selects factor 1");
+			Assert.That (divided, Is.EqualTo (2_000_000), "the CLKPS write after the rewrite takes effect");
+			Assert.That (Clock.Frequency, Is.EqualTo (2_000_000), "the rewrite did not extend the window");
+		});
+	}
+
 	[Test (Description = "A reset returns CLKPR to division factor 1 and raises FrequencyChanged")]
 	public void ResetRaisesFrequencyChanged ()
 	{
