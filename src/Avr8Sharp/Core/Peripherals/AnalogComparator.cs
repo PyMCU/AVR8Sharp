@@ -13,7 +13,8 @@ namespace AVR8Sharp.Core.Peripherals;
 /// <see cref="Update"/> (after changing <see cref="AdcPeripheral.ChannelValues"/>, or when what
 /// <see cref="ReadAin0Volts"/>, <see cref="ReadAin1Volts"/> or <see cref="AdcPeripheral.ReadChannelVolts"/>
 /// would return has changed), and on every write to ACSR, ADCSRA, ADCSRB or ADMUX, the registers that
-/// choose the inputs. A new result reaches ACO, ACI and the input capture two CPU cycles later.
+/// choose the inputs, and to PRR, whose PRADC takes the multiplexer away (the megas) or stops the
+/// comparator (the ATtinies). A new result reaches ACO, ACI and the input capture two CPU cycles later.
 /// </para>
 /// </summary>
 public class AnalogComparatorPeripheral
@@ -32,12 +33,18 @@ public class AnalogComparatorPeripheral
     /// <summary>ATmega328P: ACSR 0x50, ACME in ADCSRB, MUX2:0 select ADC0..ADC7, ACIC for Timer1, vector 23.</summary>
     public static readonly AnalogComparatorConfig Atmega328Config = new(
         acsr: 0x50, adcsra: 0x7a, adcsrb: 0x7b, admux: 0x7c, interrupt: 0x2e,
-        acmeMask: 0x40, acicMask: 0x04, muxMask: 0x07, mux5Mask: 0, channels: 8);
+        acmeMask: 0x40, acicMask: 0x04, muxMask: 0x07, mux5Mask: 0, channels: 8)
+    {
+        Prr = 0x64,
+    };
 
     /// <summary>ATmega2560: as the ATmega328P, with MUX5 in ADCSRB selecting ADC8..ADC15, vector 28.</summary>
     public static readonly AnalogComparatorConfig Mega2560Config = new(
         acsr: 0x50, adcsra: 0x7a, adcsrb: 0x7b, admux: 0x7c, interrupt: 0x38,
-        acmeMask: 0x40, acicMask: 0x04, muxMask: 0x07, mux5Mask: 0x08, channels: 16);
+        acmeMask: 0x40, acicMask: 0x04, muxMask: 0x07, mux5Mask: 0x08, channels: 16)
+    {
+        Prr = 0x64,   // PRR0
+    };
 
     /// <summary>ATtiny25/45/85: ACSR 0x28, MUX1:0 select ADC0..ADC3, no ACIC, vector 7.</summary>
     public static readonly AnalogComparatorConfig Attiny85Config = new(
@@ -46,6 +53,7 @@ public class AnalogComparatorPeripheral
     {
         // "The analog comparator cannot be used when the ADC is shut down" (PRADC)
         StoppedByPradc = true,
+        Prr = 0x40,
     };
 
     /// <summary>ATtiny13: ACSR 0x28, MUX1:0 select ADC0..ADC3, no ACIC, vector 5.</summary>
@@ -55,6 +63,7 @@ public class AnalogComparatorPeripheral
     {
         // "The analog comparator cannot be used when the ADC is shut down" (PRADC)
         StoppedByPradc = true,
+        Prr = 0x45,
     };
 
     /// <summary>ATtiny24/44/84: ACSR 0x28, MUX4:0 = 0..7 select ADC0..ADC7, ACIC for the 16-bit Timer1, vector 12.</summary>
@@ -64,6 +73,7 @@ public class AnalogComparatorPeripheral
     {
         // "The analog comparator cannot be used when the ADC is shut down" (PRADC)
         StoppedByPradc = true,
+        Prr = 0x20,
     };
 
     private readonly Cpu _cpu;
@@ -139,6 +149,7 @@ public class AnalogComparatorPeripheral
         cpu.Mmio.RegisterWrite(config.Adcsra, WriteInputSelect);
         cpu.Mmio.RegisterWrite(config.Adcsrb, WriteInputSelect);
         cpu.Mmio.RegisterWrite(config.Admux, WriteInputSelect);
+        if (config.Prr != 0) cpu.Mmio.RegisterWrite(config.Prr, WritePrr);
         cpu.OnPeripheralReset += Reset;
         Reset();
     }
@@ -195,13 +206,28 @@ public class AnalogComparatorPeripheral
         _writeAddress = address;
         var merged = (byte)((old & ~mask) | (value & mask));
         // With PRADC set the ADC's registers keep their value, all but ACME in ADCSRB
-        if (_adc is { ClockGate.PowerReduced: true })
+        if (AdcShutDown)
             merged = address == _config.Adcsrb ? (byte)((old & ~_config.AcmeMask) | (merged & _config.AcmeMask)) : old;
         _writeValue = merged;
         Update();
         _writeAddress = 0;
         return false;
     }
+
+    // PRADC set or cleared: on the megas the negative input moves between the multiplexer and AIN1, on the ATtinies the
+    // comparator stops or starts again; either way it compares again, as after a write of the registers that choose its inputs
+    private bool WritePrr(byte value, byte old, ushort address, byte mask)
+    {
+        _writeAddress = address;
+        _writeValue = (byte)((old & ~mask) | (value & mask));
+        Update();
+        _writeAddress = 0;
+        return false;
+    }
+
+    // PRADC is bit 0 of PRR (PRR0) on all five chips; during a write of PRR its new value, whichever hook stores it first
+    private bool AdcShutDown => _adc != null &&
+        (_writeAddress == _config.Prr && _config.Prr != 0 ? (_writeValue & 1) != 0 : _adc.ClockGate.PowerReduced);
 
     private void Synchronised()
     {
@@ -235,7 +261,7 @@ public class AnalogComparatorPeripheral
         if ((adcsrb & _config.AcmeMask) == 0 || (Reg(_config.Adcsra) & ADEN) != 0) return Ain1();
         // "The analog comparator cannot use the ADC input MUX when the ADC is shut down" (PRADC, ATmega328P and
         // ATmega2560): the text excludes the multiplexer and names no other input, so AIN1, the input ACME clear gives
-        if (_adc is { ClockGate.PowerReduced: true }) return Ain1();
+        if (AdcShutDown) return Ain1();
         var channel = Reg(_config.Admux) & _config.MuxMask;
         if ((adcsrb & _config.Mux5Mask) != 0) channel |= 8;
         // MUX values the table does not list (MUX4:0 above 7 on the ATtiny24/44/84) are taken as AIN1
@@ -246,9 +272,8 @@ public class AnalogComparatorPeripheral
 
     private double Ain1() => ReadAin1Volts?.Invoke() ?? _ain1;
 
-    // The ATtinies' comparator with PRADC set. It compares again at the next Update or register write after PRADC is
-    // cleared, as it does after any change: it does not poll.
-    private bool Stopped => _config.StoppedByPradc && _adc is { ClockGate.PowerReduced: true };
+    // The ATtinies' comparator with PRADC set. The write of PRR that clears PRADC makes it compare again.
+    private bool Stopped => _config.StoppedByPradc && AdcShutDown;
 }
 
 /// <summary>Where a chip keeps the analog comparator and the ADC registers that choose its inputs.</summary>
@@ -293,4 +318,7 @@ public class AnalogComparatorConfig(
     /// multiplexer away.
     /// </summary>
     public bool StoppedByPradc { get; init; }
+
+    /// <summary>The data address of PRR (PRR0 on the ATmega2560), whose writes make the comparator compare again; 0 for none.</summary>
+    public ushort Prr { get; init; }
 }

@@ -422,12 +422,13 @@ those two cycles is never seen.
 
 With the ADC shut down by PRADC the megas' comparator cannot use the ADC multiplexer: its
 negative input is AIN1 whatever ACME says (the datasheet excludes the multiplexer and names no
-other input, so AIN1 is this library's choice). On the ATtinies the comparator "cannot be
-used" then: ACO keeps its value and ACI is not set until PRADC is cleared.
+other input, so AIN1 is this library's choice); setting or clearing PRADC moves the negative
+input, and ACO follows two cycles later. On the ATtinies the comparator "cannot be used" then:
+ACO keeps its value and ACI is not set until PRADC is cleared, when it compares again at once.
 
 The comparator does not poll. It compares again when the host sets `Ain0Volts`, `Ain1Volts` or
 `BandgapVolts`, when the host calls `Update()`, and when the firmware writes ACSR, ADCSRA,
-ADCSRB or ADMUX. Call `Update()` after changing a voltage the comparator reads from elsewhere:
+ADCSRB, ADMUX or PRR (PRR0 on the ATmega2560). Call `Update()` after changing a voltage the comparator reads from elsewhere:
 an ADC channel, or the `ReadAin0Volts` and `ReadAin1Volts` callbacks.
 
 ```csharp
