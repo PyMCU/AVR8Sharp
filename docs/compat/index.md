@@ -72,6 +72,47 @@ written for 1.x will notice.
 behaviour-changes
 ```
 
+## Readings where a datasheet leaves room
+
+Every behaviour is taken from the chip's own datasheet. Where that text is silent, loose or
+at odds with itself, the emulator follows the rules below, so that the same question always
+gets the same answer.
+
+- **Half clock cycles** are rounded one way: a write lands at the end of its cycle, and a read
+  samples at the end of its cycle.
+- **A register's own description wins over a summary table or a figure** of the same
+  datasheet. So SPH of the megas keeps the bits its description shows, an SPI slave whose SS
+  is high has MISO tri-stated (the SPI chapter) though the port's override table has no SS
+  term, the ATtiny85's OC0A toggles with COM0A1:0 = 01 and WGM02 set (its text) though its
+  tables call that setting reserved, and the inputs are clamped in power-down, power-save and
+  standby, the three modes named where the SLEEP signal is defined.
+- **Each chip follows its own tables**, also where another chip with the same peripheral
+  reads differently: OC1A of the ATtiny24/44/84 toggles in modes 8 to 11 and that of the megas
+  in 9 and 11; a programmed WDTON locks WDIE on every chip but the ATtiny85; the reserved
+  watchdog prescaler values select a valid time-out on the ATtiny85 and ATtiny24/44/84 only;
+  the ATmega2560 serves EE READY during a page operation and the others do not.
+- **"Within four clock cycles"** takes the second write up to the fourth cycle after the
+  first, for every timed sequence, and the enable bit reads one through that cycle.
+- **What was measured on a chip stands** where the text is silent or wrong: the
+  multiplication opcodes do nothing and `JMP` and `CALL` work on the ATtinies; INT0 and INT1
+  of the ATmega328P detect edges without the I/O clock (the datasheets up to 2015 said
+  otherwise, which Atmel's support called a datasheet bug); a peripheral stopped by PRR takes
+  no register write; in mode 9 a counter written to BOTTOM counts up and the write loads a
+  double-buffered OCR1A (an ATmega328P read 1, 3, 5, 3).
+- **ICRn is written only in the modes where it is TOP**, as the datasheet says, though
+  tutorials that write it before selecting the mode are common and no measurement was found
+  either way.
+- **Where the text names no value**, the choice is the one that changes least: with PRADC set
+  the megas' comparator takes AIN1 and the ATtinies' ACO keeps its value; a reserved watchdog
+  prescaler value selects the longest valid time-out; EEPE reads zero after a write refused
+  during a page operation; a blocked RWW section and a refused LPM read 0xFF; unused bits of
+  the fuse and lock bytes read one; the divider behind txclk counts from the last UBRRnL
+  write; with TOP at zero a phase correct counter sets TOVn on every timer clock; a pin
+  change flag is set by the sleep clamp going on or off under a high pin, as the figure's
+  wiring gives; and a Timer/Counter1 flag of the ATtiny85 is cleared at once by writing a
+  one, since the text gives its "synchronization clock cycle" no length and the request no
+  behaviour meanwhile.
+
 ## Accuracy fixes vs. avr8js
 
 The following flag bugs present in the upstream avr8js TypeScript source have been
@@ -80,6 +121,7 @@ corrected in Avr8Sharp:
 | Instruction | Bug | Fix |
 |---|---|---|
 | `ADC` | H flag computed from bit 0 instead of bit 3 | `8 &` instead of `1 &` |
+| `CPC` | Z cleared when the eight-bit result is zero after a borrow (0x00 - 0xFF - C) | the result is tested as a byte, as in `SBC` |
 | `CPI` | H flag computed from bit 0 instead of bit 3 | `8 &` instead of `1 &` |
 | `NEG` | H flag computed from bit 0 instead of bit 3 | `8 &` instead of `1 &` |
 | `SBIW` | H flag computed from bit 0 instead of bit 3 | `8 &` instead of `1 &` |
