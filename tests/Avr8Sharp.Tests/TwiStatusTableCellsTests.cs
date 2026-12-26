@@ -51,7 +51,9 @@ public class TwiStatusTableCellsBytePath : AvrTestBase
         _twi.EventHandler = _handler;
     }
 
-    private int Status => Cpu.ReadData(TWSR) & 0xf8;
+    // TWSR as it holds the status: a CPU read sees it from the cycle after TWINT ("In the next clock cycle, the TWI Status
+    // Register (TWSR) is updated", Control Unit), and these tests read it in the cycle the host's event raised TWINT
+    private int Status => Cpu.Mmio.Data[TWSR] & 0xf8;
     private bool TwintSet => (Cpu.ReadData(TWCR) & TWINT) != 0;
 
     private void Step(int twcr)

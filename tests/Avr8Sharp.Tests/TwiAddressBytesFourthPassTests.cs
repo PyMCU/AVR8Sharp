@@ -59,7 +59,7 @@ public class TwiAddressBytesFourthPass : AvrTestBase
 
         Assert.Multiple(() =>
         {
-            Assert.That(Cpu.ReadData(TWSR) & 0xf8, Is.EqualTo(0x38));
+            Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0x38));
             Assert.That(Cpu.ReadData(TWDR), Is.EqualTo(0x90));
         });
     }
@@ -75,7 +75,7 @@ public class TwiAddressBytesFourthPass : AvrTestBase
         Assert.Multiple(() =>
         {
             Assert.That(_twi.SimulateIncomingAddress(0x78, true), Is.True);
-            Assert.That(Cpu.ReadData(TWSR) & 0xf8, Is.EqualTo(0x60));
+            Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0x60));
         });
     }
 
@@ -90,7 +90,7 @@ public class TwiAddressBytesFourthPass : AvrTestBase
         {
             Assert.That(_twi.SimulateIncomingAddress(0x00, false), Is.False);
             Assert.That(Cpu.ReadData(TWCR) & TWINT, Is.Zero);
-            Assert.That(Cpu.ReadData(TWSR) & 0xf8, Is.EqualTo(0xf8));
+            Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0xf8));
         });
     }
 
@@ -104,14 +104,14 @@ public class TwiAddressBytesFourthPass : AvrTestBase
         _twi.SimulateIncomingAddress(0x42, true);
         Cpu.WriteData(TWCR, TWINT | TWEA | TWEN);
         _twi.SimulateBusError();
-        Assert.That(Cpu.ReadData(TWSR) & 0xf8, Is.EqualTo(0x00));
+        Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0x00));
 
         Step(TWINT | 0x10 | TWEA | TWEN | 0x01);
 
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TWCR), Is.EqualTo(TWEA | TWEN | 0x01));
-            Assert.That(Cpu.ReadData(TWSR) & 0xf8, Is.EqualTo(0xf8));
+            Assert.That(Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo(0xf8));
             Assert.That(_twi.SimulateIncomingAddress(0x42, true), Is.True, "not addressed Slave mode, own SLA recognised");
         });
     }

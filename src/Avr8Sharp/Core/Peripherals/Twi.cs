@@ -380,6 +380,8 @@ public class TwiPeripheral
             return true;
         });
 
+        cpu.Mmio.RegisterRead(_config.TWSR, ReadTwsr);
+
         // Only the prescaler bits are writable: "TWS[7:3]" are read-only (TWSR)
         cpu.Mmio.RegisterWrite(_config.TWSR, (value, oldValue, _, _) =>
         {
@@ -1413,7 +1415,21 @@ public class TwiPeripheral
         _cpu.Mmio.Data[_config.TWSR] = (byte)((_cpu.Mmio.Data[_config.TWSR] & ~TWSR_TWS_MASK) | value);
         // 0xF8 is "No relevant state information available; TWINT = 0" (Miscellaneous States)
         if (value != STATUS_TWI_IDLE)
+        {
             _cpu.SetInterruptFlag(_twi);
+            _statusCycle = _cpu.EventCycle;
+        }
+    }
+
+    // The cycle TWINT last rose with a status: "TWINT is asserted. In the next clock cycle, the TWI Status Register
+    // (TWSR) is updated with a status code identifying the event" (Control Unit). A read of TWSR by the CPU in that
+    // cycle still sees 0xF8; TWSR in Mmio.Data, what a host reads, holds the new status at once.
+    private ulong _statusCycle = ulong.MaxValue;
+
+    private byte ReadTwsr(ushort address)
+    {
+        var value = _cpu.Mmio.Data[address];
+        return _cpu.Cycles == _statusCycle ? (byte)(value | TWSR_TWS_MASK) : value;
     }
 }
 

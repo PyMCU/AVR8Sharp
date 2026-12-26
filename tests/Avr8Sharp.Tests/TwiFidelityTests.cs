@@ -54,7 +54,9 @@ public class TwiFidelity : AvrTestBase
     }
 
     private bool TwintSet => (Cpu.ReadData(TWCR) & TWINT) != 0;
-    private int Status => Cpu.ReadData(TWSR) & 0xf8;
+    // TWSR as it holds the status: a CPU read sees it from the cycle after TWINT ("In the next clock cycle, the TWI Status
+    // Register (TWSR) is updated", Control Unit), and these tests read it in the cycle the host's event raised TWINT
+    private int Status => Cpu.Mmio.Data[TWSR] & 0xf8;
 
     private void Run(int cycles)
     {
@@ -85,7 +87,7 @@ public class TwiFidelity : AvrTestBase
     public void TwsrStatusBitsAreReadOnly()
     {
         Cpu.WriteData(TWSR, 0);
-        var afterWrite = Cpu.ReadData(TWSR);
+        var afterWrite = Cpu.Mmio.Data[TWSR];
         Step(TWINT | TWSTA | TWEN);
 
         Assert.Multiple(() =>
@@ -103,7 +105,7 @@ public class TwiFidelity : AvrTestBase
 
         Assert.Multiple(() =>
         {
-            Assert.That(Cpu.ReadData(TWSR), Is.EqualTo(0xfb));
+            Assert.That(Cpu.Mmio.Data[TWSR], Is.EqualTo(0xfb));
             Assert.That(_twi.Prescaler, Is.EqualTo(64));
         });
     }
@@ -350,7 +352,7 @@ public class TwiFidelity : AvrTestBase
     [Test(Description = "Reset values: TWAR 0xFE, TWDR 0xFF, TWCR 0x00, TWSR 0xF8, after construction and after a reset")]
     public void ResetValues()
     {
-        var atConstruction = (Cpu.ReadData(TWAR), Cpu.ReadData(TWDR), Cpu.ReadData(TWCR), Cpu.ReadData(TWSR));
+        var atConstruction = (Cpu.ReadData(TWAR), Cpu.ReadData(TWDR), Cpu.ReadData(TWCR), Cpu.Mmio.Data[TWSR]);
         Cpu.Mmio.Data[TWAR] = 0x84;
         Step(TWINT | TWSTA | TWEN);
         byte? announced = null;
