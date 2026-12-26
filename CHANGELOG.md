@@ -655,6 +655,21 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **REFS and ADLAR.** On the ATtiny85 and ATtiny24/44/84 "whenever these bits are changed, the
   next conversion will take 25 ADC clock cycles", and on every chip "changing the ADLAR bit will
   affect the ADC Data Register immediately".
+- **SBI and CBI on EIFR and PCIFR cleared other flags.** "The CBI and SBI instructions will
+  only operate on the specified bit, and can therefore be used on registers containing such
+  Status Flags": SBI clears the addressed flag alone and CBI clears none.
+- **EEPROM during a write.** "While EEPE is set, any write to EEPMn will be ignored", and "it is
+  neither possible to read the EEPROM, nor to change the EEAR Register": both keep their value.
+  "If a reset occurs while a write operation is in progress, the write operation will be
+  completed": a reset used to end the write at once; it now takes its programming time, with
+  EEPE set after the reset.
+- **WDIE was cleared at the time-out on every chip.** On the megas and the ATtiny13A "executing
+  the corresponding interrupt vector will clear WDIE and WDIF automatically by hardware"; only
+  the ATtiny85 and ATtiny24/44/84 clear it at the time-out (`WatchdogConfig.ClearsWdieAtTimeout`).
+- **The clamp of a masked INTn pin in the deep sleep modes was missing.** "If a logic high level
+  is present on an asynchronous external interrupt pin ... while the external interrupt is not
+  enabled, the corresponding External Interrupt Flag will be set when resuming from the above
+  mentioned Sleep mode."
 - **A USIDR write and a clock on the same cycle both took effect.** "If a serial clock occurs at
   the same cycle the register is written, the register will contain the value written and no
   shift is performed."

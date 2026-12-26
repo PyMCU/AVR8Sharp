@@ -260,6 +260,10 @@ The last argument is the CPU frequency in Hz, which sets the write time. When
 `EepromPeripheral.Clock` is set, the write time is taken from the clock's frequency when each
 write starts instead, so it follows CLKPR; the presets and `AddEeprom` after `AddClock` set it.
 
+While a write is in progress EEAR and the EEPM bits keep their values whatever is written to
+them, and a reset does not cut the write short: it goes on for its programming time, and EECR
+reads EEPE and its EEPM bits after the reset until it is done.
+
 ## ADC
 
 Channel inputs are in volts. The references default to 5 V and can be changed:
@@ -274,8 +278,9 @@ With a custom simulation, `AddAdc(AdcPeripheral.AdcConfig, out var adc)` returns
 object.
 
 The input is sampled at the moment the chip's sample-and-hold takes it: 1.5 ADC clocks after
-the start, 13.5 on the first conversion after the ADC is enabled, 2 when auto-triggered and
-2.5 when free running. A host whose voltage changes over time supplies it at that moment
+the start, 13.5 on the first conversion after the ADC is enabled, 2 when auto-triggered
+(see "Conversion timing" below for where a conversion starts). A host whose voltage changes
+over time supplies it at that moment
 through `ReadChannelVolts`, which is called with the channel number (once per side for a
 differential input) and replaces `ChannelValues` while it is set:
 

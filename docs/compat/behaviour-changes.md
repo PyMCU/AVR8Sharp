@@ -126,6 +126,12 @@ and the other API changes are in `CHANGELOG.md`.
   mode only, not by the CTC1 clear. PLOCK in PLLCSR reads 1 from 100 us after PLLE is set.
 - **`SpiPeripheral.SpiMode`** returns the SPI mode number: it had 1 and 2 the wrong way round.
   A slave refuses a write to SPDR in the middle of a byte and sets WCOL.
+- **EEPROM.** A reset no longer ends a write in progress: EEPE reads 1 after the reset until
+  the programming time is over, and a new write has to wait for it, as firmware that polls
+  EEPE does. EEAR and the EEPM bits cannot be changed during a write.
+- **SBI and CBI on EIFR and PCIFR** act on the addressed flag only.
+- **Watchdog.** With WDIE and WDE both set, WDIE stays set after the time-out on the megas and
+  the ATtiny13A until the WDT vector runs.
 - **EEPROM.** EEMPE and EEPE written to EECR in one write start no write: EEMPE has to be set
   first.
 - **ADC.** ADSC written with ADEN clear reads back zero and starts nothing. The temperature

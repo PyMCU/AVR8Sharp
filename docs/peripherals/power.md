@@ -86,6 +86,13 @@ With I clear nothing wakes it; a reset does.
 A low level on INTn that ends before the start-up time is over still wakes the chip, but no
 interrupt is served, as on the chip: the request is looked at again once the oscillator runs.
 
+In power-down, power-save and standby the input of an asynchronous INTn pin whose interrupt
+is not enabled is clamped low (INT0 and INT1 of the ATmega328P, INT3:0 of the ATmega2560):
+edges on the pin are not seen, and on waking the release of the clamp sets INTFn as the edge
+mode selects, when the pin is high in rising mode, when it was high as the sleep began in
+falling mode. Firmware that enables the interrupt after waking finds a flag it did not
+expect, as the datasheet warns.
+
 `Cpu.OscillatorStartUpCycles` is that start-up time in CPU cycles, from the clock fuses. The
 Uno and Mega presets set 16,384 (their 16 MHz crystal), the ATtiny presets 6 (the internal RC
 oscillator). It is 0 on a custom board until set.
@@ -245,6 +252,11 @@ ATtiny24/44/84 have it; `ClockConfig` is the megas'.
 The watchdog counts periods of its 128 kHz oscillator, so its timeout is exact at any CPU
 clock and follows CLKPR. Setting WDE needs no timed sequence; clearing it or changing the
 prescaler does.
+
+In interrupt and system reset mode (WDIE and WDE both set) the first time-out raises the
+interrupt and the next one resets. On the ATmega328P, ATmega2560 and ATtiny13A WDIE stays set
+until the WDT vector runs, which clears it, and a second time-out before that resets the chip;
+on the ATtiny85 and ATtiny24/44/84 the time-out itself clears WDIE, as their datasheets say.
 
 After a watchdog reset, or any reset with WDRF still set in MCUSR, the watchdog stays on: WDE
 reads 1 with the prescaler at its reset value until the firmware clears WDRF and then WDE.
