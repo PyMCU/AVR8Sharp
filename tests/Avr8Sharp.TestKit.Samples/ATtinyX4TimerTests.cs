@@ -19,6 +19,9 @@ public class ATtinyX4TimerTests
     const int OCR1AH = 0x4B;
     const int ICR1L = 0x44;
     const int ICR1H = 0x45;
+    const int TCCR1B = 0x4E;
+    const int WGM13 = 1 << 4;
+    const int WGM12 = 1 << 3;
 
     private static int Read16(ATtinyX4Simulation tiny, int low)
     {
@@ -52,5 +55,20 @@ public class ATtinyX4TimerTests
             Assert.That(Read16(tiny, OCR1AL), Is.Zero);
             Assert.That(Read16(tiny, ICR1L), Is.Zero);
         });
+    }
+
+    [Test(Description = "ATtiny84 12.5: \"The ICR1 Register can only be written when using a Waveform Generation mode " +
+                        "that utilizes the ICR1 Register for defining the counter's TOP value.\"")]
+    public void Icr1WrittenOnlyWhenIcrIsTop()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        tiny.Cpu.WriteData(ICR1H, 0x03);
+        tiny.Cpu.WriteData(ICR1L, 0xE7);
+        Assert.That(Read16(tiny, ICR1L), Is.Zero, "mode 0");
+
+        tiny.Cpu.WriteData(TCCR1B, WGM13 | WGM12); // mode 12, CTC with ICR1 as TOP
+        tiny.Cpu.WriteData(ICR1H, 0x03);
+        tiny.Cpu.WriteData(ICR1L, 0xE7);
+        Assert.That(Read16(tiny, ICR1L), Is.EqualTo(999), "mode 12");
     }
 }

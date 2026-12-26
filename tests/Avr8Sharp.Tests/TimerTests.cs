@@ -1301,6 +1301,7 @@ public class Timer : AvrTestBase
 		{
 			Cpu.WriteData(TCNT1H, 0x50); // TCNT1 <- 0x500f
 			Cpu.WriteData(TCNT1, 0x0f); // ...
+			Cpu.WriteData(TCCR1B, WGM13 | WGM12); // WGM: CTC with ICR1 as TOP, which ICR1 can only be written in
 			Cpu.WriteData(ICR1H, 0x50); // ICR1 <- 0x5010
 			Cpu.WriteData(ICR1, 0x10); // ...
 			Cpu.WriteData(TCCR1B, WGM13 | WGM12 | CS10); // Set prescaler to 1, WGM: CTC

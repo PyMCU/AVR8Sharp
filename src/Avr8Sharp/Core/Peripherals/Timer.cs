@@ -1246,7 +1246,10 @@ public class TimerPeripheral
 
     private bool WriteIcr(byte value, byte _, ushort __, byte ___)
     {
-        if (Frozen) return true;
+        // "The ICRn Register can only be written when using a Waveform Generation mode that utilizes the ICRn Register
+        // for defining the counter's TOP value": elsewhere ICRn keeps the last capture. The high byte written before
+        // went to TEMP all the same
+        if (Frozen || _topValue != TOP_ICR) return true;
         Sync();
         _icr = (ushort)((_highByteTemp << 8) | value);
         _cpu.Mmio.Data[_config.ICR + 1] = _highByteTemp;

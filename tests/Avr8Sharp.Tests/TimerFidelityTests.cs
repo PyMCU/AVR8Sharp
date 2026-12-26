@@ -98,16 +98,34 @@ public class TimerFidelity : AvrTestBase
 		return (ushort)((Cpu.ReadData (TCNT1H) << 8) | low);
 	}
 
-	[Test (Description = "ICR1 written in an 8-bit fixed TOP mode keeps its high byte")]
-	public void Icr1WrittenInFixedTopModeKeepsHighByte ()
+	[Test (Description = "16.6: \"The ICR1 Register can only be written when using a Waveform Generation mode that " +
+	                     "utilizes the ICR1 Register for defining the counter's TOP value\": written in mode 1, as the Arduino " +
+	                     "core leaves Timer1, it keeps the last capture; written in mode 14 it keeps its whole high byte")]
+	public void Icr1WrittenOnlyWhenIcrIsTop ()
 	{
-		Cpu.WriteData (TCCR1A, WGM10); // Mode 1, as the Arduino core leaves it
+		Cpu.WriteData (TCCR1A, WGM10); // Mode 1, an 8-bit fixed TOP
 		WriteIcr1 (39999);
-		Assert.That (Icr1, Is.EqualTo (39999));
+		Assert.That (Icr1, Is.Zero);
 
 		Cpu.WriteData (TCCR1A, WGM11);
 		Cpu.WriteData (TCCR1B, WGM13 | WGM12 | CS10); // Mode 14, TOP = ICR1
-		Assert.That (_timer1.TOP, Is.EqualTo (39999));
+		Assert.That (_timer1.TOP, Is.Zero, "the refused write did not wait for the mode");
+		WriteIcr1 (39999);
+		Assert.Multiple (() => {
+			Assert.That (Icr1, Is.EqualTo (39999), "not masked by a fixed TOP");
+			Assert.That (_timer1.TOP, Is.EqualTo (39999));
+		});
+	}
+
+	[Test (Description = "A capture in normal mode still loads ICR1, which reads it through TEMP")]
+	public void Icr1ReadsTheLastCaptureInNormalMode ()
+	{
+		Cpu.WriteData (TCCR1B, CS10);
+		RunTo (100);
+		_timer1.TriggerCapture ();
+		var captured = Icr1;
+		WriteIcr1 (0x1234);
+		Assert.That (Read16 (ICR1), Is.EqualTo (captured));
 	}
 
 	[Test (Description = "An edge on ICP1 (PB0) captures TCNT1 on the ATmega328P")]
@@ -144,8 +162,10 @@ public class TimerFidelity : AvrTestBase
 	[TestCase (WGM13, WGM11, TestName = "InputCaptureLeavesIcrAloneInMode10")]
 	public void InputCaptureLeavesIcrAloneWhenIcrIsTop (int wgmB, int wgmA)
 	{
-		WriteIcr1 (39999);
+		// ICR1 can only be written in the mode that makes it TOP
 		Cpu.WriteData (TCCR1A, (byte)wgmA);
+		Cpu.WriteData (TCCR1B, (byte)wgmB);
+		WriteIcr1 (39999);
 		Cpu.WriteData (TCCR1B, (byte)(wgmB | ICES1 | CS10));
 		RunTo (500);
 		_portB.SetPinValue (0, true);
@@ -166,8 +186,9 @@ public class TimerFidelity : AvrTestBase
 	public void Icf1SetWhenCounterReachesIcrTop (int wgmB, int wgmA, ulong firstTop, ulong nextTop)
 	{
 		// ICR1 = 1000 and the count starts on the cycle after the TCCR1B write
-		WriteIcr1 (1000);
 		Cpu.WriteData (TCCR1A, (byte)wgmA);
+		Cpu.WriteData (TCCR1B, (byte)wgmB);
+		WriteIcr1 (1000);
 		Cpu.WriteData (TCCR1B, (byte)(wgmB | CS10));
 		RunTo (firstTop - 1);
 		Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.Zero);
