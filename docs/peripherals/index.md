@@ -202,7 +202,9 @@ counter and "a clock is generated each time the counter reaches zero". A byte th
 its tick still goes out if TXEN is cleared meanwhile. A synchronous master's ticks are the
 leading edges of XCK. `OnByteTransmit`, `OnFrameTransmit` and the probe report a byte when
 its frame starts. A frame given by the host to a synchronous slave, whose bit time is that
-of an external clock, is taken at once.
+of an external clock, is taken at once. A write of UBRRnH alone takes effect when the count
+in progress runs out: the generator keeps its ticks until then and spaces them by the new
+value after; only a write of UBRRnL restarts the count.
 
 ### Nine-bit frames and master SPI mode
 
@@ -310,7 +312,12 @@ cannot clear, and LSM cannot be set.
 The synchronous timers count from one free-running prescaler that starts at CPU reset, so a
 timer enabled with a prescaler of N takes its first count 1 to N cycles after the write, as
 on the chip. GTCCR is modelled: PSRSYNC and PSRASY restart the prescaler, and TSM holds the
-timers halted until it is cleared.
+timers halted until it is cleared, also one that counts edges on Tn.
+
+Tn and ICPn are sampled once every system clock cycle: a pulse that starts and ends between
+two samples is not seen, and several changes on one cycle show the timer one level. An edge
+on Tn counts if it reaches the counter, three clocks later, while the external clock is
+selected.
 
 ### Timer/Counter2 on a watch crystal
 
@@ -322,7 +329,11 @@ a write of TCNT2 or of a channel's OCR2x is in transfer that channel does not co
 firmware that sleeps before the busy flag clears misses its wake-up, as the datasheet warns.
 After a wake-up TCNT2 reads the value from before the sleep until the next edge of the
 crystal, and sleeping again within one crystal period of the interrupt raises it again: wait
-for a busy flag to clear first, which is the datasheet's procedure.
+for a busy flag to clear first, which is the datasheet's procedure. The ATmega2560 has the
+opposite rule: a sleep in power-save or ADC noise reduction entered less than one TOSC1 cycle
+after Timer/Counter2 woke the chip, counted from the end of the oscillator's start-up, loses
+the timer's interrupts until something else wakes it ("the interrupt will not occur, and the
+device will fail to wake up").
 
 The timer needs two frequencies. `CrystalFrequency` is the one on TOSC1, 32,768 Hz by default.
 `ClockFrequency` is the CPU clock, which converts crystal periods into CPU cycles; a timer
@@ -388,6 +399,13 @@ uno.Adc.Aref = 2.048;             // the AREF pin, for analogReference(EXTERNAL)
 
 With a custom simulation, `AddAdc(AdcPeripheral.AdcConfig, out var adc)` returns the same
 object.
+
+A single-ended input becomes the nearest code to V × 1024 / VREF, from 0 to 1023: the
+transitions of the datasheets' ideal converter, the first at 0.5 LSB and the last 1.5 LSB
+below the reference. A differential input is floored, (VPOS − VNEG) × GAIN × 512 / VREF in
+bipolar mode and × 1024 in unipolar mode: the accuracy definitions are those of a
+single-ended converter, and the worked table of the ATmega2560 fits no single rounding. ADCL
+and ADCH are read-only.
 
 The input is sampled at the moment the chip's sample-and-hold takes it: 1.5 ADC clocks after
 the start, 13.5 on the first conversion after the ADC is enabled, 2 when auto-triggered

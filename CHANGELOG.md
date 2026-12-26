@@ -874,6 +874,43 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **On the ATtinies the data space went on for 160 bytes past RAMEND.** Their SRAM starts at
   0x60, so the array that holds the registers and the RAM ends at RAMEND now, and an address
   past it stops the run as it does on the megas.
+- **A single-ended ADC conversion was floored.** The datasheets define the ideal converter by
+  its transitions, "the first transition (0x000 to 0x001) compared to the ideal transition (at
+  0.5 LSB)", with a quantisation error "always ±0.5 LSB": the result is the nearest code, so
+  1.0 V against 5 V reads 205, not 204. Differential conversions are still floored.
+- **Entering idle or ADC noise reduction with ADATE set started no conversion.** "If the ADC is
+  enabled, a conversion starts automatically when this mode is entered", whatever ADATE is.
+- **A write of UBRRnH alone moved txclk.** The down-counter "is loaded with the UBRRn value each
+  time the counter has counted down to zero or when the UBRRnL Register is written": the count
+  in progress runs out at the old value.
+- **In master SPI mode TXD stayed at the last bit sent.** "The communication line can be set to
+  an idle (high) state": it returns high when no frame follows.
+- **TWSR changed in the cycle TWINT rose.** "The TWI Interrupt Flag (TWINT) is asserted. In the
+  next clock cycle, the TWI Status Register (TWSR) is updated."
+- **TSM did not halt a timer that counts edges on Tn**, though "this ensures that the
+  corresponding Timer/Counters are halted"; and a pulse on Tn or ICPn shorter than a clock was
+  counted, though the pin "is sampled once every system clock cycle".
+- **The ATmega2560's TOSC1 cycle after a Timer/Counter2 wake-up was counted from the flag.** "If
+  the time between wake-up and re-entering sleep mode is less than one TOSC1 cycle, the
+  interrupt will not occur": the wake-up is the end of the oscillator's start-up, so with a
+  crystal the rule never applied.
+- **A flag of the ATtiny85's Timer/Counter1 read back as cleared at once.** "The read back
+  values are delayed for the Timer/Counter1 (TCNT1) register and flags (OCF1A, OCF1B, and TOV1),
+  because of the input and output synchronization": it reads clear from the fourth cycle after
+  the write on the system clock. And OSCCAL now moves PCK: "adjusting the RC oscillator via
+  OSCCAL register will adjust the fast peripheral clock at the same time".
+- **One mask stood for the three override signals of a pin a fuse or a register takes.** The
+  driver, the pull-up and the digital input each follow their own row: the ATmega2560's PG4
+  with AS2 and EXCLK reads the external clock on the pin, the ATmega328P's PB7 is taken by AS2
+  with or without EXCLK, the ATtiny85's clock pins keep their input and their pull-up.
+- **A call in the last words of flash stored an address the program counter cannot hold**, and
+  a two-word instruction in the last word threw. "The Program Counter (PC) is 14 bits wide":
+  the word after the last one is word 0, for the return address and for the second word.
+- **Clock events due during an interrupt entry ran after the routine's first instruction.** They
+  run when the entry is over, so that instruction, and a host reading the registers, see them.
+- **A read of TCNTn by the host on the cycle of a TCCRnB write moved the first count.** A read
+  changes nothing: every timer register of the Uno can be read after any cycle without moving
+  an overflow, a match or a pin edge.
 
 ### New: fidelity additions
 

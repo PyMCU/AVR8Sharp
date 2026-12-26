@@ -214,10 +214,14 @@ An enabled TWI with TWEA set takes every address byte on the bus into TWDR, its 
 another device's, while TWINT is clear; the data bytes of a transfer between other devices
 do not reach TWDR, since the TWI neither sends nor receives them.
 
+TWSR shows a new status to the CPU one cycle after TWINT rises (0xF8 in the cycle itself);
+a host reading `Mmio.Data` or `TwiPeripheral.Status` sees it at once.
+
 That hold applies in every state, the two that end a transfer included: after a lost
 arbitration (0x38) or a bus error (0x00) the TWI keeps SCL low from its next low period until
 the firmware writes TWINT (with TWSTO after a bus error), so the master that won waits for
-the loser's interrupt routine.
+the loser's interrupt routine. The hold needs no I/O clock: it also takes effect in a sleep
+mode that stops it, as the hold after an address match does.
 
 ### Two chips on one bus
 

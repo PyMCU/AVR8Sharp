@@ -41,7 +41,14 @@ and the other API changes are in `CHANGELOG.md`.
   after `InjectByte` or `WriteByte` for 8N1 at UBRR = 103, where it took the whole frame
   (16,640, and 18,304 with two stop bits). A synchronous slave takes it at once.
 - **The first tick of txclk comes one period after a write of UBRRnL**, so a byte written on
-  the cycle of the baud rate write starts one bit time later.
+  the cycle of the baud rate write starts one bit time later. A write of UBRRnH alone takes
+  effect when the count in progress runs out.
+- **In master SPI mode TXD returns high after the last frame.**
+- **TSM halts a timer clocked from Tn too**, and Tn and ICPn are sampled once a cycle: a host
+  that pulsed the pin within one cycle to count an edge has to hold the level for a cycle.
+- **The ATmega2560 loses Timer/Counter2's interrupts** when it goes back to power-save within
+  one TOSC1 cycle (488 cycles at 16 MHz) of waking, as its datasheet warns: wait for a busy
+  flag of ASSR first.
 - **ADC.** The input is read at the sample-and-hold moment, not when the conversion starts. An
   auto-triggered conversion takes 13.5 ADC clocks, not 13. The first conversion after the ADC
   is enabled takes 25.
@@ -223,6 +230,14 @@ and the other API changes are in `CHANGELOG.md`.
 - **EEPROM.** EEMPE and EEPE written to EECR in one write start no write: EEMPE has to be set
   first.
 - **ADC.** ADCL and ADCH are read-only: a write is ignored.
+- **ADC.** A single-ended result is the nearest code, not the one below: a reading can be one
+  count higher than before (1.0 V against 5 V reads 205, not 204). Entering idle or ADC noise
+  reduction starts a conversion with ADATE set as well. On the ATtiny24/44/84, CBI on ADCSRA
+  no longer clears a pending ADIF; SBI still does.
+- **TWI.** TWSR shows a new status to the firmware one cycle after TWINT (0xF8 in the cycle
+  itself).
+- **ATtiny85 Timer1.** A flag written with a one still reads set for three more cycles on the
+  system clock, though its interrupt request goes at once. PCK follows OSCCAL.
 - **ADC.** ADSC written with ADEN clear reads back zero and starts nothing. The temperature
   channel reads 25 °C by its datasheet until the host sets `TemperatureVoltage`: 300 on the
   ATtinies, and 292 on the ATmega328P, where it read 352. A sketch whose formula was fitted to
@@ -247,6 +262,9 @@ and the other API changes are in `CHANGELOG.md`.
   except on the ATmega2560, which keeps it.
 - **CPC keeps Z when its eight-bit result is zero**, as SBC does: with Z and C set,
   `CPC` of 0x00 and 0xFF left Z clear.
+- **The program counter wraps at the end of flash**: a call in the last words stores the
+  wrapped return address, and a two-word instruction in the last word takes its second word
+  from word 0, where it threw.
 - **`MUL` and its five siblings do nothing on the ATtiny presets**, as measured on the chips,
   which have no multiplier. `Cpu.HasMultiplier` turns it on for a custom board.
 - **SPH has the bits of the chip**: SP9 and SP8 on the ATtiny25/45/85 and ATtiny24/44/84, none
