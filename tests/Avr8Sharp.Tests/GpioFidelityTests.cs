@@ -1,3 +1,4 @@
+using AVR8Sharp.Core;
 using AVR8Sharp.Core.Peripherals;
 using Avr8Sharp.Tests.Utils;
 
@@ -285,6 +286,38 @@ public class GpioFidelity : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[PINC] & 1, Is.EqualTo (1));
 			Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0x02));
 		});
+	}
+
+	// "Note that, unlike most other AVRs, the CBI and SBI instructions will only operate on the specified bit, and can
+	// therefore be used on registers containing such Status Flags" (ATmega328P, 8.5 I/O Memory)
+	[Test (Description = "SBI EIFR,0 clears INTF0 alone and CBI EIFR,0 clears no flag")]
+	public void SbiAndCbiOnEifrTouchOnlyTheirBit ()
+	{
+		Cpu.WriteData (EICRA, 0x05); // any logical change on INT0 and INT1
+		portD.SetPinValue (2, true);
+		portD.SetPinValue (3, true);
+		Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0x03));
+
+		Opcodes.CBI (Cpu, 0x98e0); // CBI EIFR, 0
+		Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0x03), "EIFR after CBI EIFR, 0");
+		Opcodes.SBI (Cpu, 0x9ae0); // SBI EIFR, 0
+		Assert.That (Cpu.Mmio.Data[EIFR], Is.EqualTo (0x02), "EIFR after SBI EIFR, 0");
+	}
+
+	[Test (Description = "SBI PCIFR,0 clears PCIF0 alone and CBI PCIFR,0 clears no flag")]
+	public void SbiAndCbiOnPcifrTouchOnlyTheirBit ()
+	{
+		Cpu.WriteData (PCMSK0, 0x01);
+		Cpu.WriteData (PCMSK1, 0x01);
+		portB.SetPinValue (0, true);
+		portC.SetPinValue (0, true);
+		PassCycles (HostLevelToPcif);
+		Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0x03));
+
+		Opcodes.CBI (Cpu, 0x98d8); // CBI PCIFR, 0
+		Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0x03), "PCIFR after CBI PCIFR, 0");
+		Opcodes.SBI (Cpu, 0x9ad8); // SBI PCIFR, 0
+		Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0x02), "PCIFR after SBI PCIFR, 0");
 	}
 }
 

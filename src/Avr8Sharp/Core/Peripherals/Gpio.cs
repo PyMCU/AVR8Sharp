@@ -441,10 +441,12 @@ public class GpioPort
 		}
 	}
 	
-	private bool DelegateWritePcifr(byte value, byte oldValue, ushort v1, byte v2)
+	private bool DelegateWritePcifr(byte value, byte oldValue, ushort v1, byte mask)
 	{
 		if (_portConfig.PinChange == null) return false;
-    
+		// "The CBI and SBI instructions will only operate on the specified bit" (I/O Memory)
+		value &= mask;
+
 		foreach (var gpio in _cpu.GpioPorts) 
 		{
 			if (gpio._pcint != null) 
@@ -1028,9 +1030,11 @@ public class GpioPort
 	{
 		var isFlag = registerType == "flag";
 		var isMask = registerType == "mask";
-		_cpu.Mmio.RegisterWrite(register, (value, _, _, _) =>
+		_cpu.Mmio.RegisterWrite(register, (value, _, _, mask) =>
 		{
 			if (!isFlag) _cpu.Mmio.Data[register] = value;
+			// SBI and CBI write one flag only: the others read as set must not be cleared by it
+			else value &= mask;
 
 			foreach (var gpio in _cpu.GpioPorts)
 			{
