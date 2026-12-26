@@ -65,6 +65,9 @@ public class UsiPeripheral
     private ulong _usidrWriteEdge;
     // A USITC strobe is moving USCK
     private bool _strobing;
+    // DI before its last change, and the cycle PINx shows that change from: it reached the pin the cycle before
+    private bool _dataBefore;
+    private ulong _dataChangeFrom;
 
     /// <summary>Called when a TWI start condition is detected (SCL high, SDA falling).</summary>
     public Action? OnStartCondition { get; set; }
@@ -132,6 +135,8 @@ public class UsiPeripheral
 
         port.AddPeripheralInput(config.ClockPin, ClockPinChanged);
         port.AddPeripheralInput(config.DataInputPin, DataPinChanged);
+        // The port dates a change for this kind of listener only (ListenerSyncedCycle); DI is no Tn or ICPn pin
+        port.ExternalClockListeners[config.DataInputPin] += DataPinDated;
 
         _cpu.Mmio.RegisterWrite(config.USICR, DelegateWriteHookUsicr);
         _cpu.Mmio.RegisterWrite(config.USISR, DelegateWriteHookUsisr);
@@ -152,6 +157,7 @@ public class UsiPeripheral
         // The port has already released every override and the registers read zero
         _clockSelect = 0;
         _usidrWriteFrom = ulong.MaxValue;
+        _dataChangeFrom = 0;
         _latch = false;
         _startHold = false;
         _doMode = _sdaMode = _sclMode = PinOverrideMode.None;
@@ -162,6 +168,12 @@ public class UsiPeripheral
     private bool DataInput => (_cpu.Mmio.Data[_pin] & _dataMask) != 0;
 
     private bool ClockLevel => (_cpu.Mmio.Data[_pin] & _clockMask) != 0;
+
+    private void DataPinDated(bool high)
+    {
+        _dataBefore = !high;
+        _dataChangeFrom = _port.ListenerSyncedCycle;
+    }
 
     private void DataPinChanged(bool high)
     {
@@ -263,8 +275,11 @@ public class UsiPeripheral
     private bool DelegateWriteHookUsicr(byte value, byte oldValue, ushort address, byte mask)
     {
         if (_clock.PowerReduced) return true;
-        // DI is sampled before the strobe moves USCK
-        var input = DataInput;
+        // USICLK: "The value shifted into the USI Data Register is sampled the previous instruction cycle", the
+        // cycle before the one the write lands in (a write by the host comes before the cycle about to run)
+        var landing = WriteEdge();
+        var sampled = landing > _cpu.Cycles ? landing - 2 : _cpu.Cycles - 1;
+        var input = sampled + 1 >= _dataChangeFrom ? DataInput : _dataBefore;
         var strobes = value & mask & (USICLK | USITC);
         var control = (byte)(((oldValue | _clockSelect) & ~mask) | (value & mask));
         _clockSelect = control & USICLK;

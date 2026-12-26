@@ -104,7 +104,7 @@ public class UsiFidelity : AvrTestBase
         Assert.That(_portB.GetPinState(DO), Is.EqualTo(PinState.Input), "DO is not used in two-wire mode");
     }
 
-    [Test(Description = "Software strobe: the shift shows the new bit 7 on DO in the same write, DI sampled before the strobe")]
+    [Test(Description = "Software strobe: the shift shows the new bit 7 on DO in the same write, DI sampled the cycle before the strobe")]
     public void SoftwareStrobeChangesOutputImmediately()
     {
         Cpu.WriteData(DDRB, 1 << DO);
@@ -112,6 +112,8 @@ public class UsiFidelity : AvrTestBase
         Cpu.WriteData(USIDR, 0x40);
         Assert.That(_portB.GetPinState(DO), Is.EqualTo(PinState.Low));
         _portB.SetPinValue(DI, true);
+        // "The value shifted into the USI Data Register is sampled the previous instruction cycle"
+        RunTo(Cpu.Cycles + 1);
         Cpu.WriteData(USICR, USIWM0 | USICLK);
         Assert.Multiple(() =>
         {
