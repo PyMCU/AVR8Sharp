@@ -849,7 +849,8 @@ public class SelfProgrammingPeripheral
         if (_config.ResetTimeOut == null) return;
         var (ck, wdt) = _config.ResetTimeOut(_lowFuse, _config.RstdisblBit >= 0 && Programmed(_config.RstdisblBit));
         var clock = _cpu._clock;
-        var divider = clock is { Ckdiv8: true } ? 8 : 1;
+        // In the ATtiny15 compatibility mode CKDIV8 "has no effect on the system clock"
+        var divider = clock is { Ckdiv8: true, PrescalerDisabled: false } ? 8 : 1;
         var hz = clock?.ResetFrequency ?? FrequencyHz;
         _cpu.ResetDelayCycles = (ck + divider - 1) / divider + (int)((ulong)wdt * hz / WatchdogOscillatorHz);
     }
@@ -871,12 +872,13 @@ public class SelfProgrammingPeripheral
     {
         // "The start-up time is defined by the SUT and CKSEL Fuses" (Sleep Modes, Power-down)
         if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(_lowFuse, OscillatorHz);
-        UpdateResetDelay();
         // OSCCAL moves the clock only where the calibrated RC oscillator is the clock source
         if (_config.CalibratedOscillator != null && _cpu._clock != null)
             _cpu._clock.InternalOscillator = _config.CalibratedOscillator(_lowFuse);
         var attiny15 = _config.Attiny15Mode?.Invoke(_lowFuse) ?? false;
         if (_cpu._clock != null && _config.Attiny15Mode != null) _cpu._clock.PrescalerDisabled = attiny15;
+        // After the prescaler rule of the ATtiny15 mode, which the time-out depends on
+        UpdateResetDelay();
         var pll = _config.PllSystemClock?.Invoke(_lowFuse) ?? false;
         if (pll != PllSystemClock)
         {

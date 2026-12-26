@@ -137,4 +137,18 @@ public class Attiny15ModeTests
         // 100 counts of OCR1C = 99: at PCK/8 two counts a cycle, at CK/8 one count every eight
         Assert.That(oc1a.Periods(5 * (ulong)period).Distinct(), Is.EqualTo(new[] { period }));
     }
+
+    [Test(Description = "\"neither writing to CLKPR, nor programming the CKDIV8 fuse has any effect on the system clock\": the reset time-out, counted in CPU cycles, is the same with CKDIV8 programmed or not")]
+    public void Ckdiv8DoesNotShortenTheResetTimeOut()
+    {
+        var tiny = new ATtiny85Simulation();
+        tiny.WithFrequency(1_600_000);
+        tiny.SelfProgramming.LowFuse = 0xe3; // CKSEL = 0011, CKDIV8 unprogrammed
+        var unprogrammed = tiny.Cpu.ResetDelayCycles;
+        tiny.SelfProgramming.LowFuse = 0x63; // CKSEL = 0011, CKDIV8 programmed
+        Assert.That(tiny.Clock!.Frequency, Is.EqualTo(1_600_000u), "the clock is undivided");
+        Assert.That(tiny.Cpu.ResetDelayCycles, Is.EqualTo(unprogrammed));
+        // The wake-up start-up time is divided by the prescaler in force, which the mode keeps at 1
+        Assert.That(tiny.Clock.Prescaler, Is.EqualTo(1), "prescaler");
+    }
 }
