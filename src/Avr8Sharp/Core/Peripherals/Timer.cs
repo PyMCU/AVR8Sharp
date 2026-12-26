@@ -1826,6 +1826,22 @@ public class TimerPeripheral
         if (_cpu.IsClockEventPending(_flagEvents[i])) return;
         var timerCycle = name == TimerEvent.Overflow ? CyclesUntil(_lastCycle + _divider) : 0;
         _flagEvents[i] = _cpu.ScheduleClockEvent(_flagActions![i], timerCycle + 3, _clock);
+        // Asleep with the CPU clock stopped (power-save, ADC noise reduction, extended standby) the three processor
+        // cycles cannot be what the wake-up waits for: it starts on that following cycle of the timer clock, and the
+        // flag is still set three cycles later for whoever reads it
+        if (!_cpu.IsSleeping || _cpu.SleepMode == SleepMode.Idle) return;
+        if (timerCycle == 0) StartWakeUp(name);
+        else _cpu.ScheduleClockEvent(_wakeOnOverflow ??= () => StartWakeUp(TimerEvent.Overflow), timerCycle, _clock);
+    }
+
+    // Only an overflow waits for a timer clock first
+    private Action? _wakeOnOverflow;
+
+    private void StartWakeUp(TimerEvent name)
+    {
+        var flag = name switch { TimerEvent.Overflow => _ovf, TimerEvent.CompareA => _ocfa, _ => _ocfb };
+        if (flag == null || _interruptLogicNotReset || (_cpu.Mmio.Data[flag.EnableRegister] & flag.EnableMask) == 0) return;
+        _cpu.StartWakeUp();
     }
 
     // The timer that can run from a crystal keeps the I/O clock in power-save and extended standby

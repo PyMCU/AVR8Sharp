@@ -261,12 +261,18 @@ public class Audit5M2560W_WakeUpCycleTests
         var s = Internal[sourceIndex];
         var mega = Mega(s.Vector, s.Setup, mode);
         ulong flagAt = 0;
-        mega.Cpu.InterruptFlagRaised += c => { if (flagAt == 0 && c.Address == s.Vector && mega.Cpu.IsSleeping) flagAt = mega.Cpu.EventCycle; };
+        // The asynchronous Timer/Counter2 out of idle starts the wake-up on the timer clock edge E and sets its flag in
+        // E + 3 (20.8, Timer2AsyncWakeUpTests): with no start-up time the MCU is halted then, no longer asleep
+        var async = s.Name.EndsWith("asynchronous") && mode != Mode.Idle;
+        var slept = false;
+        mega.Cpu.OnSleep += _ => slept = true;
+        mega.Cpu.InterruptFlagRaised += c => { if (flagAt == 0 && c.Address == s.Vector && (mega.Cpu.IsSleeping || async && slept)) flagAt = mega.Cpu.EventCycle; };
         RunToSleep(mega);
         if (!s.Wakes.Contains(mode)) { AssertNoWake(mega, 600_000); return; }
         mega.RunToBreak(10_000_000);
         Assert.That(flagAt, Is.Not.Zero, "the flag was set during the sleep");
-        Assert.That((mega.Cpu.Pc, mega.Cpu.Cycles), Is.EqualTo(((uint)s.Vector, flagAt + StartUp(mode) + 9)), "(the vector's first instruction, its cycle)");
+        var start = async ? flagAt - 3 : flagAt;
+        Assert.That((mega.Cpu.Pc, mega.Cpu.Cycles), Is.EqualTo(((uint)s.Vector, start + StartUp(mode) + 9)), "(the vector's first instruction, its cycle)");
     }
 
     [TestCase(Mode.Idle, 0x84)]

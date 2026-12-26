@@ -467,6 +467,13 @@ public unsafe partial class Cpu
 		if (until != ulong.MaxValue && until > Cycles + 1) Cycles = until - 1;
 	}
 
+	// A source whose wake-up starts before its flag is set (the asynchronous Timer/Counter2): the oscillator starts on
+	// the event's cycle, if the interrupts are enabled; the request is served once it is there
+	internal void StartWakeUp ()
+	{
+		if (_sleeping && _wakeAt == 0 && (_data[95] & 0x80) != 0) _wakeAt = EventCycle + StartUpCycles ();
+	}
+
 	// "If an enabled interrupt occurs while the MCU is in a sleep mode, the MCU wakes up" (Sleep Modes).
 	// With I clear nothing is served, so nothing wakes it. SPM and EEPROM ready wake it from idle and
 	// ADC noise reduction only, the USI counter overflow from idle only (the table of wake-up sources);

@@ -135,8 +135,8 @@ main:   sei
 
 	[Test (Description = "18.9 / 20.8: \"When the interrupt condition is met, the wake up process is started on the following cycle of the " +
 	                     "timer clock ... After wake-up, the MCU is halted for four cycles, it executes the interrupt routine, and resumes " +
-	                     "execution from the instruction following SLEEP\": TOV2 rises 3 cycles after TOSC1 edge 259, the vector runs after " +
-	                     "the 16K CK start-up, the four cycles and the interrupt response, and RETI returns to the instruction after SLEEP")]
+	                     "execution from the instruction following SLEEP\": the wake-up starts on TOSC1 edge 259 (TOV2 rises 3 cycles " +
+	                     "later), the vector runs after the 16K CK start-up, the four cycles and the interrupt response, and RETI returns to the instruction after SLEEP")]
 	public void WakeUpFromPowerSaveRunsTheVectorAndResumesAfterSleep ()
 	{
 		_sim.WithAsm (SleepThenNops (Ovf));
@@ -145,7 +145,7 @@ main:   sei
 		var main = (int)(_mega ? 0x3e : 0x26);
 		_sim.RunInstructions (1);
 		Assert.Multiple (() => {
-			Assert.That (vector, Is.EqualTo (ToscEdge (259) + 3 + 16384 + 4 + Response));
+			Assert.That (vector, Is.EqualTo (ToscEdge (259) + 16384 + 4 + Response));
 			Assert.That (_sim.Cpu.Pc, Is.EqualTo ((uint)(main / 2 + 2)), "the instruction after SLEEP");
 		});
 	}
@@ -246,7 +246,7 @@ w:      lds r17, 0xb2
 			Assert.That (_sim.Data[TIFR2] & OCF2A, Is.Zero, "no compare match on edge 13");
 		});
 		var vector = RunToWord (CompA);
-		Assert.That (vector, Is.EqualTo (ToscEdge (269) + 3 + 16384 + 4 + Response));
+		Assert.That (vector, Is.EqualTo (ToscEdge (269) + 16384 + 4 + Response));
 	}
 }
 
