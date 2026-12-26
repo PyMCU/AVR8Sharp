@@ -42,17 +42,29 @@ public class AnalogComparatorPeripheral
     /// <summary>ATtiny25/45/85: ACSR 0x28, MUX1:0 select ADC0..ADC3, no ACIC, vector 7.</summary>
     public static readonly AnalogComparatorConfig Attiny85Config = new(
         acsr: 0x28, adcsra: 0x26, adcsrb: 0x23, admux: 0x27, interrupt: 7,
-        acmeMask: 0x40, acicMask: 0, muxMask: 0x03, mux5Mask: 0, channels: 4);
+        acmeMask: 0x40, acicMask: 0, muxMask: 0x03, mux5Mask: 0, channels: 4)
+    {
+        // "The analog comparator cannot be used when the ADC is shut down" (PRADC)
+        StoppedByPradc = true,
+    };
 
     /// <summary>ATtiny13: ACSR 0x28, MUX1:0 select ADC0..ADC3, no ACIC, vector 5.</summary>
     public static readonly AnalogComparatorConfig Attiny13Config = new(
         acsr: 0x28, adcsra: 0x26, adcsrb: 0x23, admux: 0x27, interrupt: 5,
-        acmeMask: 0x40, acicMask: 0, muxMask: 0x03, mux5Mask: 0, channels: 4);
+        acmeMask: 0x40, acicMask: 0, muxMask: 0x03, mux5Mask: 0, channels: 4)
+    {
+        // "The analog comparator cannot be used when the ADC is shut down" (PRADC)
+        StoppedByPradc = true,
+    };
 
     /// <summary>ATtiny24/44/84: ACSR 0x28, MUX4:0 = 0..7 select ADC0..ADC7, ACIC for the 16-bit Timer1, vector 12.</summary>
     public static readonly AnalogComparatorConfig AttinyX4Config = new(
         acsr: 0x28, adcsra: 0x26, adcsrb: 0x23, admux: 0x27, interrupt: 12,
-        acmeMask: 0x40, acicMask: 0x04, muxMask: 0x1f, mux5Mask: 0, channels: 8);
+        acmeMask: 0x40, acicMask: 0x04, muxMask: 0x1f, mux5Mask: 0, channels: 8)
+    {
+        // "The analog comparator cannot be used when the ADC is shut down" (PRADC)
+        StoppedByPradc = true,
+    };
 
     private readonly Cpu _cpu;
     // The output is synchronised with the I/O clock: where a sleep mode stops it, ACO and ACI stand still
@@ -138,7 +150,7 @@ public class AnalogComparatorPeripheral
     /// </summary>
     public void Update()
     {
-        if ((Reg(_config.Acsr) & ACD) != 0) return;
+        if ((Reg(_config.Acsr) & ACD) != 0 || Stopped) return;
         var output = Compare();
         if (output == _output) return;
         _output = output;
@@ -193,6 +205,13 @@ public class AnalogComparatorPeripheral
 
     private void Synchronised()
     {
+        if (Stopped)
+        {
+            // A comparator that "cannot be used" moves nothing: ACO keeps its value, ACI is not set
+            _output = _aco;
+            return;
+        }
+
         _aco = _output;
         var acsr = _cpu.Mmio.Data[_config.Acsr];
         _cpu.Mmio.Data[_config.Acsr] = (byte)(_aco ? acsr | ACO : acsr & ~ACO);
@@ -214,6 +233,9 @@ public class AnalogComparatorPeripheral
     {
         var adcsrb = Reg(_config.Adcsrb);
         if ((adcsrb & _config.AcmeMask) == 0 || (Reg(_config.Adcsra) & ADEN) != 0) return Ain1();
+        // "The analog comparator cannot use the ADC input MUX when the ADC is shut down" (PRADC, ATmega328P and
+        // ATmega2560): the text excludes the multiplexer and names no other input, so AIN1, the input ACME clear gives
+        if (_adc is { ClockGate.PowerReduced: true }) return Ain1();
         var channel = Reg(_config.Admux) & _config.MuxMask;
         if ((adcsrb & _config.Mux5Mask) != 0) channel |= 8;
         // MUX values the table does not list (MUX4:0 above 7 on the ATtiny24/44/84) are taken as AIN1
@@ -223,6 +245,10 @@ public class AnalogComparatorPeripheral
     }
 
     private double Ain1() => ReadAin1Volts?.Invoke() ?? _ain1;
+
+    // The ATtinies' comparator with PRADC set. It compares again at the next Update or register write after PRADC is
+    // cleared, as it does after any change: it does not poll.
+    private bool Stopped => _config.StoppedByPradc && _adc is { ClockGate.PowerReduced: true };
 }
 
 /// <summary>Where a chip keeps the analog comparator and the ADC registers that choose its inputs.</summary>
@@ -260,4 +286,11 @@ public class AnalogComparatorConfig(
 
     /// <summary>How many ADC pins the multiplexer can put on the negative input.</summary>
     public readonly byte Channels = channels;
+
+    /// <summary>
+    /// PRADC stops the comparator (ATtiny25/45/85: "the ADC clock is also used by some parts of the analog comparator,
+    /// which means that the analogue comparator can not be used when this bit is high"); on the megas it only takes the
+    /// multiplexer away.
+    /// </summary>
+    public bool StoppedByPradc { get; init; }
 }

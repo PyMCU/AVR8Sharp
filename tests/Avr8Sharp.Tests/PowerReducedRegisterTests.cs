@@ -105,12 +105,13 @@ public class PowerReducedAdcRegisters : AvrTestBase
 		Assert.That (Result, Is.EqualTo (512), "still locked: the result is lost");
 	}
 
-	[Test (Description = "The comparator sees ADMUX as the ADC keeps it: a write with PRADC set does not change its negative input")]
-	public void Comparator_Sees_The_Frozen_Admux ()
+	[Test (Description = "\"The analog comparator cannot use the ADC input MUX when the ADC is shut down\": with PRADC set the negative input is AIN1, and the ADMUX write is ignored")]
+	public void Comparator_Takes_Ain1_While_The_Adc_Is_Shut_Down ()
 	{
 		var comparator = new AnalogComparatorPeripheral (Cpu, AnalogComparatorPeripheral.Atmega328Config, _adc);
 		_adc.ChannelValues[0] = 1.0;
 		_adc.ChannelValues[1] = 3.0;
+		comparator.Ain1Volts = 2.5;
 		Cpu.WriteData (ADCSRB, ACME);
 		comparator.Ain0Volts = 2.0;
 		RunTo (Cpu.Cycles + 4);
@@ -118,7 +119,10 @@ public class PowerReducedAdcRegisters : AvrTestBase
 		Cpu.WriteData (PRR, PRADC);
 		Cpu.WriteData (ADMUX, 1);
 		RunTo (Cpu.Cycles + 4);
-		Assert.That (Cpu.ReadData (ACSR) & ACO, Is.EqualTo (ACO), "still ADC0");
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (ADMUX), Is.Zero, "ADMUX keeps its value while the ADC is shut down");
+			Assert.That (Cpu.ReadData (ACSR) & ACO, Is.Zero, "2 V below AIN1, not the multiplexed ADC0");
+		});
 	}
 }
 
