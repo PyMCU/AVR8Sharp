@@ -38,7 +38,9 @@ public class TwiPeripheral
     const int STATUS_DATA_RECEIVED_NACK = 0x58;
     // Slave receive states
     const int STATUS_SLAVE_SLAW_ACK = 0x60;      // SLA+W received, ACK returned
+    const int STATUS_SLAVE_ARB_LOST_SLAW_ACK = 0x68;  // Arbitration lost as master, own SLA+W received, ACK returned
     const int STATUS_SLAVE_GCALL_ACK = 0x70;     // General call received, ACK returned
+    const int STATUS_SLAVE_ARB_LOST_GCALL_ACK = 0x78; // Arbitration lost as master, general call received, ACK returned
     const int STATUS_SLAVE_DATA_RX_ACK = 0x80;   // Data byte received, ACK returned
     const int STATUS_SLAVE_DATA_RX_NACK = 0x88;  // Data byte received, NACK returned
     const int STATUS_SLAVE_GCALL_DATA_RX_ACK = 0x90;  // Data byte received after a general call, ACK returned
@@ -46,6 +48,7 @@ public class TwiPeripheral
     const int STATUS_SLAVE_STOP = 0xA0;          // STOP or repeated START received while addressed as slave (TW_SR_STOP)
     // Slave transmit states
     const int STATUS_SLAVE_SLAR_ACK = 0xA8;      // SLA+R received, ACK returned
+    const int STATUS_SLAVE_ARB_LOST_SLAR_ACK = 0xB0;  // Arbitration lost as master, own SLA+R received, ACK returned
     const int STATUS_SLAVE_DATA_TX_ACK = 0xB8;   // Data byte transmitted, ACK received
     const int STATUS_SLAVE_DATA_TX_NACK = 0xC0;  // Data byte transmitted, NACK received
     const int STATUS_SLAVE_LAST_DATA_ACK = 0xC8; // Last data byte transmitted (TWEA clear), ACK received
@@ -86,9 +89,12 @@ public class TwiPeripheral
     // What an external master has addressed this device as, if anything
     private enum SlaveRole : byte { None, Receiver, GeneralCallReceiver, Transmitter }
     private SlaveRole _slaveRole;
-    // A status waits for the firmware to write a one to TWINT. Kept apart from the flag bit, which the core
-    // clears as soon as the vector is taken.
-    private bool _statusPending;
+    // An event was handed to EventHandler and its Complete call has not come yet
+    private bool _awaitingCompletion;
+    // The event awaited was cut short by clearing TWEN: its late Complete call is dropped
+    private bool _dropNextCompletion;
+    // TWSTA and TWSTO written together: a START follows the STOP
+    private bool _startAfterStop;
 
     // Wire timing of the event being processed. The event "starts" when it is dispatched
     // to the handler; TWINT is raised no earlier than _eventStartCycle + _eventWireCycles.
@@ -101,9 +107,11 @@ public class TwiPeripheral
     private ClockEventHandle _completeDeferredEvent;
     // Completions handed to Finish, created on first use. Finishing an event supersedes whatever
     // was deferred before, so one ack/data argument is enough.
-    private Action? _applyStart, _applyStop, _applyConnect, _applyWrite, _applyRead;
+    private Action? _applyStart, _applyStop, _applyConnect, _applyWrite, _applyRead, _applyArbitrationLost;
     private bool _completionAck;
     private byte _completionData;
+    private int _completionStatus;
+    private SlaveRole _completionRole;
     // TWCR/TWDR of the bus event _dispatchEvent names
     private byte _dispatchTwcr;
     private byte _dispatchTwdr;
@@ -166,18 +174,18 @@ public class TwiPeripheral
     /// false before it reads <see cref="ReadSlaveTransmitByte"/> or delivers its next event: the
     /// SimulateIncoming methods ignore an event that arrives earlier, since no master can clock one.
     /// </summary>
-    public bool IsClockStretched => _statusPending && (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEN) != 0;
+    public bool IsClockStretched => (_cpu.Mmio.Data[_config.TWCR] & (TWCR_TWINT | TWCR_TWEN)) == (TWCR_TWINT | TWCR_TWEN);
 
     /// <summary>
     /// The 7-bit slave address currently written in TWAR by the firmware (i.e. the
-    /// address passed to <c>Wire.begin(address)</c>). Returns 0 when the device is
-    /// not configured as a slave.
+    /// address passed to <c>Wire.begin(address)</c>). TWAR resets to 0xFE, so this is 0x7F
+    /// until the firmware writes it. Whether the device answers depends on TWEN and TWEA.
     /// </summary>
     public byte SlaveAddress => (byte)((_cpu.Mmio.Data[_config.TWAR] & TWAR_TWA_MASK) >> 1);
 
     /// <summary>
-    /// Raised whenever the firmware writes to TWAR. The argument is the new 7-bit
-    /// slave address (0 means slave mode disabled).
+    /// Raised whenever the firmware writes to TWAR, and on reset. The argument is the new 7-bit
+    /// slave address (0x7F after reset).
     /// </summary>
     public event Action<byte>? SlaveAddressChanged;
 
@@ -194,24 +202,25 @@ public class TwiPeripheral
             flagRegister: _config.TWCR,
             flagMask: TWCR_TWINT,
             enableRegister: _config.TWCR,
-            enableMask: TWCR_TWIE
+            enableMask: TWCR_TWIE,
+            // "this flag is not automatically cleared by hardware when executing the interrupt routine" (TWCR)
+            constant: true
         );
 
         UpdateStatus(STATUS_TWI_IDLE);
+        _cpu.Mmio.Data[_config.TWAR] = 0xfe;
+        _cpu.Mmio.Data[_config.TWDR] = 0xff;
 
         cpu.OnPeripheralReset += () =>
         {
             // Cpu.Reset already dropped the pending clock events
-            _deferred = null;
-            _busy = false;
+            EndTransfers();
             _eventWireCycles = 0;
-            _slaveRole = SlaveRole.None;
-            _statusPending = false;
-            // TWSR resets to idle (TWS = 0xF8) and TWDR to 0xFF (datasheet register summary).
-            // TWAR is left at 0, which this model reads as "not a slave".
+            // Register reset values: TWSR 0xF8, TWAR 0xFE, TWDR 0xFF
             _cpu.Mmio.Data[_config.TWSR] = STATUS_TWI_IDLE;
+            _cpu.Mmio.Data[_config.TWAR] = 0xfe;
             _cpu.Mmio.Data[_config.TWDR] = 0xff;
-            SlaveAddressChanged?.Invoke(0);
+            SlaveAddressChanged?.Invoke(0x7f);
         };
 
         cpu.Mmio.RegisterWrite(_config.TWAR, (value, _, _, _) =>
@@ -221,28 +230,51 @@ public class TwiPeripheral
             return true;
         });
 
+        // Only the prescaler bits are writable: "TWS[7:3]" are read-only (TWSR)
+        cpu.Mmio.RegisterWrite(_config.TWSR, (value, oldValue, _, _) =>
+        {
+            _cpu.Mmio.Data[_config.TWSR] = (byte)((oldValue & ~TWSR_TWPS_MASK) | (value & TWSR_TWPS_MASK));
+            return true;
+        });
+
+        cpu.Mmio.RegisterWrite(_config.TWDR, (value, _, _, _) =>
+        {
+            // "The TWWC bit is set when attempting to write to ... TWDR when TWINT is low" (TWCR)
+            if ((_cpu.Mmio.Data[_config.TWCR] & TWCR_TWINT) == 0)
+            {
+                _cpu.Mmio.Data[_config.TWCR] |= TWCR_TWWC;
+                return true;
+            }
+            _cpu.Mmio.Data[_config.TWCR] &= ~TWCR_TWWC & 0xff;
+            _cpu.Mmio.Data[_config.TWDR] = value;
+            return true;
+        });
+
         cpu.Mmio.RegisterWrite(_config.TWCR, (value, _, _, _) =>
         {
-            // TWINT is cleared by writing a one; writing zero must not drop a pending flag.
-            _cpu.Mmio.Data[_config.TWCR] = (byte)((value & ~TWCR_TWINT) | (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWINT));
+            // TWINT is cleared by writing a one; writing zero must not drop a pending flag. TWWC is read-only.
+            const int kept = TWCR_TWINT | TWCR_TWWC;
+            _cpu.Mmio.Data[_config.TWCR] = (byte)((value & ~kept) | (_cpu.Mmio.Data[_config.TWCR] & kept));
             var clearInt = (value & TWCR_TWINT) != 0;
             if (clearInt)
             {
-                _statusPending = false;
                 // These statuses end a slave transfer. With the flag cleared the TWI is back in the not
                 // addressed slave mode, where TWSR reads 0xF8 ("no relevant state information", which
                 // "occurs between other states, and when the TWI is not involved in a serial transfer",
                 // datasheet, Miscellaneous States), so the next START of this device is a plain START.
+                // 0x38 too: "2-wire Serial Bus will be released and not addressed Slave mode entered".
                 if (Status is STATUS_SLAVE_DATA_RX_NACK or STATUS_SLAVE_GCALL_DATA_RX_NACK or STATUS_SLAVE_STOP
-                    or STATUS_SLAVE_DATA_TX_NACK or STATUS_SLAVE_LAST_DATA_ACK)
+                    or STATUS_SLAVE_DATA_TX_NACK or STATUS_SLAVE_LAST_DATA_ACK or STATUS_DATA_LOST_ARBITRATION)
                     _cpu.Mmio.Data[_config.TWSR] = (byte)((_cpu.Mmio.Data[_config.TWSR] & ~TWSR_TWS_MASK) | STATUS_TWI_IDLE);
             }
             // "If this bit is written to zero, the TWI is switched off and all TWI transmissions are
             // terminated" (datasheet, TWEN): no transfer is left, and no status for the firmware to answer
             if ((value & TWCR_TWEN) == 0)
             {
-                _slaveRole = SlaveRole.None;
-                _statusPending = false;
+                EndTransfers();
+                // 0xF8 is "No relevant state information available; TWINT = 0" (Miscellaneous States)
+                _cpu.ClearInterrupt(_twi);
+                _cpu.Mmio.Data[_config.TWSR] = (byte)((_cpu.Mmio.Data[_config.TWSR] & ~TWSR_TWS_MASK) | STATUS_TWI_IDLE);
             }
             _cpu.ClearInterruptByFlag(_twi, value);
             _cpu.UpdateInterruptEnable(_twi, value);
@@ -267,24 +299,43 @@ public class TwiPeripheral
         });
     }
 
+    // Statuses of a device that owns the bus as a master; 0x38 hands the bus back
+    private static bool IsMasterStatus(int status)
+        => status is >= STATUS_START and <= STATUS_DATA_RECEIVED_NACK && status != STATUS_DATA_LOST_ARBITRATION;
+
     private void Dispatch(byte value, byte twdrValue)
     {
-        if ((value & TWCR_TWSTA) != 0)
+        // Disabled since this event was queued
+        if ((_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEN) == 0)
+            return;
+
+        var master = IsMasterStatus(Status);
+        if ((value & TWCR_TWSTO) != 0 && master)
         {
-            BeginEvent(START_SCL_PERIODS);
-            EventHandler.Start(Status != STATUS_TWI_IDLE);
+            // TWSTA as well: "STOP condition followed by a START condition will be transmitted"
+            _startAfterStop = (value & TWCR_TWSTA) != 0;
+            BeginEvent(STOP_SCL_PERIODS);
+            EventHandler.Stop();
         }
         else if ((value & TWCR_TWSTO) != 0)
         {
-            BeginEvent(STOP_SCL_PERIODS);
-            EventHandler.Stop();
+            // Slave mode or bus error: "This will not generate a STOP condition, but the TWI returns to a
+            // well-defined unaddressed Slave mode" (TWCR, TWSTO)
+            _slaveRole = SlaveRole.None;
+            _cpu.Mmio.Data[_config.TWCR] &= ~TWCR_TWSTO & 0xff;
+            UpdateStatus(STATUS_TWI_IDLE);
+        }
+        else if ((value & TWCR_TWSTA) != 0)
+        {
+            BeginEvent(START_SCL_PERIODS);
+            EventHandler.Start(master);
         }
         else if (Status == STATUS_START || Status == STATUS_REPEATED_START)
         {
             BeginEvent(BYTE_SCL_PERIODS);
             EventHandler.ConnectToSlave((byte)(twdrValue >> 1), (twdrValue & 0x1) == 0);
         }
-        else if (Status == STATUS_SLAW_ACK || Status == STATUS_DATA_SENT_ACK)
+        else if (Status is STATUS_SLAW_ACK or STATUS_SLAW_NACK or STATUS_DATA_SENT_ACK or STATUS_DATA_SENT_NACK)
         {
             BeginEvent(BYTE_SCL_PERIODS);
             EventHandler.WriteByte(twdrValue);
@@ -302,6 +353,7 @@ public class TwiPeripheral
     private void BeginEvent(int sclPeriods)
     {
         _busy = true;
+        _awaitingCompletion = true;
         _eventStartCycle = _cpu.Cycles;
         _eventWireCycles = EmulateBusTiming ? (ulong)sclPeriods * (ulong)SclPeriodCycles : 0;
     }
@@ -333,17 +385,49 @@ public class TwiPeripheral
         }, (int)remaining);
     }
 
+    // Ends every transfer, as clearing TWEN does: nothing in flight or queued is applied later
+    private void EndTransfers()
+    {
+        _dropNextCompletion |= _awaitingCompletion;
+        _awaitingCompletion = false;
+        _busy = false;
+        _deferred = null;
+        _startAfterStop = false;
+        _slaveRole = SlaveRole.None;
+        _cpu.CancelClockEvent(_completeDeferredEvent);
+        _cpu.CancelClockEvent(_dispatchEvent);
+    }
+
+    // False for the late Complete call of an event that clearing TWEN or a bus error cut short
+    private bool TakeCompletion()
+    {
+        if (_dropNextCompletion)
+        {
+            _dropNextCompletion = false;
+            return false;
+        }
+        _awaitingCompletion = false;
+        return true;
+    }
+
     public void CompleteStart()
     {
-        Finish(_applyStart ??= () => UpdateStatus(Status == STATUS_TWI_IDLE ? STATUS_START : STATUS_REPEATED_START));
+        if (!TakeCompletion()) return;
+        Finish(_applyStart ??= () => UpdateStatus(IsMasterStatus(Status) ? STATUS_REPEATED_START : STATUS_START));
     }
 
     public void CompleteStop()
     {
+        if (!TakeCompletion()) return;
         Finish(_applyStop ??= () =>
         {
+            // "TWINT is not set after a STOP condition has been sent", and TWSTO "is cleared automatically"
             _cpu.Mmio.Data[_config.TWCR] &= ~TWCR_TWSTO & 0xff;
             UpdateStatus(STATUS_TWI_IDLE);
+            if (!_startAfterStop) return;
+            _startAfterStop = false;
+            BeginEvent(START_SCL_PERIODS);
+            EventHandler.Start(false);
         });
     }
 
@@ -357,6 +441,7 @@ public class TwiPeripheral
 
     public void CompleteConnect(bool ack)
     {
+        if (!TakeCompletion()) return;
         _completionAck = ack;
         Finish(_applyConnect ??= () =>
         {
@@ -373,12 +458,14 @@ public class TwiPeripheral
 
     public void CompleteWrite(bool ack)
     {
+        if (!TakeCompletion()) return;
         _completionAck = ack;
         Finish(_applyWrite ??= () => UpdateStatus(_completionAck ? STATUS_DATA_SENT_ACK : STATUS_DATA_SENT_NACK));
     }
 
     public void CompleteRead(byte data)
     {
+        if (!TakeCompletion()) return;
         _completionData = data;
         Finish(_applyRead ??= () =>
         {
@@ -386,6 +473,63 @@ public class TwiPeripheral
             _cpu.Mmio.Data[_config.TWDR] = _completionData;
             UpdateStatus(ack ? STATUS_DATA_RECEIVED_ACK : STATUS_DATA_RECEIVED_NACK);
         });
+    }
+
+    /// <summary>
+    /// Completes the address, data byte or acknowledge bit in flight with a lost arbitration: another
+    /// master won the bus. Raises 0x38, after which the TWI is a slave that is not addressed (datasheet,
+    /// status codes for Master Transmitter and Master Receiver mode). Call it from the
+    /// <see cref="ITwiEventHandler"/> method instead of the matching Complete call.
+    /// </summary>
+    public void CompleteArbitrationLost() => CompleteArbitrationLost(0, false, addressedByWinner: false);
+
+    /// <summary>
+    /// Completes the address in flight with a lost arbitration, where <paramref name="address"/> and
+    /// <paramref name="isWrite"/> are what the winning master sent. If that addresses this device as
+    /// <see cref="SimulateIncomingAddress"/> would accept it, the TWI raises 0x68 (own SLA+W), 0x78
+    /// (general call) or 0xB0 (own SLA+R) and continues as an addressed slave; otherwise 0x38.
+    /// </summary>
+    /// <returns>True when the device was addressed and acknowledged.</returns>
+    public bool CompleteArbitrationLost(byte address, bool isWrite)
+        => CompleteArbitrationLost(address, isWrite, addressedByWinner: true);
+
+    private bool CompleteArbitrationLost(byte address, bool isWrite, bool addressedByWinner)
+    {
+        if (!TakeCompletion()) return false;
+        // Only an address byte in flight (sent from 0x08 or 0x10) can lose to an address for this device
+        var role = addressedByWinner && Status is STATUS_START or STATUS_REPEATED_START
+            ? MatchAddress(address, isWrite) : SlaveRole.None;
+        _completionRole = role;
+        _completionData = (byte)((address << 1) | (isWrite ? 0 : 1));
+        _completionStatus = role switch
+        {
+            SlaveRole.Receiver => STATUS_SLAVE_ARB_LOST_SLAW_ACK,
+            SlaveRole.GeneralCallReceiver => STATUS_SLAVE_ARB_LOST_GCALL_ACK,
+            SlaveRole.Transmitter => STATUS_SLAVE_ARB_LOST_SLAR_ACK,
+            _ => STATUS_DATA_LOST_ARBITRATION
+        };
+        Finish(_applyArbitrationLost ??= () =>
+        {
+            _slaveRole = _completionRole;
+            // "TWDR always contains the last byte present on the bus" (TWDR)
+            if (_completionRole != SlaveRole.None) _cpu.Mmio.Data[_config.TWDR] = _completionData;
+            UpdateStatus(_completionStatus);
+        });
+        return role != SlaveRole.None;
+    }
+
+    /// <summary>
+    /// Simulate a bus error: a START or STOP condition at an illegal position in the frame. Whatever the TWI
+    /// was doing ends, TWSR reads 0x00 and TWINT is set. The firmware recovers by writing TWSTO and TWINT,
+    /// which returns the TWI to the not addressed slave mode with no STOP sent on the bus (datasheet,
+    /// Miscellaneous States). Ignored while TWEN is clear.
+    /// </summary>
+    public void SimulateBusError()
+    {
+        if ((_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEN) == 0)
+            return;
+        EndTransfers();
+        UpdateStatus(STATUS_BUS_ERROR);
     }
 
     /// <summary>
@@ -400,7 +544,7 @@ public class TwiPeripheral
     /// </summary>
     public bool SimulateIncomingAddress (byte address, bool isWrite)
     {
-        if (_statusPending)
+        if (IsClockStretched)
             return false;
         if (_slaveRole != SlaveRole.None)
         {
@@ -408,33 +552,35 @@ public class TwiPeripheral
             return false;
         }
 
+        _slaveRole = MatchAddress (address, isWrite);
+        if (_slaveRole == SlaveRole.None)
+            return false;
+
+        UpdateStatus (_slaveRole == SlaveRole.GeneralCallReceiver ? STATUS_SLAVE_GCALL_ACK
+                    : _slaveRole == SlaveRole.Receiver            ? STATUS_SLAVE_SLAW_ACK
+                                                                  : STATUS_SLAVE_SLAR_ACK);
+        return true;
+    }
+
+    // The role an address gives this device, or None when it does not acknowledge it
+    private SlaveRole MatchAddress (byte address, bool isWrite)
+    {
         // "By writing the TWEA bit to zero, the device can be virtually disconnected from the 2-wire Serial
         // Bus temporarily" (datasheet, TWCR): without TWEA, as without TWEN, no address is acknowledged.
         const int listening = TWCR_TWEN | TWCR_TWEA;
         if ((_cpu.Mmio.Data[_config.TWCR] & listening) != listening)
-            return false;
+            return SlaveRole.None;
 
         var ownAddress = (_cpu.Mmio.Data[_config.TWAR] & TWAR_TWA_MASK) >> 1;
-        var generalCallEnabled = (_cpu.Mmio.Data[_config.TWAR] & TWAR_TWGCE) != 0;
         var mask = (_cpu.Mmio.Data[_config.TWAMR] & TWAR_TWA_MASK) >> 1;
 
-        // A general call is a write: address 0 with the read bit is the START byte, which no device answers
-        var isGeneralCall = address == 0 && isWrite && generalCallEnabled;
-        // TWAR resets to 0 in this model, where 0 stands for "no address" (on the chip every address bit
-        // resets to one). A device that never set an address must not answer address 0, the general call
-        // it did not enable.
-        var addressMatch = ownAddress != 0 && ((address ^ ownAddress) & ~mask) == 0;
-
-        if (!isGeneralCall && !addressMatch)
-            return false;
-
-        _slaveRole = isGeneralCall ? SlaveRole.GeneralCallReceiver
-                   : isWrite      ? SlaveRole.Receiver
-                                  : SlaveRole.Transmitter;
-        UpdateStatus (isGeneralCall ? STATUS_SLAVE_GCALL_ACK
-                    : isWrite      ? STATUS_SLAVE_SLAW_ACK
-                                   : STATUS_SLAVE_SLAR_ACK);
-        return true;
+        // "the address '0000 000' is reserved for a general call": a write answered only with TWGCE set.
+        // Address 0 with the read bit is the START byte, which no device answers.
+        if (address == 0)
+            return isWrite && (_cpu.Mmio.Data[_config.TWAR] & TWAR_TWGCE) != 0 ? SlaveRole.GeneralCallReceiver : SlaveRole.None;
+        if (((address ^ ownAddress) & ~mask) != 0)
+            return SlaveRole.None;
+        return isWrite ? SlaveRole.Receiver : SlaveRole.Transmitter;
     }
 
     /// <summary>
@@ -446,7 +592,7 @@ public class TwiPeripheral
     /// a receiver or still holds SCL (<see cref="IsClockStretched"/>), in which cases nothing changes.</returns>
     public bool SimulateIncomingData (byte data)
     {
-        if (_statusPending || _slaveRole is not (SlaveRole.Receiver or SlaveRole.GeneralCallReceiver))
+        if (IsClockStretched || _slaveRole is not (SlaveRole.Receiver or SlaveRole.GeneralCallReceiver))
             return false;
 
         _cpu.Mmio.Data[_config.TWDR] = data;
@@ -469,7 +615,7 @@ public class TwiPeripheral
     /// </summary>
     public void SimulateIncomingStop ()
     {
-        if (_statusPending)
+        if (IsClockStretched)
             return;
 
         var wasReceiver = _slaveRole is SlaveRole.Receiver or SlaveRole.GeneralCallReceiver;
@@ -495,7 +641,7 @@ public class TwiPeripheral
     /// </summary>
     public void SimulateIncomingAck (bool ack)
     {
-        if (_statusPending || _slaveRole != SlaveRole.Transmitter)
+        if (IsClockStretched || _slaveRole != SlaveRole.Transmitter)
             return;
 
         // TWEA as the firmware left it when it released this byte: clear announces the last byte
@@ -512,10 +658,10 @@ public class TwiPeripheral
 
     private void UpdateStatus(int value)
     {
-        // The idle status is not an event the firmware has to answer: on the chip a STOP does not set TWINT
-        _statusPending = value != STATUS_TWI_IDLE;
         _cpu.Mmio.Data[_config.TWSR] = (byte)((_cpu.Mmio.Data[_config.TWSR] & ~TWSR_TWS_MASK) | value);
-        _cpu.SetInterruptFlag(_twi);
+        // 0xF8 is "No relevant state information available; TWINT = 0" (Miscellaneous States)
+        if (value != STATUS_TWI_IDLE)
+            _cpu.SetInterruptFlag(_twi);
     }
 }
 

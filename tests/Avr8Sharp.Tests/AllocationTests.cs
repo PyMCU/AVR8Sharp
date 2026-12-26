@@ -396,7 +396,7 @@ public class Allocations : AvrTestBase
 
 		Cpu.WriteData (TWDR, 0x44);
 		Cpu.WriteData (TWCR, TWINT | TWEN); // SLA+W for address 0x22
-		Cpu.WriteData (TWDR, 0x56);
+		Cpu.Mmio.Data[TWDR] = 0x56; // straight into the register: TWINT is low, a firmware write would collide
 		Cpu.WriteData (TWCR, TWINT | TWEN); // data byte
 		Run (1);
 

@@ -67,7 +67,8 @@ public class Twi : AvrTestBase
         {
             Assert.That(Cpu.Pc, Is.EqualTo(0x30)); // 2-wire Serial Interface Vector
             Assert.That(Cpu.Cycles, Is.EqualTo(4)); // 4 cycles from DoInterrupt (interrupt response, excludes the interrupted instruction)
-            Assert.That(Cpu.ReadData(TWCR) & TWINT, Is.EqualTo(0));
+            // "this flag is not automatically cleared by hardware when executing the interrupt routine"
+            Assert.That(Cpu.ReadData(TWCR) & TWINT, Is.EqualTo(TWINT));
         });
     }
 
@@ -253,8 +254,8 @@ public class Twi : AvrTestBase
         sbr r16, TWSTO
         sts TWCR, r16
 
-        ; Wait for TWINT Flag set. This indicates that the STOP condition has been sent
-        call wait_for_twint
+        ; TWINT is not set after a STOP: wait for TWSTO to clear, which shows the STOP has been sent
+        call wait_for_twsto
 
         ; Check value of TWI Status Register. The masked value should be 0xf8 once done
         lds r16, TWSR
@@ -273,6 +274,13 @@ public class Twi : AvrTestBase
         lds r16, TWCR
         andi r16, TWINT
         breq wait_for_twint
+        ret
+
+        ; Busy-waits for the TWSTO flag to clear
+        wait_for_twsto:
+        lds r16, TWCR
+        andi r16, TWSTO
+        brne wait_for_twsto
         ret
 
         ; In case of an error, toggle a breakpoint
@@ -429,8 +437,8 @@ public class Twi : AvrTestBase
         sbr r16, TWSTO
         sts TWCR, r16
 
-        ; Wait for TWINT Flag set. This indicates that the STOP condition has been sent
-        call wait_for_twint
+        ; TWINT is not set after a STOP: wait for TWSTO to clear, which shows the STOP has been sent
+        call wait_for_twsto
 
         ; Check value of TWI Status Register. The masked value should be 0xf8 once done
         lds r16, TWSR
@@ -449,6 +457,13 @@ public class Twi : AvrTestBase
         lds r16, TWCR
         andi r16, TWINT
         breq wait_for_twint
+        ret
+
+        ; Busy-waits for the TWSTO flag to clear
+        wait_for_twsto:
+        lds r16, TWCR
+        andi r16, TWSTO
+        brne wait_for_twsto
         ret
 
         ; In case of an error, toggle a breakpoint
@@ -593,7 +608,12 @@ public class Twi : AvrTestBase
             Assert.That(CyclesUntilTwint(TWINT | TWEN), Is.EqualTo(1 + 9 * 160));
             Assert.That(_twi.Status, Is.EqualTo(0x28));
 
-            Assert.That(CyclesUntilTwint(TWINT | TWEN | TWSTO), Is.EqualTo(1 + 160));
+            // TWINT is not set after a STOP: TWSTO clears once it has been sent
+            var start = Cpu.Cycles;
+            Cpu.WriteData(TWCR, TWINT | TWEN | TWSTO);
+            while ((Cpu.ReadData(TWCR) & TWSTO) != 0 && Cpu.Cycles - start < 1_000_000) Run(1);
+            Assert.That(Cpu.Cycles - start, Is.EqualTo(1 + 160));
+            Assert.That(TwintSet, Is.False);
             Assert.That(_twi.Status, Is.EqualTo(0xf8));
         }
 
@@ -1117,7 +1137,7 @@ public class Twi : AvrTestBase
             Cpu.Tick();
 
             Assert.Multiple(() => {
-                Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.EqualTo(0), "TWINT flag is cleared automatically by hardware when ISR executes");
+                Assert.That(Cpu.Mmio.Data[TWCR] & TWINT, Is.EqualTo(TWINT), "TWINT is not cleared by hardware when the vector is taken");
                 Assert.That(Cpu.Pc, Is.EqualTo(INT_TWI), "CPU should jump to TWI interrupt vector because TWIE is 1");
             });
         }
@@ -1279,7 +1299,7 @@ public class Twi : AvrTestBase
         [Test(Description = "Address 0: a device that never set TWAR answers neither the general call nor the START byte")]
         public void AddressZero_NotAcknowledgedWithoutAnAddress()
         {
-            Listen(twar: 0); // what a plain Wire.begin() leaves: TWEN and TWEA set, TWAR untouched
+            Listen(twar: 0xfe); // what a plain Wire.begin() leaves: TWEN and TWEA set, TWAR at its reset value
 
             var generalCall = _twi.SimulateIncomingAddress(0x00, isWrite: true);
             var startByte = _twi.SimulateIncomingAddress(0x00, isWrite: false);
