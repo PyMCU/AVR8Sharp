@@ -202,6 +202,15 @@ public class Attiny84MemoryClockPowerResetTests
         });
     }
 
+    [TestCase((byte)0x30, 6, 14 + 6, 8192)]
+    [TestCase((byte)0x32, 6, 14 + 6, 8192)]
+    [TestCase((byte)0x34, 6, 14 + 6, 8192)]
+    [TestCase((byte)0x36, 1024, 1024, 8192)]
+    [Description("Tables 6-3, 6-5, 6-6 and 6-7: SUT1:0 = 11 is \"Reserved\"; the emulator takes the longest delay of the table for it (a choice, " +
+                 "SelfProgramming.cs, TimeOutBySut)")]
+    public void ReservedSutTakesTheLongestDelay(byte lowFuse, int startUp, int resetCk, int resetWdt) =>
+        StartUpAndResetTimeOutFollowTheClockTables(lowFuse, startUp, resetCk, resetWdt);
+
     [TestCase((byte)0x02, 0)]
     [TestCase((byte)0x04, 0)]
     [TestCase((byte)0x00, 0)]
@@ -353,6 +362,30 @@ public class Attiny84MemoryClockPowerResetTests
         sim.PortB.SetPinValue(2, false);
         sim.RunToBreak();
         Assert.That(dispatched - request, Is.InRange(6UL + 4, 6UL + 4 + 2));
+    }
+
+    [Test(Description = "7.1 Table 7-1: the watchdog interrupt wakes the MCU from ADC Noise Reduction, where 7.1.2's list leaves it out; the table, " +
+                        "with docs/peripherals/power.md (\"What each mode stops\"), is followed")]
+    public void WatchdogInterruptWakesFromAdcNoiseReduction()
+    {
+        var sim = ATtinyX4Simulation.ATtiny84();
+        sim.WithAsm(@"
+            rjmp main
+            .org 0x08
+            rjmp wdt
+        wdt:
+            ldi r21, 1
+            reti
+        main:
+            ldi r16, 0x40
+            out 0x21, r16       ; WDIE
+            ldi r16, 0x28
+            out 0x35, r16       ; SE, ADC noise reduction
+            sei
+            sleep
+            break");
+        sim.RunToBreak();
+        Assert.That(sim.Cpu.Mmio.Data[21], Is.EqualTo(1));
     }
 
     [Test(Description = "7.1.1: \"the Analog Comparator can be powered down by setting the ACD bit in ACSR\": with ACD set a crossing sets no ACI")]
