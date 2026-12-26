@@ -45,6 +45,7 @@ public class TimerFidelity : AvrTestBase
 	const int ICES1 = 1 << 6;
 	const int ICNC1 = 1 << 7;
 	const int COM0A1 = 1 << 7;
+	const int COM0A0 = 1 << 6;
 	const int FOC0A = 1 << 7;
 	const int FOC1A = 1 << 7;
 	const int FOC1B = 1 << 6;
@@ -472,5 +473,58 @@ public class TimerFidelity : AvrTestBase
 			Assert.That (Read16 (OCR1AL), Is.EqualTo (0x0080));
 			Assert.That (Read16 (TCNT1), Is.EqualTo (0xff01));
 		});
+	}
+
+	[Test (Description = "15.6: \"If a system reset occur, the OC0x Register is reset to 0\", and with COM0A set the pin " +
+	                     "shows the OC0A register (Figure 15-4), not PORTD6")]
+	public void Oc0aRegisterStartsAtZero ()
+	{
+		Cpu.WriteData (PORTD, 1 << 6);
+		Cpu.WriteData (DDRD, 1 << 6);
+		Cpu.WriteData (TCCR0A, COM0A1 | COM0A0); // normal mode, set on compare match; no match yet
+		Assert.That (_portD.GetPinState (6), Is.EqualTo (PinState.Low));
+	}
+
+	[Test (Description = "15.5.3: \"The OC0x Registers keep their values even when changing between Waveform Generation " +
+	                     "modes\"; 15.6.1: COM0x1:0 = 0 means \"no action on the OC0x Register\": OC0A set by FOC0A is still " +
+	                     "set when COM0A is enabled again")]
+	public void Oc0aRegisterKeepsItsValueWhileDisconnected ()
+	{
+		Cpu.WriteData (DDRD, 1 << 6);
+		Cpu.WriteData (TCCR0A, COM0A1 | COM0A0);
+		Cpu.WriteData (TCCR0B, FOC0A); // OC0A = 1
+		Assert.That (_portD.GetPinState (6), Is.EqualTo (PinState.High));
+
+		Cpu.WriteData (TCCR0A, 0);      // the pin goes back to PORTD6 = 0
+		Assert.That (_portD.GetPinState (6), Is.EqualTo (PinState.Low));
+
+		Cpu.WriteData (TCCR0A, COM0A1); // clear on compare match, no match yet: the pin shows OC0A = 1
+		Assert.That (_portD.GetPinState (6), Is.EqualTo (PinState.High));
+	}
+
+	[Test (Description = "15.6.1: COM0x1:0 = 0 \"tells the Waveform Generator that no action on the OC0x Register is to be " +
+	                     "performed on the next compare match\", and FOC0A acts by \"the value present in the COM0A1:0 bits\": " +
+	                     "neither a match nor a force with COM0A = 0 moves OC0A")]
+	public void Com0LeavesTheOc0aRegisterAlone ()
+	{
+		Cpu.WriteData (DDRD, 1 << 6);
+		Cpu.WriteData (OCR0A, 5);
+		Cpu.WriteData (TCCR0B, FOC0A | CS00);  // a force, then matches, with COM0A = 0
+		RunTo (300);
+		Assert.That (Cpu.Mmio.Data[TIFR0] & OCF0A, Is.EqualTo (OCF0A), "the match came");
+		Cpu.WriteData (PORTD, 1 << 6);
+		Cpu.WriteData (TCCR0B, 0);
+		Cpu.WriteData (TCCR0A, COM0A1);        // the pin shows OC0A, still 0
+		Assert.That (_portD.GetPinState (6), Is.EqualTo (PinState.Low));
+	}
+
+	[Test (Description = "With COM0A set and DDRD6 an input, matches still move OC0A: \"The design of the Output Compare " +
+	                     "pin logic allows initialization of the OC0x state before the output is enabled\"")]
+	public void Oc0aRegisterMovesWhileThePinIsAnInput ()
+	{
+		Cpu.WriteData (TCCR0A, COM0A1 | COM0A0);
+		Cpu.WriteData (TCCR0B, FOC0A);          // OC0A = 1, the pin an input
+		Cpu.WriteData (DDRD, 1 << 6);
+		Assert.That (_portD.GetPinState (6), Is.EqualTo (PinState.High));
 	}
 }

@@ -72,3 +72,43 @@ public class ATtinyX4TimerTests
         Assert.That(Read16(tiny, ICR1L), Is.EqualTo(999), "mode 12");
     }
 }
+
+/// <summary>
+/// The OCnx register of the ATtinies' Timer/Counter0 and of the ATtiny84's Timer/Counter1: "If a system reset occur, the
+/// OC0x Register is reset to 0", "The OC0x Registers keep their values even when changing between Waveform Generation
+/// modes", and COM0x = 0 means "no action on the OC0x Register" (ATtiny85 11.5.3, 11.6; ATtiny13A and ATtiny84 the same).
+/// </summary>
+[TestFixture]
+public class ATtinyOcRegisterTests
+{
+    const ushort DDRA = 0x3A, PORTA = 0x3B, DDRB = 0x37, PORTB = 0x38;
+
+    private static void Check(AVR8Sharp.Core.Cpu cpu, GpioPort port, byte pin, ushort ddr, ushort portReg,
+        ushort tccra, byte comSet, byte comClear, ushort focRegister, byte foc)
+    {
+        cpu.WriteData(portReg, (byte)(1 << pin));
+        cpu.WriteData(ddr, (byte)(1 << pin));
+        cpu.WriteData(tccra, comSet);                         // set on match, no match yet
+        Assert.That(port.GetPinState(pin), Is.EqualTo(PinState.Low), "OC = 0 after the reset, whatever PORT says");
+
+        cpu.WriteData(focRegister, foc);                      // OC = 1
+        Assert.That(port.GetPinState(pin), Is.EqualTo(PinState.High));
+        cpu.WriteData(portReg, 0);
+        cpu.WriteData(tccra, 0);                              // the port's pin again
+        Assert.That(port.GetPinState(pin), Is.EqualTo(PinState.Low));
+        cpu.WriteData(tccra, comClear);                       // clear on match, no match yet
+        Assert.That(port.GetPinState(pin), Is.EqualTo(PinState.High), "OC kept its value while COM was 0");
+    }
+
+    [Test(Description = "ATtiny84 Timer/Counter0, OC0A on PB2")]
+    public void ATtiny84Timer0() { var t = ATtinyX4Simulation.ATtiny84(); Check(t.Cpu, t.PortB, 2, DDRB, PORTB, 0x50, 0xC0, 0x80, 0x53, 0x80); }
+
+    [Test(Description = "ATtiny84 Timer/Counter1, OC1A on PA6 (12.6.3, 12.7: \"The OC1x Register keeps its value\")")]
+    public void ATtiny84Timer1() { var t = ATtinyX4Simulation.ATtiny84(); Check(t.Cpu, t.PortA, 6, DDRA, PORTA, 0x4F, 0xC0, 0x80, 0x42, 0x80); }
+
+    [Test(Description = "ATtiny85 Timer/Counter0, OC0A on PB0")]
+    public void ATtiny85Timer0() { var t = new ATtiny85Simulation(); Check(t.Cpu, t.PortB, 0, DDRB, PORTB, 0x4A, 0xC0, 0x80, 0x53, 0x80); }
+
+    [Test(Description = "ATtiny13A Timer/Counter0, OC0A on PB0")]
+    public void ATtiny13Timer0() { var t = new ATtiny13Simulation(); Check(t.Cpu, t.PortB, 0, DDRB, PORTB, 0x4F, 0xC0, 0x80, 0x53, 0x80); }
+}

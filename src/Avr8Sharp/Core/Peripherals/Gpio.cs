@@ -599,13 +599,18 @@ public class GpioPort
 				// Like any other OCnx override: the register starts from the PORT bit
 				_modulatorOc = (byte)((_modulatorOc & ~input) | ((_cpu.Mmio.Data[_portConfig.PORT] & bitMask) != 0 ? input : 0));
 				break;
+			// A level or an action comes only from a connected output (COMnx not 0): it connects the input too, with the
+			// timer's OCnx register as it stands
 			case PinOverrideMode.Set:
+				_modulatorEnabled |= (byte)input;
 				_modulatorOc |= (byte)input;
 				break;
 			case PinOverrideMode.Clear:
+				_modulatorEnabled |= (byte)input;
 				_modulatorOc &= (byte)~input;
 				break;
 			case PinOverrideMode.Toggle:
+				_modulatorEnabled |= (byte)input;
 				_modulatorOc ^= (byte)input;
 				break;
 		}

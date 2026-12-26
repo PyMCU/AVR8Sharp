@@ -673,7 +673,7 @@ public class Timer : AvrTestBase
                     Assert.Multiple(() =>
                     {
                         Assert.That(pin, Is.EqualTo(6));
-                        Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+                        Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
                     });
                 }
 			};
@@ -746,7 +746,7 @@ public class Timer : AvrTestBase
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(6));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
 					});
 				}
 			};
@@ -811,7 +811,7 @@ public class Timer : AvrTestBase
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(6));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
 					});
 				}
 			};
@@ -907,7 +907,7 @@ public class Timer : AvrTestBase
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(6));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
 					});
 				}
 			};
@@ -984,7 +984,7 @@ public class Timer : AvrTestBase
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(6));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear));
 					});
 				}
 			};
@@ -1073,7 +1073,7 @@ public class Timer : AvrTestBase
 	            Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(0x11));
 	            
                 Assert.That(calls[0].Key, Is.EqualTo(6));
-                Assert.That(calls[0].Value, Is.EqualTo(PinOverrideMode.Enable));
+                Assert.That(calls[0].Value, Is.EqualTo(PinOverrideMode.Clear));
 
                 // Verify that Compare Match has occured and set the OC0A pin (PD6 on ATmega328p)
                 Assert.That(calls[1].Key, Is.EqualTo(6));
@@ -1446,7 +1446,7 @@ public class Timer : AvrTestBase
 					Assert.Multiple(() =>
 					{
 						Assert.That(pin, Is.EqualTo(3));
-						Assert.That(mode, Is.EqualTo(PinOverrideMode.Enable).Or.EqualTo(PinOverrideMode.Toggle));
+						Assert.That(mode, Is.EqualTo(PinOverrideMode.Clear).Or.EqualTo(PinOverrideMode.Toggle));
 					});
 				}
 			};

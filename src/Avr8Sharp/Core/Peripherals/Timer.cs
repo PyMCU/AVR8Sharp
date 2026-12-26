@@ -1033,6 +1033,7 @@ public class TimerPeripheral
         _wakeWindowEnd = 0;
         _prescalerHeld = false;
         _highByteTemp = 0;
+        _oc = 0;
         _compA = 0;
         _compB = 0;
         _compC = 0;
@@ -2188,8 +2189,25 @@ public class TimerPeripheral
 
     private void UpdateCompC(PinOverrideMode mode) => OverrideCompPin(_config.ComparatorPortC, _config.ComparatorPinC, mode, 'C');
 
+    // The OCnx registers, bit 0 for A, 1 for B, 2 for C: "When referring to the OCnx state, the reference is for the
+    // internal OCnx Register, not the OCnx pin. If a system reset occur, the OCnx Register is reset to 0" (Compare Match
+    // Output Unit). Every compare match, force and BOTTOM or TOP rule of a channel whose COMnx is not 0 moves it; "setting
+    // the COMnx1:0 = 0 tells the Waveform Generator that no action on the OCnx Register is to be performed", so it keeps
+    // its value while the pin is the port's, and "the OCnx Registers keep their values even when changing between
+    // Waveform Generation modes". The pin shows it from the moment COMnx is not 0 (Figure 15-4)
+    private byte _oc;
+
     private void OverrideCompPin(ushort portAddress, byte pin, PinOverrideMode mode, char channel)
     {
+        var bit = (byte)(1 << (channel - 'A'));
+        switch (mode)
+        {
+            case PinOverrideMode.Set: _oc |= bit; break;
+            case PinOverrideMode.Clear: _oc &= (byte)~bit; break;
+            case PinOverrideMode.Toggle: _oc ^= bit; break;
+        }
+        // Connecting the pin connects it to the register as it stands, not to the PORT bit
+        if (mode == PinOverrideMode.Enable) mode = (_oc & bit) != 0 ? PinOverrideMode.Set : PinOverrideMode.Clear;
         if (!_cpu.GpioByPort.TryGetValue(portAddress, out var port)) return;
         // Tells the port's own TimerOverridePin, also through a host's wrapper, which modulator input this is
         port.ModulatorChannel = _config.ModulatorChannel == channel ? channel : '\0';

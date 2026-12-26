@@ -135,6 +135,30 @@ public class OutputCompareModulator
 		});
 	}
 
+	[Test (Description = "Figure 19-2 takes the modulator inputs from the OC1C and OC0A registers, which \"If a system reset " +
+	                     "occur\" are 0 and keep their values while COMnx is 0: not from PORTB7")]
+	public void ModulatorInputsAreTheOcRegisters ()
+	{
+		const ushort TCCR1C = 0x82;
+		const byte FOC0A = 1 << 7, FOC1C = 1 << 5, COM0A1 = 1 << 7, COM1C0 = 1 << 2;
+		var mega = new Mega ();
+		mega.Cpu.WriteData (DDRB, 0x80);
+		mega.Cpu.WriteData (PORTB, 0x80);                                   // OR
+		mega.Cpu.WriteData (TCCR0A, COM0A1 | COM0A0);                       // normal mode, set on match
+		mega.Cpu.WriteData (TCCR1A, COM1C1 | COM1C0);
+		Assert.That (mega.Pb7, Is.False, "OC0A = OC1C = 0 after the reset");
+
+		mega.Cpu.WriteData (TCCR1C, FOC1C);
+		Assert.That (mega.Pb7, Is.True, "OC1C = 1, OR");
+		mega.Cpu.WriteData (TCCR0B, FOC0A);
+		mega.Cpu.WriteData (PORTB, 0);                                      // AND of OC0A = 1 and OC1C = 1
+		Assert.That (mega.Pb7, Is.True);
+
+		mega.Cpu.WriteData (TCCR0A, 0);                                     // OC1C alone
+		mega.Cpu.WriteData (TCCR0A, COM0A1);                                // OC0A is still 1
+		Assert.That (mega.Pb7, Is.True, "OC0A kept its value while COM0A was 0");
+	}
+
 	[Test (Description = "PORTB7 switches the modulation between AND and OR while both timers run")]
 	public void Portb7SelectsTheModulationAtOnce ()
 	{
