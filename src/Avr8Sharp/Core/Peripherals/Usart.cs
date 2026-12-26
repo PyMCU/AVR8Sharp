@@ -534,6 +534,12 @@ public class UsartPeripheral
                 StopRxdFrame();
                 ClockSourceChanged();
                 ReloadTransmitter();
+                // "the receiver error status flags (FE, DOR, and PE) are not in use and is always read as zero" in master
+                // SPI mode (Transmitter and Receiver Flags and Interrupts): they show what the mode says from the write on.
+                // Leaving the mode, those of a frame still unread read again: a choice, as the sentence speaks of the mode
+                // and the FIFO keeps them with the frame (Receiving Frames with 9 Data Bits). Synchronous mode has no such
+                // sentence and keeps them.
+                UpdateRxStatus();
             }
             OnConfigurationChange?.Invoke();
             return true;
