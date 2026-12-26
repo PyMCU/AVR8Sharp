@@ -87,8 +87,11 @@ writes to PORTx or DDRx is read from PINx one clock after the next instruction s
 `nop` between them the new one. `SBI`, `CBI`, `ST`, `STD` and `STS` write in their second
 cycle ("The internal data SRAM access is performed in two clkCPU cycles"), and read back the
 same way from there. A level from outside reads from the next cycle, and the pin
-change flag rises three clocks after the pin moves. What a host observes is the pin itself:
-`GetPinState`, the listeners and `Data[PINx]` change at once.
+change flag rises three clocks after the pin moves. A pin that another register moves (TXEN
+taking TXD, a COM bit connecting OCnx, the SPI or the TWI taking its pins) reads back the same
+way, from the second cycle after the write. What a host observes is the pin itself:
+`GetPinState`, the listeners and `Data[PINx]` change at once, and a listener reads the cycle
+after the write in `Cpu.EventCycle`.
 
 ### Input listeners
 

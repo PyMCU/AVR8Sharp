@@ -923,6 +923,27 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   `GpioPort.SetPinValue` with cycles inside one instruction, or two pins dated on one cycle,
   reached the pins a cycle apart, and a level dated before one already queued waited behind
   it. Each is now applied on its own cycle, in the order of the cycles.
+- **What a write started was counted from the start of the write's cycle.** "A write lands at
+  the end of its cycle" is the reading for half clocks, and the timers and the TWI followed
+  it; the SPI, the USART, the watchdog, the EEPROM, the comparator, the prescaler resets, the
+  PLL lock, PRR and OSCCAL counted from the cycle before. All count from the landing now. For
+  the SPI a chip has been measured: at fosc/2 a master that writes SPDR every 16 cycles loses
+  every byte after the first, and one that writes every 17 sends them all (J. Levine, 2015,
+  oscilloscope captures on an ATmega328P); with the old origin 16 cycles were enough.
+- **`Cpu.EventCycle` dated an edge made by an instruction's write one cycle early**, against
+  the same edge made by a clock event: it is the cycle after the write in the hooks and
+  listeners of an instruction's write. The port and the USI no longer look at the opcode at
+  the program counter to tell an instruction's write from the host's, which they got wrong
+  for a host write just before an instruction that writes a register.
+- **A pin moved by a peripheral's register read back in PINx one cycle early** (TXEN, the SPI,
+  TWEN, a COM bit, the USI's wire mode, SRE, AS2): it reads back from the second cycle after
+  the write, as a PORTx write does (Figure 14-4).
+- **A dated pin level that was due could be overtaken** by a level set without a date, or by
+  `ReleasePin`, when the host acted before the clock event that serves it; and a level dated
+  in the past waited behind later ones instead of taking effect at once.
+- **Two tests of the USI's start condition in sleep checked nothing.** Their precondition did
+  not hold and was an assumption, which the test runner reports as inconclusive and leaves
+  out of its summary. Every assumption in the tests is an assertion now.
 - **Clock events due during an interrupt entry ran after the routine's first instruction.** They
   run when the entry is over, so that instruction, and a host reading the registers, see them.
 - **A read of TCNTn by the host on the cycle of a TCCRnB write moved the first count.** A read

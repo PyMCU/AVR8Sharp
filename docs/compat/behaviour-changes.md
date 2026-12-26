@@ -15,6 +15,25 @@ and the other API changes are in `CHANGELOG.md`.
   write. That is every write to the megas' registers above 0x5F (the USART, the TWI, the
   16-bit timers, Timer2, the ADC), which only these instructions reach. `OUT` is where it was;
   `SBI` and `CBI` already wrote in their second cycle for PINx, and now do for every register.
+- **What a register write starts counts from the end of the write's cycle**, one cycle later
+  than before for a write by an instruction. An SPI master's edges and SPIF after an SPDR
+  write (at fosc/2 SPIF reads set 17 cycles after the `OUT`, and a second write 16 cycles
+  after the first is a write collision, as on the chip); txclk after a UBRRnL write and the
+  frame after a UDRn write (a write in the cycle of a tick goes with the next tick); the
+  watchdog's time-out after a WDTCSR write or a `WDR`; the EEPROM's programming time; the
+  ADC's prescaler after ADEN and a conversion started by entering sleep; the comparator's
+  output after its inputs are switched; the first prescaled count after PSRSYNC, PSR10, PSR1
+  or the release of TSM; PLOCK after PLLE; a clock stopped or started by PRR; OSCCAL.
+- **`Cpu.EventCycle` in a listener called from an instruction's write is the cycle after the
+  write.** It was the cycle of the write, one less than the date of the same edge made by a
+  clock event. A host that forwards edges between chips needs no change; one that compared
+  the date with `Cpu.Cycles` inside the listener finds it one ahead.
+- **A pin moved by another register than PORTx, DDRx or PINx reads back in PINx one cycle
+  later**, from the second cycle after the write, like a PORTx write: TXD taken by TXEN, MISO
+  by the SPI, SDA and SCL by TWEN, OCnx by a COM bit, DO by the USI, the bus pins by SRE.
+- **A register written by the host just before an instruction that itself writes a register**
+  reads back from the next cycle. It was taken for that instruction's write and read back one
+  cycle later.
 - **A clock event due on the second cycle of a load or store comes before its access.** `LDS`
   on a flag reads it set on the cycle it is set, as `IN` does, where it read it one loop
   iteration later at one alignment in every period. A host's own clock event may therefore run

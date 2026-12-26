@@ -82,7 +82,11 @@ at odds with itself, the emulator follows the rules below, so that the same ques
 gets the same answer.
 
 - **Half clock cycles** are rounded one way: a write lands at the end of its cycle, and a read
-  samples at the end of its cycle.
+  samples at the end of its cycle. Whatever a register write starts counts from that landing:
+  a time-out, a prescaler it resets, a transfer and its clock edges, the pin it moves (which
+  PINx shows one cycle later still). A counter that a write loads or clears holds the written
+  value through the cycle after the write, as TCNTn does on a chip; so do the prescalers that
+  PSRSYNC, PSR10 and PSR1 clear. "The model of time" below has the whole of it.
 - **A register's own description wins over a summary table or a figure** of the same
   datasheet. So SPH of the megas keeps the bits its description shows, an SPI slave whose SS
   is high has MISO tri-stated (the SPI chapter) though the port's override table has no SS
@@ -115,7 +119,9 @@ gets the same answer.
   of the ATmega328P detect edges without the I/O clock (the datasheets up to 2015 said
   otherwise, which Atmel's support called a datasheet bug); a peripheral stopped by PRR takes
   no register write; in mode 9 a counter written to BOTTOM counts up and the write loads a
-  double-buffered OCR1A (an ATmega328P read 1, 3, 5, 3).
+  double-buffered OCR1A (an ATmega328P read 1, 3, 5, 3); an SPI master at fosc/2 loses bytes
+  when SPDR is written every 16 cycles and sends them all at every 17 (oscilloscope captures
+  on an ATmega328P), which is a transfer that starts where the write lands.
 - **ICRn is written only in the modes where it is TOP**, as the datasheet says, though
   tutorials that write it before selecting the mode are common and no measurement was found
   either way.
@@ -134,6 +140,40 @@ gets the same answer.
   request of a Timer/Counter1 flag of the ATtiny85 goes at once when a one is written to the
   flag, while the flag reads back cleared only after the synchronisation, since the text
   gives the request no timing: for those cycles TIFR reads a flag that requests nothing.
+
+## The model of time
+
+The emulator counts CPU clock cycles, and everything that happens is on one of three places
+in a cycle. Knowing them is what a host needs to date an edge, and what a test needs to
+predict the cycle of a flag.
+
+- **An access is in one cycle.** `IN`, `OUT`, `SBIC` and `SBIS` read or write in their only
+  cycle. `LD`, `LDD`, `LDS`, `ST`, `STD` and `STS` take two and make their access in the
+  second ("The internal data SRAM access is performed in two clkCPU cycles"); `SBI` and `CBI`
+  read in their first and write in their second.
+- **A read samples at the end of its cycle, and a write lands at the end of its cycle.** What
+  a write in cycle C does is in place from the start of cycle C + 1.
+- **A clock event is at the start of its cycle.** A timer clock, a baud rate tick, the end of
+  a transfer, a pin level a host has dated: each has a cycle T, and is served before any
+  access made in cycle T. So a read in cycle T sees what the event did, and a write in
+  cycle T comes after it. Events are served between instructions, and inside a load or a
+  store before its access.
+
+Three things follow.
+
+- A write in cycle C and a clock event on C + 1 are the same instant, and the write is first.
+  A flag that a firmware clears in cycle C while its event is due on C + 1 ends up set.
+- `Cpu.EventCycle` is the cycle from whose start what is happening is in effect: the event's
+  cycle in a clock event, C + 1 in the hooks and listeners of an instruction's write in
+  cycle C, and `Cpu.Cycles` when the host acts between two instructions. A pin edge has the
+  same date whether a timer made it or an `OUT` did.
+- What a write starts is counted from C + 1: after `OUT SPDR` in cycle C at fosc/2 the
+  transfer ends, and SPIF reads set, in cycle C + 17.
+
+A host's own write to a register, between two instructions, lands at once. The timers, the
+clock prescaler and the timed sequences (WDCE, CLKPCE, EEMPE and the like) are the exception
+that hosts and tests rely on: they take a host's write as one made by the instruction about
+to run, and count from the end of that instruction's cycle.
 
 ## Accuracy fixes vs. avr8js
 

@@ -75,7 +75,9 @@ instructions, and before the register access of a load or store), and a chip tha
 would get all the edges of a slice at once, at the start of its own. So the host dates each
 edge and hands it over with its date:
 
-- `Cpu.EventCycle`, read in a listener, is the cycle the edge happened on.
+- `Cpu.EventCycle`, read in a listener, is the cycle from whose start the edge is on the pin:
+  the cycle of the clock event that made it (a bit of the USART, a timer's compare match), or
+  the cycle after the one in which an instruction wrote the register that moved the pin.
 - `SetPinValue(pin, value, atCycle)` makes the pin take the value on that cycle of the
   receiving chip. The dated levels of a port are applied in the order of their cycles,
   whatever the order of the calls, so several chips can drive pins of one port, each handing
