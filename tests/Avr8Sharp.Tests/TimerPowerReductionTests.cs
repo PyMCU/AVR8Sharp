@@ -88,6 +88,20 @@ public class TimerPowerReduction : AvrTestBase
 		Assert.That (Cpu.Mmio.Data[TIFR1] & 0x02, Is.EqualTo (0x02), "OCF1A on the old OCR1A");
 	}
 
+	[Test (Description = "With PRTIM1 set TEMP is frozen too: a TCNT1H write and a TCNT1L read leave it, so the 16-bit write " +
+	                     "begun before the freeze ends with its own high byte")]
+	public void TempOfAFrozenTimerKeepsItsValue ()
+	{
+		Cpu.WriteData (TCNT1H, 0x12);
+		Cpu.WriteData (PRR, PRTIM1);
+		Cpu.WriteData (TCNT1H, 0x55);
+		Cpu.ReadData (TCNT1);
+		Cpu.WriteData (PRR, 0);
+		Cpu.WriteData (TCNT1, 0x34);
+		var low = Cpu.ReadData (TCNT1);
+		Assert.That ((Cpu.ReadData (TCNT1H) << 8) | low, Is.EqualTo (0x1234));
+	}
+
 	[Test (Description = "With PRTIM0 set, writing ones to TIFR0 clears no flag")]
 	public void FlagsOfAFrozenTimerAreNotCleared ()
 	{

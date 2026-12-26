@@ -13,6 +13,18 @@ public class ATtinyX4TimerTests
     const int TCCR1C = 0x42;
     const int FOC1A = 1 << 7;
     const int FOC1B = 1 << 6;
+    const int TCNT1L = 0x4C;
+    const int TCNT1H = 0x4D;
+    const int OCR1AL = 0x4A;
+    const int OCR1AH = 0x4B;
+    const int ICR1L = 0x44;
+    const int ICR1H = 0x45;
+
+    private static int Read16(ATtinyX4Simulation tiny, int low)
+    {
+        var l = tiny.Cpu.ReadData((ushort)low);
+        return (tiny.Cpu.ReadData((ushort)(low + 1)) << 8) | l;
+    }
 
     [Test(Description = "ATtiny84 12.11.3 TCCR1C: \"The FOC1A/FOC1B bits are always read as zero.\"")]
     public void Foc1BitsReadAsZero()
@@ -20,5 +32,25 @@ public class ATtinyX4TimerTests
         var tiny = ATtinyX4Simulation.ATtiny84();
         tiny.Cpu.WriteData(TCCR1C, FOC1A | FOC1B);
         Assert.That(tiny.Cpu.ReadData(TCCR1C), Is.Zero);
+    }
+
+    [Test(Description = "ATtiny84 12.10: \"The same temporary register is shared between all 16-bit registers within each " +
+                        "16-bit timer ... When the low byte of a 16-bit register is read by the CPU, the high byte of the " +
+                        "16-bit register is copied into the temporary register\"; OCR1x \"does not involve using the " +
+                        "temporary register\" when read, and ICR1H reads TEMP")]
+    public void SharedTempRegister()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        tiny.Cpu.WriteData(TCNT1H, 0x12);
+        tiny.Cpu.ReadData(TCNT1L);             // TCNT1 = 0x0000: TEMP = 0x00
+        tiny.Cpu.WriteData(TCNT1L, 0x34);
+        tiny.Cpu.WriteData(OCR1AH, 0x56);      // TEMP only
+        tiny.Cpu.WriteData(ICR1H, 0x78);       // TEMP only
+        Assert.Multiple(() =>
+        {
+            Assert.That(Read16(tiny, TCNT1L), Is.EqualTo(0x0034));
+            Assert.That(Read16(tiny, OCR1AL), Is.Zero);
+            Assert.That(Read16(tiny, ICR1L), Is.Zero);
+        });
     }
 }

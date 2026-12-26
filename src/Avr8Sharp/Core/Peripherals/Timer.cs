@@ -696,30 +696,36 @@ public class TimerPeripheral
         {
             cpu.Mmio.RegisterWrite(config.ICR, WriteIcr);
 
-            Func<byte, byte, ushort, byte, bool> updateTempRegister = (value, _, _, _) =>
+            // "Each 16-bit timer has a single 8-bit register for temporary storing of the high byte of the 16-bit
+            // access. The same temporary register is shared between all 16-bit registers within each 16-bit timer"
+            // (Accessing 16-bit Registers). A high byte write goes to TEMP and nowhere else; the low byte write
+            // stores both. The data memory of each high byte keeps the register's own high byte
+            Func<byte, byte, ushort, byte, bool> writeTemp = (value, _, _, _) =>
             {
-                if (Frozen) return true;
-                _highByteTemp = value;
-                return false;
-            };
-            Func<byte, byte, ushort, byte, bool> updateOCRHighRegister = (value, old, addr, _) =>
-            {
-                if (Frozen) return true;
-                _highByteTemp = (byte)(value & (OcrMask >> 8));
-                _cpu.Mmio.Data[addr] = _highByteTemp;
+                if (!Frozen) _highByteTemp = value;
                 return true;
             };
+            // "When the CPU does an access to the TCNTnH I/O location, the CPU accesses the high byte temporary
+            // register (TEMP)", and "When the CPU reads the ICRnH I/O location it will access the TEMP Register"
+            Func<ushort, byte> readTemp = _ => _highByteTemp;
 
-            cpu.Mmio.RegisterWrite((ushort)(config.TCNT + 1), updateTempRegister);
-            cpu.Mmio.RegisterWrite((ushort)(config.OCRA + 1), updateOCRHighRegister);
-            cpu.Mmio.RegisterWrite((ushort)(config.OCRB + 1), updateOCRHighRegister);
+            cpu.Mmio.RegisterWrite((ushort)(config.TCNT + 1), writeTemp);
+            cpu.Mmio.RegisterRead((ushort)(config.TCNT + 1), readTemp);
+            cpu.Mmio.RegisterWrite((ushort)(config.OCRA + 1), writeTemp);
+            cpu.Mmio.RegisterWrite((ushort)(config.OCRB + 1), writeTemp);
             if (_hasOcrC)
             {
-                cpu.Mmio.RegisterWrite((ushort)(config.OCRC + 1), updateOCRHighRegister);
+                cpu.Mmio.RegisterWrite((ushort)(config.OCRC + 1), writeTemp);
             }
 
-            // Only OCRnx is masked to the fixed TOP: ICRnH is a plain write to TEMP
-            cpu.Mmio.RegisterWrite((ushort)(config.ICR + 1), updateTempRegister);
+            cpu.Mmio.RegisterWrite((ushort)(config.ICR + 1), writeTemp);
+            cpu.Mmio.RegisterRead((ushort)(config.ICR + 1), readTemp);
+            // "When the low byte is read the high byte is copied into the high byte temporary register (TEMP)"
+            cpu.Mmio.RegisterRead(config.ICR, addr =>
+            {
+                if (!Frozen) _highByteTemp = _cpu.Mmio.Data[addr + 1];
+                return _cpu.Mmio.Data[addr];
+            });
         }
 
         cpu.Mmio.RegisterWrite(config.TCCRA, (value, _, _, _) =>
@@ -1144,7 +1150,8 @@ public class TimerPeripheral
         if (Frozen) return (byte)_tcnt;
         if (_config.Bits == 16)
         {
-            _cpu.Mmio.Data[addr + 1] = (byte)(_tcnt >> 8);
+            // "The temporary register is updated with the TCNTnH value when the TCNTnL is read"
+            _highByteTemp = _cpu.Mmio.Data[addr + 1] = (byte)(_tcnt >> 8);
         }
 
         return _cpu.Mmio.Data[addr] = (byte)(_tcnt & 0xff);
@@ -1163,6 +1170,7 @@ public class TimerPeripheral
         Sync();
         _boring = 0;
         _tcntNext = (ushort)((_highByteTemp << 8) | value);
+        if (_config.Bits == 16) _cpu.Mmio.Data[_config.TCNT + 1] = _highByteTemp;
         _tcntWritten = _tcntNext;
         _countingUp = true;
         _tcntUpdated = true;
@@ -1184,7 +1192,7 @@ public class TimerPeripheral
 
     private void ApplyOcra(byte value)
     {
-        _nextOcrA = (ushort)((_highByteTemp << 8) | value);
+        _nextOcrA = OcrWritten(_config.OCRA, value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
             Sync();
@@ -1204,7 +1212,7 @@ public class TimerPeripheral
 
     private void ApplyOcrb(byte value)
     {
-        _nextOcrB = (ushort)((_highByteTemp << 8) | value);
+        _nextOcrB = OcrWritten(_config.OCRB, value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
             Sync();
@@ -1216,7 +1224,7 @@ public class TimerPeripheral
     private bool WriteOcrc(byte value, byte _, ushort __, byte ___)
     {
         if (Frozen) return true;
-        _nextOcrC = (ushort)((_highByteTemp << 8) | value);
+        _nextOcrC = OcrWritten(_config.OCRC, value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
             Sync();
@@ -1227,11 +1235,21 @@ public class TimerPeripheral
         return false;
     }
     
+    // The low byte write of OCRnx: TEMP and the byte written go into the register (the buffer in the PWM modes) at
+    // once. "When using fixed TOP values the unused bits are masked to zero when any of the OCRnx Registers are written"
+    private ushort OcrWritten(ushort address, byte value)
+    {
+        var written = (ushort)(((_highByteTemp << 8) | value) & OcrMask);
+        if (_config.Bits == 16) _cpu.Mmio.Data[address + 1] = (byte)(written >> 8);
+        return written;
+    }
+
     private bool WriteIcr(byte value, byte _, ushort __, byte ___)
     {
         if (Frozen) return true;
         Sync();
         _icr = (ushort)((_highByteTemp << 8) | value);
+        _cpu.Mmio.Data[_config.ICR + 1] = _highByteTemp;
         UpdateCachedTop();
         Reschedule();
         return false;

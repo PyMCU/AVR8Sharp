@@ -26,6 +26,8 @@ public class TimerFidelity : AvrTestBase
 	const int TCNT1H = 0x85;
 	const int ICR1 = 0x86;
 	const int ICR1H = 0x87;
+	const int OCR1AL = 0x88;
+	const int OCR1AH = 0x89;
 	const int DDRD = 0x2a;
 	const int PORTD = 0x2b;
 
@@ -82,6 +84,12 @@ public class TimerFidelity : AvrTestBase
 	{
 		Cpu.WriteData (ICR1H, (byte)(value >> 8));
 		Cpu.WriteData (ICR1, (byte)value);
+	}
+
+	private ushort Read16 (int low)
+	{
+		var l = Cpu.ReadData ((ushort)low);
+		return (ushort)((Cpu.ReadData ((ushort)(low + 1)) << 8) | l);
 	}
 
 	private ushort ReadTcnt1 ()
@@ -364,5 +372,84 @@ public class TimerFidelity : AvrTestBase
 	{
 		Cpu.WriteData (TCCR1C, FOC1A | FOC1B);
 		Assert.That (Cpu.ReadData (TCCR1C), Is.Zero);
+	}
+
+	[Test (Description = "16.7: \"OCR1x is not read via the high byte temporary register (TEMP) ... When the high byte I/O " +
+	                     "location is written by the CPU, the TEMP Register will be updated by the value written. Then when the " +
+	                     "low byte (OCR1xL) is written ... the high byte will be copied\": a write of OCR1AH alone leaves OCR1A")]
+	public void Ocr1ahWriteAloneLeavesOcr1a ()
+	{
+		Cpu.WriteData (OCR1AH, 0x12);
+		Assert.That (Read16 (OCR1AL), Is.Zero);
+	}
+
+	[Test (Description = "16.6: \"When the low byte is read the high byte is copied into the high byte temporary register " +
+	                     "(TEMP). When the CPU reads the ICR1H I/O location it will access the TEMP Register.\"")]
+	public void Icr1hReadsTheHighByteLatchedByTheIcr1lRead ()
+	{
+		Cpu.WriteData (TCNT1H, 0x12);
+		Cpu.WriteData (TCNT1, 0x00);
+		Cpu.WriteData (TCCR1B, CS10);
+		PassCycles (10);
+
+		var low = Cpu.ReadData (ICR1); // ICR1 = 0x0000: TEMP = 0x00
+		_timer1.TriggerCapture ();     // ICR1 = 0x12xx after the low byte was read
+		var high = Cpu.ReadData (ICR1H);
+
+		Assert.That ((high << 8) | low, Is.Zero);
+	}
+
+	[Test (Description = "16.6: an ICR1H write only reaches TEMP; the next ICR1L read copies the high byte of ICR1 into TEMP")]
+	public void Icr1hWriteAloneDoesNotShowInIcr1 ()
+	{
+		Cpu.WriteData (ICR1H, 0x12);
+		Assert.That (Read16 (ICR1), Is.Zero);
+	}
+
+	[Test (Description = "16.3: \"The same temporary register is shared between all 16-bit registers within each 16-bit " +
+	                     "timer ... When the low byte of a 16-bit register is read by the CPU, the high byte of the 16-bit " +
+	                     "register is copied into the temporary register\": a TCNT1L read between the two bytes of a write " +
+	                     "replaces the high byte written")]
+	public void TcntLowReadReplacesTheHighByteOfAWriteInProgress ()
+	{
+		Cpu.WriteData (TCNT1H, 0x12); // TEMP = 0x12
+		Cpu.ReadData (TCNT1);         // TCNT1 = 0x0000: TEMP = 0x00, as an interrupt handler reading TCNT1 does
+		Cpu.WriteData (TCNT1, 0x34);  // TCNT1 = TEMP:0x34
+
+		Assert.That (Read16 (TCNT1), Is.EqualTo (0x0034));
+	}
+
+	[Test (Description = "In the PWM modes the buffered OCR1A takes the value written: a TCNT1L read that reloads TEMP " +
+	                     "before the update at BOTTOM does not reach it")]
+	public void BufferedOcr1aTakesTheWrittenValueNotTemp ()
+	{
+		Cpu.WriteData (OCR1AH, 0x03);
+		Cpu.WriteData (OCR1AL, 0xff);
+		Cpu.WriteData (TCCR1A, WGM11 | WGM10);
+		Cpu.WriteData (TCCR1B, WGM13 | WGM12 | CS10); // mode 15, TOP = OCR1A, updated at BOTTOM
+		RunTo (100);
+		Cpu.WriteData (OCR1AH, 0x02);
+		Cpu.WriteData (OCR1AL, 0x00);                  // buffer 0x0200
+		Cpu.ReadData (TCNT1);                         // TEMP = 0x00
+		Assert.That (_timer1.TOP, Is.EqualTo (0x3ff), "TOP waits for BOTTOM");
+		RunTo (0x400 + 10);
+		Assert.Multiple (() => {
+			Assert.That (_timer1.TOP, Is.EqualTo (0x200));
+			Assert.That (Read16 (OCR1AL), Is.EqualTo (0x200), "OCR1A reads the buffer, not TEMP");
+		});
+	}
+
+	[Test (Description = "\"Note that when using fixed TOP values the unused bits are masked to zero when any of the OCR1x " +
+	                     "Registers are written\": the mask applies to the register, TEMP keeps the byte written")]
+	public void FixedTopMasksOcr1aButNotTemp ()
+	{
+		Cpu.WriteData (TCCR1A, WGM10);                  // mode 1, phase correct 8-bit
+		Cpu.WriteData (OCR1AH, 0xff);
+		Cpu.WriteData (OCR1AL, 0x80);
+		Cpu.WriteData (TCNT1, 0x01);                    // TEMP still holds 0xff
+		Assert.Multiple (() => {
+			Assert.That (Read16 (OCR1AL), Is.EqualTo (0x0080));
+			Assert.That (Read16 (TCNT1), Is.EqualTo (0xff01));
+		});
 	}
 }
