@@ -132,6 +132,7 @@ public class BoardClockTests
         {
             Assert.That(uno.Serial.Usart.BaudRate, Is.EqualTo(2403));
             Assert.That(uno.Spi.SpiFrequency, Is.EqualTo(1_000_000));
+            Assert.That(uno.Twi.SclFrequency, Is.EqualTo(250_000), "TWBR = 0: a sixteenth of 4 MHz");
         });
     }
 }

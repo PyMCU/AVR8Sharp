@@ -215,9 +215,8 @@ overlapping ranges, relative to the frequency at the calibration byte
 clock selected by the low fuse, or `InternalOscillator` cleared, OSCCAL is a register and
 nothing more; so it is on the megas, whose presets have a crystal.
 
-`UsartPeripheral.BaudRate` and `SpiPeripheral.SpiFrequency` follow the clock on the presets.
-`TwiPeripheral.SclFrequency` is still computed from the frequency the TWI was created with; the
-timing of all three in cycles does not depend on it.
+`UsartPeripheral.BaudRate`, `SpiPeripheral.SpiFrequency` and `TwiPeripheral.SclFrequency` follow
+the clock on the presets; the timing of all three is in cycles and does not depend on it.
 
 Without the TestKit, `AvrBuilder.AddClock` creates the prescaler at the runner's speed and
 makes `AvrRunner.Speed` follow it. Give the clock to the watchdog and to the EEPROM:

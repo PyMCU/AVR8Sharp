@@ -110,7 +110,11 @@ public class TwiPeripheral
     /// <summary>The TWI's clock, for the power reduction register (PRTWI).</summary>
     public ClockGate ClockGate => _clock;
     private readonly TwiConfig _config;
-    private readonly uint _freqHz;
+    /// <summary>
+    /// The CPU frequency <see cref="SclFrequency"/> is computed from: the constructor's value, which a board
+    /// updates when CLKPR changes the clock. The bit timing is in cycles and does not depend on it.
+    /// </summary>
+    public uint FrequencyHz { get; set; }
 
     private readonly InterruptConfig _twi;
 
@@ -279,7 +283,7 @@ public class TwiPeripheral
         }
     }
 
-    public long SclFrequency => _freqHz / (16 + 2 * _cpu.Mmio.Data[_config.TWBR] * Prescaler);
+    public long SclFrequency => FrequencyHz / (16 + 2 * _cpu.Mmio.Data[_config.TWBR] * Prescaler);
 
     public int Status => _cpu.Mmio.Data[_config.TWSR] & TWSR_TWS_MASK;
 
@@ -310,7 +314,7 @@ public class TwiPeripheral
         _cpu = cpu;
         _clock = cpu.CreateClockGate(ClockKind.Io);
         _config = config;
-        _freqHz = freqHz;
+        FrequencyHz = freqHz;
 
         EventHandler = new NoopTwiEventHandler(this);
 

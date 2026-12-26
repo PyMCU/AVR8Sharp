@@ -53,9 +53,6 @@ Known limitations:
   (`WithFrequency`), whatever CKSEL says.
 - The external memory interface of the ATmega2560 is a memory, not a bus: ALE, RD, WR and the
   address lines do not move during an access.
-- `TwiPeripheral.SclFrequency` is computed from the frequency the TWI was created with; its
-  timing in cycles does not depend on it. Everything else on the presets follows
-  `WithFrequency`, CLKPR and, on the ATtinies, OSCCAL.
 - Each peripheral section of the [Peripherals](../peripherals/index.md) page lists what it
   does not model.
 - No ELF loading, and no state snapshot in C#. The EEPROM image of an `.eep` file loads through

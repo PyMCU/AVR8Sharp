@@ -182,6 +182,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
             SelfProgramming.FrequencyHz = hz;
             s0.Usart.FrequencyHz = s1.Usart.FrequencyHz = s2.Usart.FrequencyHz = s3.Usart.FrequencyHz = hz;
             spi.FrequencyHz = hz;
+            twi.FrequencyHz = hz;
         };
     }
 }
