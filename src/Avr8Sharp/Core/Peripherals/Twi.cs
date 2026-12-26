@@ -1184,8 +1184,9 @@ public class TwiPeripheral
     {
         // SDA moving while SCL is high is a START (falling) or a STOP (rising)
         if (!_pinsTaken || !BusOnPins || _clock.PowerReduced || !SclLevel) return;
+        // Only a START on an idle bus dates a start "at the same time": a repeated START leaves the bus busy
+        if (!high && !_busBusy) _busStartAt = ClockNow;
         _busBusy = !high;
-        if (!high) _busStartAt = ClockNow;
         if (_wire != Wire.None) return;
         if (InsideFrame && _clock.Running)
         {
