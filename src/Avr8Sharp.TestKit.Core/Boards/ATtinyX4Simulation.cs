@@ -127,7 +127,7 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
         Cpu.SleepConfig = SleepConfig.McucrTinyX4;
         Cpu.OscillatorStartUpCycles = 6;    // internal RC oscillator, default start-up fuses
 
-        AddClock(ClockPeripheral.AttinyClockConfig, out var clock);
+        AddClock(ClockPeripheral.AttinyX4ClockConfig, out var clock);
         AddGpio(PortAConfig, out var pa); PortA = pa;
         AddGpio(PortBConfig, out var pb); PortB = pb;
         AddTimer(Timer0Config, out var t0); Timer0 = t0;

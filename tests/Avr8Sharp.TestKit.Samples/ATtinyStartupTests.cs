@@ -175,6 +175,6 @@ public class ATtinyStartupTests
         tiny.RunUntilMs(s => s.Data[0x68] == 0xAA, 1);
 
         Assert.That(Enumerable.Range(0x64, 4).Select(a => tiny.Data[a]),
-            Is.EqualTo(new byte[] { 0x7A, 0xFF, 0x80, 0x00 }), "low fuse, high fuse, OSCCAL, CLKPR");
+            Is.EqualTo(new byte[] { 0x7A, 0xFF, 0x58, 0x00 }), "low fuse, high fuse, OSCCAL (seven bits on this part), CLKPR");
     }
 }

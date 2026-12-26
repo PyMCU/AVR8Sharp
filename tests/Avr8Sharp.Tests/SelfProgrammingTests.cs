@@ -709,7 +709,7 @@ public class SelfProgramming
 	{
 		_cpu = new AvrCpu (new ushort[0x20000], 8192) { RamStart = 0x200 };
 		_spm = new SelfProgrammingPeripheral (_cpu, config);
-		Assert.That (_cpu.Mmio.Data[osccal], Is.EqualTo (0x80), "at power-on");
+		Assert.That (_cpu.Mmio.Data[osccal], Is.EqualTo (config.SignatureRow[1]), "at power-on");
 
 		_spm.SignatureRow[1] = 0x9c;
 		_cpu.Mmio.Data[osccal] = 0x12;

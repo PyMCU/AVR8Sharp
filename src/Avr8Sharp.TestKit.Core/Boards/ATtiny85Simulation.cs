@@ -138,7 +138,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         Cpu.SleepConfig = SleepConfig.McucrTiny;
         Cpu.OscillatorStartUpCycles = 6;    // internal RC oscillator, default start-up fuses
 
-        AddClock(ClockPeripheral.AttinyClockConfig, out var clock);
+        AddClock(ClockPeripheral.Attiny85ClockConfig, out var clock);
         AddGpio(Tiny85PortBConfig, out var portB); PortB = portB;
         AddTimer(Tiny85Timer0Config, out var t0);  Timer0 = t0;
         Timer1 = new AttinyTimer1Peripheral(Cpu, Tiny85Timer1Config, Frequency);

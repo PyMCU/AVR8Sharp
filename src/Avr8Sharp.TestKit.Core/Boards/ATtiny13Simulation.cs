@@ -95,7 +95,7 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
         Cpu.SleepConfig = SleepConfig.McucrTiny;
         Cpu.OscillatorStartUpCycles = 6;    // internal RC oscillator, default start-up fuses
 
-        AddClock(ClockPeripheral.AttinyClockConfig, out var clock);
+        AddClock(ClockPeripheral.Attiny13ClockConfig, out var clock);
         AddGpio(PortBConfig, out var pb); PortB = pb;
         AddTimer(Timer0Config, out var t0); Timer0 = t0;
         AddEeprom(EepromConfig, out var eeprom, 64); Eeprom = eeprom;

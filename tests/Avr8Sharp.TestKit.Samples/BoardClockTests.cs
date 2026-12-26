@@ -74,6 +74,38 @@ public class BoardClockTests
         Assert.That(tiny.Timer1.ClockFrequency, Is.EqualTo(4_000_000));
     }
 
+    [Test(Description = "On the ATtiny85, which runs from its RC oscillator, a firmware that raises OSCCAL runs faster; with a crystal selected by the low fuse it does not")]
+    public void ATtiny85_Osccal_MovesTheClock()
+    {
+        // OSCCAL += 0x20
+        const string Firmware = @"
+            in  r16, 0x31
+            subi r16, 0xE0
+            out 0x31, r16
+            done: rjmp done
+        ";
+        var tiny = new ATtiny85Simulation();
+        tiny.WithAsm(Firmware);
+        var speeds = new List<uint>();
+        tiny.Clock!.FrequencyChanged += speeds.Add;
+
+        tiny.RunInstructions(3);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Data[0x51], Is.EqualTo(0xA0));
+            // 8.6 MHz against 7.5 MHz on the datasheet's curve
+            Assert.That(tiny.Clock.Frequency, Is.EqualTo(8_000_000 * 8.6 / 7.5).Within(0.01).Percent);
+            Assert.That(speeds, Has.Count.EqualTo(1));
+        });
+
+        var crystal = new ATtiny85Simulation();
+        crystal.SelfProgramming.LowFuse = 0xFF;   // CKSEL = 1111: a crystal
+        crystal.WithAsm(Firmware);
+        crystal.RunInstructions(3);
+        Assert.That(crystal.Clock!.Frequency, Is.EqualTo(8_000_000));
+    }
+
     [Test(Description = "The rates the serial peripherals report follow CLKPR: at clk/4 a UBRR of 103 is 2400 baud, not 9600")]
     public void Uno_BaudRateAndSpiFrequency_FollowTheCpuClock()
     {

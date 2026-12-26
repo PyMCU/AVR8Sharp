@@ -96,6 +96,7 @@ public class SelfProgrammingPeripheral
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x95, 0xff, 0x0f],
         StartUpCycles = MegaStartUpCycles,
+        CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
 
@@ -118,6 +119,7 @@ public class SelfProgrammingPeripheral
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x98, 0xff, 0x01],
         StartUpCycles = MegaStartUpCycles,
+        CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
 
@@ -140,6 +142,8 @@ public class SelfProgrammingPeripheral
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x93, 0x80, 0x0b],
         StartUpCycles = AttinyStartUpCycles,
+        // The PLL clock (0001) multiplies the RC oscillator; 0011 is the same oscillator in ATtiny15 mode
+        CalibratedOscillator = low => (low & 0x0f) is 1 or 2 or 3,
         Osccal = 0x51,
     };
 
@@ -164,9 +168,12 @@ public class SelfProgrammingPeripheral
         ExtendedFuse = 0xff,
         LockBits = 0xff,
         // "The calibration data for 4.8 MHz operation is located in the high byte at address 0x01"
-        SignatureRow = [0x1e, 0x80, 0x90, 0x80, 0x07],
+        // OSCCAL has seven bits on this part, so the two calibration bytes (9.6 MHz and 4.8 MHz) do too
+        SignatureRow = [0x1e, 0x58, 0x90, 0x58, 0x07],
         // An external clock and the three internal oscillators: "6 CK" from power-down for every one
         StartUpCycles = (_, _) => 6,
+        // CKSEL1:0 = 01 and 10: the 4.8 MHz and 9.6 MHz calibrated oscillators
+        CalibratedOscillator = low => (low & 0x03) is 1 or 2,
         Osccal = 0x51,
         SpmcsrBits = 0x1f,
         Ckdiv8Bit = 4,
@@ -207,6 +214,7 @@ public class SelfProgrammingPeripheral
         // Address 0x03 is "Reserved for internal use" (Device Signature Imprint Table)
         SignatureRow = [0x1e, 0x80, signature1, 0xff, signature2],
         StartUpCycles = AttinyStartUpCycles,
+        CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x51,
     };
 
@@ -243,8 +251,7 @@ public class SelfProgrammingPeripheral
             var old = Fuses;
             _lowFuse = value;
             ApplyFuses(old);
-            // "The start-up time is defined by the SUT and CKSEL Fuses" (Sleep Modes, Power-down)
-            if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(value, FrequencyHz);
+            ApplyClockSource();
         }
     }
 
@@ -355,7 +362,7 @@ public class SelfProgrammingPeripheral
         // Constructing the peripheral models the power-on of the chip; the clock and watchdog start as with every fuse unprogrammed
         if (BootReset) cpu.Pc = BootStart;
         ApplyFuses(0xffffff);
-        if (config.StartUpCycles != null) cpu.OscillatorStartUpCycles = config.StartUpCycles(_lowFuse, FrequencyHz);
+        ApplyClockSource();
         LoadCalibration();
 
         cpu.Mmio.RegisterWrite(config.Spmcsr, (value, oldValue, _, mask) =>
@@ -549,10 +556,23 @@ public class SelfProgrammingPeripheral
             _cpu._watchdog.AlwaysOn = Programmed(_config.WdtonBit);
     }
 
+    // What CKSEL and SUT in the low fuse decide beyond the frequency, which the board gives
+    private void ApplyClockSource()
+    {
+        // "The start-up time is defined by the SUT and CKSEL Fuses" (Sleep Modes, Power-down)
+        if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(_lowFuse, FrequencyHz);
+        // OSCCAL moves the clock only where the calibrated RC oscillator is the clock source
+        if (_config.CalibratedOscillator != null && _cpu._clock != null)
+            _cpu._clock.InternalOscillator = _config.CalibratedOscillator(_lowFuse);
+    }
+
     // "During reset, this byte is automatically written into the OSCCAL Register"; the clock model does not read OSCCAL
     private void LoadCalibration()
     {
-        if (_config.Osccal != 0 && SignatureRow.Length > 1) _cpu.Mmio.Data[_config.Osccal] = SignatureRow[1];
+        if (_config.Osccal == 0 || SignatureRow.Length <= 1) return;
+        _cpu.Mmio.Data[_config.Osccal] = SignatureRow[1];
+        // The clock model takes the same byte as the value at which the oscillator is on its frequency
+        if (_cpu._clock != null) _cpu._clock.OscillatorCalibration = SignatureRow[1];
     }
 
     private void Start(byte command, uint page)
@@ -681,6 +701,12 @@ public class SelfProgrammingConfig
     /// set. Null leaves that value to the board.
     /// </summary>
     public Func<byte, uint, int>? StartUpCycles { get; set; }
+    /// <summary>
+    /// Whether the low fuse selects the calibrated RC oscillator (or a clock derived from it) as the clock
+    /// source, which is where OSCCAL moves the CPU clock. It sets <see cref="ClockPeripheral.InternalOscillator"/>
+    /// whenever the low fuse is set. Null leaves that to the board.
+    /// </summary>
+    public Func<byte, bool>? CalibratedOscillator { get; set; }
     /// <summary>Position of WDTON in the fuse word (high fuse bit 4 on all but the ATtiny13).</summary>
     public int WdtonBit { get; set; } = 8 + 4;
     /// <summary>Position of SELFPRGEN in the fuse word, used on parts without a boot section (extended fuse bit 0 on the ATtiny85).</summary>

@@ -649,6 +649,10 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   and the DIDR register of the port.
 - `TimerConfig.Gtccr` and `AsyncPrescaler` place a timer on a shared prescaler; `GtccrShared`
   is for the ATtiny85, where Timer/Counter1 owns the rest of the register.
+- OSCCAL on the ATtinies: `ClockPeripheral.Attiny85ClockConfig`, `AttinyX4ClockConfig` and
+  `Attiny13ClockConfig` carry the typical curve of the RC oscillator from each datasheet's figure,
+  and a write to OSCCAL moves `Frequency` along it, relative to `OscillatorCalibration`, while
+  `InternalOscillator` is set (the low fuse decides). `FrequencyChanged` is raised.
 - `UsartPeripheral.FrequencyHz` and `SpiPeripheral.FrequencyHz` are settable;
   `AdcConfig.TemperatureVoltage` is the temperature sensor's default per chip.
 - `AttinyTimer1Peripheral` takes the CPU clock in Hz (`ClockFrequency`), drives the inverted

@@ -8,8 +8,50 @@ public class ClockPeripheral
 
     public static readonly ClockConfig ClockConfig = new ClockConfig(0x61);
 
-    /// <summary>ATtiny13, ATtiny25/45/85 and ATtiny24/44/84: CLKPR is I/O 0x26, data 0x46.</summary>
+    /// <summary>ATtiny13, ATtiny25/45/85 and ATtiny24/44/84: CLKPR is I/O 0x26, data 0x46. OSCCAL is not modelled.</summary>
     public static readonly ClockConfig AttinyClockConfig = new ClockConfig(0x46);
+
+    // OSCCAL of the ATtinies is I/O 0x31, data 0x51. The frequencies are the typical ones at 25 °C, read off the
+    // figure "Calibrated Oscillator Frequency vs. OSCCAL Value" of each datasheet: they are not in a table.
+    // "The two frequency ranges are overlapping, in other words a setting of OSCCAL = 0x7F gives a higher
+    // frequency than OSCCAL = 0x80."
+
+    /// <summary>ATtiny25/45/85: CLKPR and OSCCAL, with the frequency of the 8 MHz RC oscillator by OSCCAL value.</summary>
+    public static readonly ClockConfig Attiny85ClockConfig = new ClockConfig(0x46)
+    {
+        Osccal = 0x51,
+        OscillatorCurve =
+        [
+            (0, 4.6), (32, 5.25), (64, 6.2), (96, 7.6), (127, 9.8),
+            (128, 7.5), (160, 8.6), (192, 10.1), (224, 12.1), (255, 15.2),
+        ],
+    };
+
+    /// <summary>ATtiny24/44/84: CLKPR and OSCCAL, with the frequency of the 8 MHz RC oscillator by OSCCAL value.</summary>
+    public static readonly ClockConfig AttinyX4ClockConfig = new ClockConfig(0x46)
+    {
+        Osccal = 0x51,
+        OscillatorCurve =
+        [
+            (0, 4.1), (64, 5.4), (96, 6.5), (127, 8.9),
+            (128, 6.7), (160, 7.7), (192, 9.2), (224, 11.3), (255, 14.0),
+        ],
+    };
+
+    /// <summary>
+    /// ATtiny13A: CLKPR and OSCCAL, whose bit 7 is "reserved ... and will always read zero", with the frequency
+    /// of the 9.6 MHz RC oscillator by OSCCAL value.
+    /// </summary>
+    public static readonly ClockConfig Attiny13ClockConfig = new ClockConfig(0x46)
+    {
+        Osccal = 0x51,
+        OsccalMask = 0x7f,
+        Calibration = 0x58,
+        OscillatorCurve =
+        [
+            (0, 4.4), (16, 4.9), (32, 5.5), (48, 6.2), (64, 7.2), (80, 8.6), (96, 10.4), (112, 13.0), (127, 17.4),
+        ],
+    };
 
     // CLKPS reset value with the CKDIV8 fuse programmed: division factor 8
     const int Ckdiv8Index = 3;
@@ -32,16 +74,60 @@ public class ClockPeripheral
     long _cyclesDelta = 0;
     uint _baseFreqHz = 0;
     bool _ckdiv8;
+    // What OSCCAL has moved the RC oscillator by, 1 at the calibration value
+    double _oscillatorFactor = 1;
+    bool _internalOscillator;
+    byte _oscillatorCalibration;
     readonly Cpu _cpu;
     readonly ClockConfig _config;
 
     /// <summary>Raised with the new <see cref="Frequency"/> whenever CLKPR, a reset or <see cref="BaseFrequency"/> changes it.</summary>
     public event Action<uint>? FrequencyChanged;
 
-    /// <summary>Effective CPU clock: <see cref="BaseFrequency"/> divided by the CLKPR prescaler.</summary>
+    /// <summary>
+    /// Effective CPU clock: <see cref="BaseFrequency"/>, moved by OSCCAL where the chip runs from its
+    /// calibrated RC oscillator, divided by the CLKPR prescaler.
+    /// </summary>
     public uint Frequency
     {
-        get { return (uint)(_baseFreqHz / (_prescalerValue != 0 ? _prescalerValue : 1)); }
+        get { return FrequencyOf(_baseFreqHz, _prescalerValue, _oscillatorFactor); }
+    }
+
+    static uint FrequencyOf(uint baseFreqHz, int prescaler, double factor)
+    {
+        var divided = baseFreqHz / (uint)(prescaler != 0 ? prescaler : 1);
+        // The usual case stays in integers, so that no frequency is off by a rounding
+        return factor == 1 ? divided : (uint)Math.Round(divided * factor);
+    }
+
+    /// <summary>
+    /// The chip runs from its calibrated RC oscillator, so that a write to OSCCAL moves its frequency.
+    /// True from the start on a configuration that has the oscillator's curve (the ATtiny ones); a board
+    /// with a crystal or an external clock clears it, and so does a low fuse that selects one.
+    /// </summary>
+    public bool InternalOscillator
+    {
+        get { return _internalOscillator; }
+        set
+        {
+            _internalOscillator = value;
+            UpdateOscillator();
+        }
+    }
+
+    /// <summary>
+    /// The OSCCAL value at which the oscillator runs at <see cref="BaseFrequency"/>: the factory
+    /// calibration byte, which is also what OSCCAL holds after a reset. It starts at the configuration's
+    /// value, a placeholder in the middle of the range: chips differ.
+    /// </summary>
+    public byte OscillatorCalibration
+    {
+        get { return _oscillatorCalibration; }
+        set
+        {
+            _oscillatorCalibration = value;
+            UpdateOscillator();
+        }
     }
 
     /// <summary>Frequency of the selected clock source (crystal or oscillator) before the CLKPR prescaler.</summary>
@@ -95,6 +181,18 @@ public class ClockPeripheral
         _cpu = cpu;
         _config = clockConfig;
         cpu._clock = this;
+        _oscillatorCalibration = clockConfig.Calibration;
+        if (clockConfig.OscillatorCurve != null && clockConfig.Osccal != 0)
+        {
+            _internalOscillator = true;
+            cpu.Mmio.Data[clockConfig.Osccal] = _oscillatorCalibration;
+            cpu.Mmio.RegisterWrite(clockConfig.Osccal, (value, _, _, _) =>
+            {
+                cpu.Mmio.Data[clockConfig.Osccal] = (byte)(value & clockConfig.OsccalMask);
+                UpdateOscillator();
+                return true;
+            });
+        }
         cpu.Mmio.RegisterWrite(clockConfig.CLKPR, (clkpr, _, _, _) =>
         {
             if ((_clockEnabledCycles == 0 || _clockEnabledCycles < cpu.Cycles) && clkpr == CLKPCE)
@@ -115,8 +213,37 @@ public class ClockPeripheral
         cpu.OnPeripheralReset += () =>
         {
             _clockEnabledCycles = 0;
+            // "During reset, this byte is automatically written into the OSCCAL Register"
+            if (clockConfig.OscillatorCurve != null && clockConfig.Osccal != 0)
+            {
+                cpu.Mmio.Data[clockConfig.Osccal] = _oscillatorCalibration;
+                _oscillatorFactor = 1;
+            }
             ResetPrescaler();
         };
+    }
+
+    // The frequency OSCCAL selects, relative to the one at the calibration value
+    void UpdateOscillator()
+    {
+        var curve = _config.OscillatorCurve;
+        if (curve == null || _config.Osccal == 0) return;
+        var factor = _internalOscillator
+            ? CurveAt(curve, _cpu.Mmio.Data[_config.Osccal] & _config.OsccalMask) / CurveAt(curve, _oscillatorCalibration & _config.OsccalMask)
+            : 1;
+        SetFrequency(_baseFreqHz, _prescalerValue, factor);
+    }
+
+    // Between two points of the figure the frequency grows by a constant ratio per step, as the curves do
+    static double CurveAt((byte Value, double MHz)[] curve, int value)
+    {
+        for (var i = 1; i < curve.Length; i++)
+        {
+            var (low, lowMHz) = curve[i - 1];
+            var (high, highMHz) = curve[i];
+            if (value >= low && value <= high) return lowMHz * Math.Pow(highMHz / lowMHz, (double)(value - low) / (high - low));
+        }
+        return curve[^1].MHz;
     }
 
     // CLKPS resets to 0000, or to 0011 with CKDIV8 programmed
@@ -126,11 +253,14 @@ public class ClockPeripheral
         SetFrequency(_baseFreqHz, Prescalers[_ckdiv8 ? Ckdiv8Index : 0]);
     }
 
-    void SetFrequency(uint baseFreqHz, int prescaler)
+    void SetFrequency(uint baseFreqHz, int prescaler) => SetFrequency(baseFreqHz, prescaler, _oscillatorFactor);
+
+    void SetFrequency(uint baseFreqHz, int prescaler, double oscillatorFactor)
     {
         var oldFrequency = Frequency;
         _baseFreqHz = baseFreqHz;
         _prescalerValue = prescaler;
+        _oscillatorFactor = oscillatorFactor;
         var newFrequency = Frequency;
         if (newFrequency == oldFrequency) return;
         // Keep the elapsed time continuous: the cycles counted so far ran at the old frequency
@@ -142,4 +272,20 @@ public class ClockPeripheral
 public class ClockConfig(byte clkpr)
 {
     public readonly byte CLKPR = clkpr;
+
+    /// <summary>OSCCAL address, 0 where the clock model has none.</summary>
+    public ushort Osccal { get; init; }
+
+    /// <summary>The bits of OSCCAL that exist: all eight, or seven on the ATtiny13A.</summary>
+    public byte OsccalMask { get; init; } = 0xff;
+
+    /// <summary>The calibration byte a <see cref="ClockPeripheral"/> starts with: see <see cref="ClockPeripheral.OscillatorCalibration"/>.</summary>
+    public byte Calibration { get; init; } = 0x80;
+
+    /// <summary>
+    /// The typical frequency of the calibrated RC oscillator, in MHz, at some OSCCAL values in rising
+    /// order; values in between are interpolated. Only its shape is used: the frequency at a value
+    /// relative to the one at the calibration value. Null: OSCCAL does not move the clock.
+    /// </summary>
+    public (byte Value, double MHz)[]? OscillatorCurve { get; init; }
 }

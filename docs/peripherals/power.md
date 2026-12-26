@@ -203,11 +203,20 @@ tiny.RunMilliseconds(100);   // 100 ms at whatever clock the firmware selects
 
 `Ckdiv8` is off by default, as on an Arduino. On a preset the low fuse sets it too:
 `tiny.SelfProgramming.LowFuse = 0x62` is the chip as it leaves the factory. `WithFrequency` on
-a preset sets `BaseFrequency`. A CLKPR write inside the last 100 microseconds of a timed run can make the run
-overshoot by up to that much.
+a preset sets `BaseFrequency`. A CLKPR write inside the last 100 microseconds of a timed run can
+make the run overshoot by up to that much.
 
-The USART, SPI and TWI still report `BaudRate`, `SpiFrequency` and `SclFrequency` from the
-frequency they were created with. Their timing in cycles does not depend on it.
+**OSCCAL.** The ATtinies run from their calibrated RC oscillator, and a write to OSCCAL moves
+its frequency: the model follows the typical curve of each datasheet's figure, with its two
+overlapping ranges, relative to the frequency at the calibration byte
+(`ClockPeripheral.OscillatorCalibration`, which OSCCAL holds after a reset). `Frequency` and
+`FrequencyChanged` report the result, and timed runs follow it. With a crystal or an external
+clock selected by the low fuse, or `InternalOscillator` cleared, OSCCAL is a register and
+nothing more; so it is on the megas, whose presets have a crystal.
+
+`UsartPeripheral.BaudRate` and `SpiPeripheral.SpiFrequency` follow the clock on the presets.
+`TwiPeripheral.SclFrequency` is still computed from the frequency the TWI was created with; the
+timing of all three in cycles does not depend on it.
 
 Without the TestKit, `AvrBuilder.AddClock` creates the prescaler at the runner's speed and
 makes `AvrRunner.Speed` follow it. Give the clock to the watchdog and to the EEPROM:
