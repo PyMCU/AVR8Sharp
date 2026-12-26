@@ -305,6 +305,87 @@ public class ExternalMemoryTests<TDecoder> : AvrTestBase where TDecoder : struct
 			Assert.That (_portA.GetPinState (0), Is.EqualTo (PinState.Input));
 		});
 	}
+
+	// The stack in external memory: SP at 0x8000, with one wait state in the sector (SRW11:10 = 01)
+	[TestCase (0, TestName = "A stack in external memory: each byte pushed or popped costs one cycle more")]
+	[TestCase (1, TestName = "A stack in external memory with one wait state: two cycles more a byte")]
+	public void StackInExternalMemory (int waitStates)
+	{
+		var perByte = 1UL + (ulong)waitStates;
+		Load (
+			"rcall sub",        // word 0
+			"push r16",         // word 1
+			"pop r17",          // word 2
+			"break",            // word 3
+			"sub: ret");        // word 4
+		Cpu.WriteData (XMCRA, (byte)(SRE | waitStates << 2));
+		Cpu.Mmio.Data[93] = 0x00;
+		Cpu.Mmio.Data[94] = 0x80;
+		Cpu.Mmio.Data[16] = 0x5a;
+		var bytes = Cpu.Pc22Bits ? 3UL : 2UL;
+
+		var before = Cpu.Cycles;
+		_decoder.Decode (Cpu);
+		var call = Cpu.Cycles - before;
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Pc, Is.EqualTo (4u));
+			Assert.That (Cpu.Sp, Is.EqualTo (0x8000 - (int)bytes));
+			Assert.That (_xmem.Memory[0x8000], Is.EqualTo (1), "the low byte of the return address, on the external bus");
+			Assert.That (call, Is.EqualTo ((Cpu.Pc22Bits ? 4UL : 3UL) + bytes * perByte));
+		});
+
+		before = Cpu.Cycles;
+		_decoder.Decode (Cpu);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Pc, Is.EqualTo (1u), "returned");
+			Assert.That (Cpu.Sp, Is.EqualTo (0x8000));
+			Assert.That (Cpu.Cycles - before, Is.EqualTo ((Cpu.Pc22Bits ? 5UL : 4UL) + bytes * perByte));
+		});
+
+		before = Cpu.Cycles;
+		_decoder.Decode (Cpu);
+		_decoder.Decode (Cpu);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[17], Is.EqualTo (0x5a));
+			Assert.That (Cpu.Cycles - before, Is.EqualTo (2 + 2 + 2 * perByte), "PUSH and POP, two cycles each and the external byte");
+		});
+	}
+
+	[Test (Description = "An interrupt taken with the stack in external memory pushes the return address there")]
+	public void InterruptWithTheStackInExternalMemory ()
+	{
+		Load ("nop", "nop");
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.Mmio.Data[93] = 0xff;
+		Cpu.Mmio.Data[94] = 0x7f;
+		Cpu.Mmio.Data[95] = 0x80;
+		Cpu.Mmio.Data[0x6e] = 1;
+		Cpu.Pc = 1;
+		var bytes = Cpu.Pc22Bits ? 3 : 2;
+		Cpu.SetInterruptFlag (new AVR8Sharp.Core.InterruptConfig (0x10, 0x6e, 1, 0x35, 1));
+		var before = Cpu.Cycles;
+
+		Cpu.Tick ();
+
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Pc, Is.EqualTo (0x10u));
+			Assert.That (_xmem.Memory[0x7fff], Is.EqualTo (1));
+			Assert.That (Cpu.Sp, Is.EqualTo (0x7fff - bytes));
+			Assert.That (Cpu.Cycles - before, Is.EqualTo ((ulong)((Cpu.Pc22Bits ? 5 : 4) + bytes)));
+		});
+	}
+
+	[Test (Description = "With the interface off, a stack pointer beyond RAM is what it was: nowhere to push, and an underflow on a return")]
+	public void StackBeyondRamWithoutTheInterface ()
+	{
+		Load ("push r16", "ret");
+		Cpu.Mmio.Data[93] = 0x00;
+		Cpu.Mmio.Data[94] = 0x80;
+
+		Assert.Throws<IndexOutOfRangeException> (() => _decoder.Decode (Cpu));
+		Cpu.Pc = 1;
+		Assert.Throws<AVR8Sharp.Core.AvrStackUnderflowException> (() => _decoder.Decode (Cpu));
+	}
 }
 
 /// <summary>An address above the data array, on a CPU without the external memory interface.</summary>

@@ -15,6 +15,46 @@ public partial class Cpu
 	internal ClockPeripheral? _clock;
 	internal WatchdogPeripheral? _watchdog;
 
+	// The external memory interface mounted on this CPU: with it enabled the stack may lie beyond the data array
+	internal ExternalMemoryPeripheral? _externalMemory;
+
+	/// <summary>
+	/// Pushes <paramref name="bytes"/> bytes of <paramref name="value"/>, low byte first, from a stack pointer
+	/// that lies beyond the data array: into the external memory when its interface is enabled, which charges
+	/// each byte its extra cycles ("if the Stack is placed in external SRAM, interrupts, subroutine calls and
+	/// returns take three clock cycles extra because the three-byte program counter is pushed and popped").
+	/// Without it the write fails as it did when the array refused it.
+	/// </summary>
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	internal void PushBeyondData (int sp, uint value, int bytes)
+	{
+		for (var i = 0; i < bytes; i++, value >>= 8) {
+			var address = sp - i;
+			if (address < _ram.Length) _ram[address] = (byte)value;
+			else Mmio.WriteData ((ushort)address, (byte)value);
+		}
+	}
+
+	/// <summary>
+	/// The counterpart of <see cref="PushBeyondData"/>: reads <paramref name="bytes"/> bytes whose last one is at
+	/// <paramref name="top"/>, the byte at the lowest address being the most significant. With no external
+	/// memory enabled the stack has run past the end of RAM, which is what the exception says.
+	/// </summary>
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	internal uint PopBeyondData (int top, int bytes, string? mnemonic = null)
+	{
+		if (_externalMemory is not { Enabled: true }) {
+			throw mnemonic == null
+				? new AvrStackUnderflowException (Pc, top - bytes)
+				: new AvrStackUnderflowException (Pc, top - bytes, mnemonic);
+		}
+		var value = 0u;
+		for (var address = top - bytes + 1; address <= top; address++) {
+			value = value << 8 | (address < _ram.Length ? _ram[address] : Mmio.ReadData ((ushort)address));
+		}
+		return value;
+	}
+
 	/// <summary>The self-programming unit attached to this CPU, or null when SPM runs as a NOP.</summary>
 	public SelfProgrammingPeripheral? SelfProgramming => _selfProgramming;
 

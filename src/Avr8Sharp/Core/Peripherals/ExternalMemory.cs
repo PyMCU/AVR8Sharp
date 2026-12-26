@@ -12,11 +12,15 @@ namespace AVR8Sharp.Core.Peripherals;
 /// it is a device outside the chip.
 /// </para>
 /// <para>
+/// The stack may lie in external memory: PUSH, POP, the calls, the returns and the interrupt entry then pay
+/// the same extra cycles per byte ("if the Stack is placed in external SRAM, interrupts, subroutine calls and
+/// returns take three clock cycles extra because the three-byte program counter is pushed and popped").
+/// </para>
+/// <para>
 /// Not modelled: the bus cycles on the pins (AD7:0, A15:8, ALE, RD and WR stay at their idle levels during
-/// an access), the bus keeper (XMBK is stored and does nothing), and a stack in external memory: PUSH, POP,
-/// CALL, RET and the interrupt entry use the CPU's data array and refuse a stack pointer beyond it. A host
-/// that calls <see cref="Cpu.ReadData"/> or <see cref="Cpu.WriteData"/> at an external address is charged
-/// the extra cycles as an instruction would be.
+/// an access) and the bus keeper (XMBK is stored and does nothing). A host that calls
+/// <see cref="Cpu.ReadData"/> or <see cref="Cpu.WriteData"/> at an external address is charged the extra
+/// cycles as an instruction would be.
 /// </para>
 /// </summary>
 public sealed class ExternalMemoryPeripheral
@@ -59,6 +63,7 @@ public sealed class ExternalMemoryPeripheral
     public ExternalMemoryPeripheral(Cpu cpu, ExternalMemoryConfig config)
     {
         _cpu = cpu;
+        cpu._externalMemory = this;
         _config = config;
         _read = Read;
         _write = Write;

@@ -129,12 +129,16 @@ public static unsafe class Opcodes
         var sp = cpu.GetReg16(93);
         if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
-        cpu._ram[sp] = (byte)(ret & 255);
-        cpu._ram[sp - 1] = (byte)((ret >> 8) & 255);
-        if (cpu.Pc22Bits)
+        if (sp < cpu._ram.Length)
         {
-            cpu._ram[sp - 2] = (byte)((ret >> 16) & 255);
+            cpu._ram[sp] = (byte)(ret & 255);
+            cpu._ram[sp - 1] = (byte)((ret >> 8) & 255);
+            if (cpu.Pc22Bits)
+            {
+                cpu._ram[sp - 2] = (byte)((ret >> 16) & 255);
+            }
         }
+        else cpu.PushBeyondData(sp, ret, cpu.Pc22Bits ? 3 : 2);
 
         cpu.SetReg16(93, (ushort)(sp - (cpu.Pc22Bits ? 3 : 2)));
         cpu.Pc = k - 1;
@@ -218,9 +222,13 @@ public static unsafe class Opcodes
         var eind = cpu._data[0x5c];
         if (sp - 2 < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - 2, cpu.StackLowLimit);
-        cpu._ram[sp] = (byte)(retAddr & 255);
-        cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
-        cpu._ram[sp - 2] = (byte)((retAddr >> 16) & 255);
+        if (sp < cpu._ram.Length)
+        {
+            cpu._ram[sp] = (byte)(retAddr & 255);
+            cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
+            cpu._ram[sp - 2] = (byte)((retAddr >> 16) & 255);
+        }
+        else cpu.PushBeyondData(sp, retAddr, 3);
         cpu.SetReg16(93, (ushort)(sp - 3));
         cpu.Pc = (uint)(((eind << 16) | cpu.GetReg16(30)) - 1);
         cpu.Cycles += 3;
@@ -317,12 +325,16 @@ public static unsafe class Opcodes
         var sp = cpu.GetReg16(93);
         if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
-        cpu._ram[sp] = (byte)(retAddr & 255);
-        cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
-        if (cpu.Pc22Bits)
+        if (sp < cpu._ram.Length)
         {
-            cpu._ram[sp - 2] = (byte)((retAddr >> 16) & 255);
+            cpu._ram[sp] = (byte)(retAddr & 255);
+            cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
+            if (cpu.Pc22Bits)
+            {
+                cpu._ram[sp - 2] = (byte)((retAddr >> 16) & 255);
+            }
         }
+        else cpu.PushBeyondData(sp, retAddr, cpu.Pc22Bits ? 3 : 2);
 
         cpu.SetReg16(93, (ushort)(sp - (cpu.Pc22Bits ? 3 : 2)));
         cpu.Pc = (uint)(cpu.GetReg16(30) - 1);
@@ -629,10 +641,10 @@ public static unsafe class Opcodes
     public static void POP(Cpu cpu, ushort opcode)
     {
         var value = cpu.GetReg16(93) + 1;
-        if (value >= cpu._ram.Length)
-            throw new AvrStackUnderflowException(cpu.Pc, value - 1, "POP");
+        // Beyond the data array: external memory if there is any, else the stack has underflowed
+        var popped = value < cpu._ram.Length ? cpu._ram[value] : (byte)cpu.PopBeyondData(value, 1, "POP");
         cpu.SetReg16(93, (ushort)value);
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu._ram[value];
+        cpu._data[(opcode & 0x1f0) >> 4] = popped;
         cpu.Cycles++;
     }
 
@@ -642,7 +654,8 @@ public static unsafe class Opcodes
         var value = cpu.GetReg16(93);
         if (value < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, value, cpu.StackLowLimit);
-        cpu._ram[value] = cpu._data[(opcode & 0x1f0) >> 4];
+        if (value < cpu._ram.Length) cpu._ram[value] = cpu._data[(opcode & 0x1f0) >> 4];
+        else cpu.PushBeyondData(value, cpu._data[(opcode & 0x1f0) >> 4], 1);
         cpu.SetReg16(93, (ushort)(value - 1));
         cpu.Cycles++;
     }
@@ -655,12 +668,16 @@ public static unsafe class Opcodes
         var sp = cpu.GetReg16(93);
         if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
-        cpu._ram[sp] = (byte)(retAddr & 255);
-        cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
-        if (cpu.Pc22Bits)
+        if (sp < cpu._ram.Length)
         {
-            cpu._ram[sp - 2] = (byte)((retAddr >> 16) & 255);
+            cpu._ram[sp] = (byte)(retAddr & 255);
+            cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
+            if (cpu.Pc22Bits)
+            {
+                cpu._ram[sp - 2] = (byte)((retAddr >> 16) & 255);
+            }
         }
+        else cpu.PushBeyondData(sp, retAddr, cpu.Pc22Bits ? 3 : 2);
 
         cpu.SetReg16(93, (ushort)(sp - (cpu.Pc22Bits ? 3 : 2)));
         cpu.Pc = (uint)((int)cpu.Pc + k);
@@ -671,14 +688,18 @@ public static unsafe class Opcodes
     public static void RET(Cpu cpu, ushort opcode)
     {
         var i = cpu.GetReg16(93) + (cpu.Pc22Bits ? 3 : 2);
-        if (i >= cpu._ram.Length)
-            throw new AvrStackUnderflowException(cpu.Pc, i - (cpu.Pc22Bits ? 3 : 2));
-        cpu.SetReg16(93, (ushort)i);
-        var target = (cpu._ram[i - 1] << 8) + cpu._ram[i];
-        if (cpu.Pc22Bits)
+        int target;
+        if (i < cpu._ram.Length)
         {
-            target |= cpu._ram[i - 2] << 16;
+            target = (cpu._ram[i - 1] << 8) + cpu._ram[i];
+            if (cpu.Pc22Bits)
+            {
+                target |= cpu._ram[i - 2] << 16;
+            }
         }
+        // Beyond the data array: external memory if there is any, else the stack has underflowed
+        else target = (int)cpu.PopBeyondData(i, cpu.Pc22Bits ? 3 : 2);
+        cpu.SetReg16(93, (ushort)i);
 
         cpu.Pc = (uint)(target - 1);
 
@@ -689,14 +710,18 @@ public static unsafe class Opcodes
     public static void RETI(Cpu cpu, ushort opcode)
     {
         var i = cpu.GetReg16(93) + (cpu.Pc22Bits ? 3 : 2);
-        if (i >= cpu._ram.Length)
-            throw new AvrStackUnderflowException(cpu.Pc, i - (cpu.Pc22Bits ? 3 : 2));
-        cpu.SetReg16(93, (ushort)i);
-        var target = (cpu._ram[i - 1] << 8) + cpu._ram[i];
-        if (cpu.Pc22Bits)
+        int target;
+        if (i < cpu._ram.Length)
         {
-            target |= cpu._ram[i - 2] << 16;
+            target = (cpu._ram[i - 1] << 8) + cpu._ram[i];
+            if (cpu.Pc22Bits)
+            {
+                target |= cpu._ram[i - 2] << 16;
+            }
         }
+        // Beyond the data array: external memory if there is any, else the stack has underflowed
+        else target = (int)cpu.PopBeyondData(i, cpu.Pc22Bits ? 3 : 2);
+        cpu.SetReg16(93, (ushort)i);
 
         cpu.Pc = (uint)(target - 1);
 

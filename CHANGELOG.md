@@ -597,9 +597,9 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - `ExternalMemoryPeripheral`: the external memory interface of the ATmega640/1280/2560. XMCRA
   and XMCRB, the two sectors with their wait states (an external byte costs 1 + SRW cycles more
   than an internal one), XMM releasing the top address pins, a 64 KB memory a host can preload
-  or two callbacks for a host that models the device, and the pins the interface owns. The Mega
-  preset mounts it as `ExternalMemory`. Not modelled: the bus cycles on the pins, and a stack in
-  external memory.
+  or two callbacks for a host that models the device, the pins the interface owns, and a stack
+  placed in external memory, with its extra cycles. The Mega preset mounts it as
+  `ExternalMemory`. Not modelled: the bus cycles on the pins.
 - `TwiPinBus` in the TestKit wires SDA and SCL of several chips as the bus does, low while any
   of them pulls a line low.
 - `UsartConfig.XckPort` and `XckPin`; `TwiConfig` names SDA and SCL.
