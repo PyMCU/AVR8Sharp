@@ -414,6 +414,22 @@ public class TimerPeripheral
 
     /// <summary>The timer's clock, for the power reduction register (PRTIMn).</summary>
     public ClockGate ClockGate => _clock;
+
+    // PRTIMn set: "The current state of the peripheral is frozen and the I/O registers can not be read or written"
+    // (ATmega328P 10.9; ATmega2560 11.8: "The associated registers can not be read or written"). A write changes
+    // nothing, a read gives what the register holds and moves nothing
+    private bool Frozen => _clock.PowerReduced;
+
+    // A register this timer shares with another (TIMSK and TIFR of the ATtiny85): its own bits keep their value
+    // while it is frozen, the others take the write. shortcut: a write the hooks before this one left equal to the
+    // old value is taken as not yet stored, which is wrong only for a write that changes nobody's bits but frozen ones
+    private bool KeepFrozenBits(ushort address, byte value, byte oldValue, int mine)
+    {
+        var data = _cpu.Mmio.Data[address];
+        var written = data == oldValue ? value : data;
+        _cpu.Mmio.Data[address] = (byte)((written & ~mine) | (oldValue & mine));
+        return true;
+    }
     private readonly TimerConfig _config;
 
     private readonly int _max;
@@ -681,11 +697,13 @@ public class TimerPeripheral
 
             Func<byte, byte, ushort, byte, bool> updateTempRegister = (value, _, _, _) =>
             {
+                if (Frozen) return true;
                 _highByteTemp = value;
                 return false;
             };
             Func<byte, byte, ushort, byte, bool> updateOCRHighRegister = (value, old, addr, _) =>
             {
+                if (Frozen) return true;
                 _highByteTemp = (byte)(value & (OcrMask >> 8));
                 _cpu.Mmio.Data[addr] = _highByteTemp;
                 return true;
@@ -705,6 +723,7 @@ public class TimerPeripheral
 
         cpu.Mmio.RegisterWrite(config.TCCRA, (value, _, _, _) =>
         {
+            if (Frozen) return true;
             if (_async) return Defer(AsyncTccra, value);
             WriteTccra(value);
             return true;
@@ -712,6 +731,7 @@ public class TimerPeripheral
 
         cpu.Mmio.RegisterWrite(config.TCCRB, (value, _, _, _) =>
         {
+            if (Frozen) return true;
             if (_async) return Defer(AsyncTccrb, value);
             WriteTccrb(value);
             return true;
@@ -721,6 +741,7 @@ public class TimerPeripheral
         {
             cpu.Mmio.RegisterWrite(config.TCCRC, (value, _, _, _) =>
             {
+                if (Frozen) return true;
                 CheckForceCompare(value);
                 return false;
             });
@@ -730,6 +751,7 @@ public class TimerPeripheral
         {
             // TIFR flags are cleared by writing 1; writing 0 leaves them untouched (datasheet:
             // "cleared by writing a logic one"), so the written value is never stored.
+            if (Frozen) return true;
             _cpu.ClearInterruptByFlag(_ovf, value);
             _cpu.ClearInterruptByFlag(_ocfa, value);
             _cpu.ClearInterruptByFlag(_ocfb, value);
@@ -738,8 +760,9 @@ public class TimerPeripheral
             return true;
         });
 
-        cpu.Mmio.RegisterWrite(config.TIMSK, (value, _, _, _) =>
+        cpu.Mmio.RegisterWrite(config.TIMSK, (value, oldValue, address, _) =>
         {
+            if (Frozen) return KeepFrozenBits(address, value, oldValue, config.TOIE | config.OCIEA | config.OCIEB | config.OCIEC | config.ICIE);
             _cpu.UpdateInterruptEnable(_ovf, value);
             _cpu.UpdateInterruptEnable(_ocfa, value);
             _cpu.UpdateInterruptEnable(_ocfb, value);
@@ -777,6 +800,7 @@ public class TimerPeripheral
             cpu.Mmio.RegisterRead(config.TCCRB, ReadAsyncTemp);
             cpu.Mmio.RegisterWrite(config.Assr, (value, old, _, _) =>
             {
+                if (Frozen) return true;
                 // EXCLK and AS2 are writable, the update busy flags are not
                 _cpu.Mmio.Data[_config.Assr] = (byte)((value & (EXCLK | AS2)) | (old & 0x1f));
                 var async = (value & AS2) != 0;
@@ -915,6 +939,15 @@ public class TimerPeripheral
         var keep = 0;
         foreach (var timer in timers)
         {
+            // GTCCR is the prescalers' register. TSM and PSRSYNC act on the prescaler that Timer/Counter0 and 1
+            // share, which runs on clkI/O whatever PRTIMn says; PSRASY resets the prescaler of Timer/Counter2,
+            // part of that timer, frozen with it: the write leaves the bit as it was
+            if (timer._config.AsyncPrescaler && timer.Frozen)
+            {
+                keep |= cpu.Mmio.Data[address] & PSRASY;
+                value = (byte)((value & ~PSRASY) | (cpu.Mmio.Data[address] & PSRASY));
+                continue;
+            }
             var reset = (value & (timer._config.AsyncPrescaler ? PSRASY : PSRSYNC)) != 0;
             if (timer._async && !tsm && (reset || timer._prescalerHeld))
             {
@@ -1094,6 +1127,8 @@ public class TimerPeripheral
     private byte ReadTcnt(ushort addr)
     {
         Count(false);
+        // Frozen: the count of the moment PRTIMn stopped it, and the high byte latch stays as it is
+        if (Frozen) return (byte)_tcnt;
         if (_config.Bits == 16)
         {
             _cpu.Mmio.Data[addr + 1] = (byte)(_tcnt >> 8);
@@ -1104,6 +1139,7 @@ public class TimerPeripheral
 
     private bool WriteTcnt(byte value, byte _, ushort __, byte ___)
     {
+        if (Frozen) return true;
         if (_async) return Defer(AsyncTcnt, value);
         ApplyTcnt(value);
         return false;
@@ -1127,6 +1163,7 @@ public class TimerPeripheral
     
     private bool WriteOcra(byte value, byte _, ushort __, byte ___)
     {
+        if (Frozen) return true;
         if (_async) return Defer(AsyncOcra, value);
         ApplyOcra(value);
         return false;
@@ -1146,6 +1183,7 @@ public class TimerPeripheral
     
     private bool WriteOcrb(byte value, byte _, ushort __, byte ___)
     {
+        if (Frozen) return true;
         if (_async) return Defer(AsyncOcrb, value);
         ApplyOcrb(value);
         return false;
@@ -1164,6 +1202,7 @@ public class TimerPeripheral
     
     private bool WriteOcrc(byte value, byte _, ushort __, byte ___)
     {
+        if (Frozen) return true;
         _nextOcrC = (ushort)((_highByteTemp << 8) | value);
         if (_ocrUpdateMode == OcrUpdateMode.Immediate)
         {
@@ -1177,6 +1216,7 @@ public class TimerPeripheral
     
     private bool WriteIcr(byte value, byte _, ushort __, byte ___)
     {
+        if (Frozen) return true;
         Sync();
         _icr = (ushort)((_highByteTemp << 8) | value);
         UpdateCachedTop();

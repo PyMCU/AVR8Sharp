@@ -175,6 +175,13 @@ public class AttinyTimer1Peripheral
     /// <summary>The timer's clock, for the power reduction register (PRTIM1).</summary>
     public ClockGate ClockGate => _clock;
 
+    // PRTIM1 set: "The current state of the peripheral is frozen and the I/O registers can not be read or
+    // written" (power reduction, as on the megas): a write changes nothing, a read moves nothing
+    private bool Frozen => _clock.PowerReduced;
+
+    // GTCCR bits of this timer; TSM and PSR0 belong to the prescaler of Timer/Counter0
+    private const int GtccrMine = PWM1B | 0x30 | FOC1B | FOC1A | PSR1;
+
     /// <param name="cpu">The CPU</param>
     /// <param name="config">The register map, the ATtiny85 one by default</param>
     /// <param name="clockFrequency">The CPU clock in Hz, which sets how many PLL clocks a CPU cycle lasts</param>
@@ -211,11 +218,13 @@ public class AttinyTimer1Peripheral
         cpu.Mmio.RegisterRead(_config.TCNT1, _ =>
         {
             Count(false);
+            if (Frozen) return (byte)_tcnt;
             return _cpu.Mmio.Data[_config.TCNT1] = (byte)_tcnt;
         });
 
         cpu.Mmio.RegisterWrite(_config.TCNT1, (value, _, _, _) =>
         {
+            if (Frozen) return true;
             _tcntNext = value;
             _tcntUpdated = true;
             _cpu.CancelClockEvent(_countEvent);
@@ -225,6 +234,7 @@ public class AttinyTimer1Peripheral
 
         cpu.Mmio.RegisterWrite(_config.OCR1A, (value, _, _, _) =>
         {
+            if (Frozen) return true;
             Count(false);
             _ocrANext = value;
             if (!PwmA) _ocrA = value;
@@ -233,16 +243,18 @@ public class AttinyTimer1Peripheral
         });
         cpu.Mmio.RegisterWrite(_config.OCR1B, (value, _, _, _) =>
         {
+            if (Frozen) return true;
             Count(false);
             _ocrBNext = value;
             if (!PwmB) _ocrB = value;
             Reschedule();
             return false;
         });
-        cpu.Mmio.RegisterWrite(_config.OCR1C, (value, _, _, _) => { Count(false); _ocrC = value; Reschedule(); return false; });
+        cpu.Mmio.RegisterWrite(_config.OCR1C, (value, _, _, _) => { if (Frozen) return true; Count(false); _ocrC = value; Reschedule(); return false; });
 
         cpu.Mmio.RegisterWrite(_config.TCCR1, (value, _, _, _) =>
         {
+            if (Frozen) return true;
             // Bring the counter up to date with the old mode before the new one applies.
             Count(false);
             _cpu.Mmio.Data[_config.TCCR1] = value;
@@ -251,8 +263,15 @@ public class AttinyTimer1Peripheral
             return true;
         });
 
-        cpu.Mmio.RegisterWrite(_config.GTCCR, (value, _, _, _) =>
+        cpu.Mmio.RegisterWrite(_config.GTCCR, (value, oldValue, _, _) =>
         {
+            if (Frozen)
+            {
+                // Timer/Counter0's TSM and PSR0 still take the write, as that timer's hook stores them
+                var psr0 = (value & TSM) != 0 ? PSR0 : 0;
+                _cpu.Mmio.Data[_config.GTCCR] = (byte)((value & (TSM | psr0)) | (oldValue & GtccrMine));
+                return true;
+            }
             Count(false);
             if ((value & PSR1) != 0)
             {
@@ -308,20 +327,37 @@ public class AttinyTimer1Peripheral
             });
         }
 
+        // The dead time generator is part of this timer: frozen with it
+        foreach (var deadTime in new[] { _config.DTPS1, _config.DT1A, _config.DT1B })
+        {
+            if (deadTime != 0) cpu.Mmio.RegisterWrite(deadTime, (_, _, _, _) => Frozen);
+        }
+
         // TIFR and TIMSK are shared with Timer0: only touch the TC1 bits.
         cpu.Mmio.RegisterWrite(_config.TIFR, (value, oldValue, _, _) =>
         {
             // A hook that ran before this one may have overwritten the whole register.
             var mine = _config.TOV1 | _config.OCF1A | _config.OCF1B;
             _cpu.Mmio.Data[_config.TIFR] = (byte)((_cpu.Mmio.Data[_config.TIFR] & ~mine) | (oldValue & mine));
+            if (Frozen) return true;
             _cpu.ClearInterruptByFlag(_ovf, value);
             _cpu.ClearInterruptByFlag(_ocfa, value);
             _cpu.ClearInterruptByFlag(_ocfb, value);
             return true;
         });
 
-        cpu.Mmio.RegisterWrite(_config.TIMSK, (value, _, _, _) =>
+        cpu.Mmio.RegisterWrite(_config.TIMSK, (value, oldValue, address, _) =>
         {
+            if (Frozen)
+            {
+                // Shared with Timer/Counter0: the others' bits take the write. shortcut: as in TimerPeripheral, a
+                // write the hooks before this one left equal to the old value is taken as not yet stored
+                var mine = _config.TOIE1 | _config.OCIE1A | _config.OCIE1B;
+                var data = _cpu.Mmio.Data[address];
+                var written = data == oldValue ? value : data;
+                _cpu.Mmio.Data[address] = (byte)((written & ~mine) | (oldValue & mine));
+                return true;
+            }
             _cpu.UpdateInterruptEnable(_ovf, value);
             _cpu.UpdateInterruptEnable(_ocfa, value);
             _cpu.UpdateInterruptEnable(_ocfb, value);
