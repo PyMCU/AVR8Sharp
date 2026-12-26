@@ -820,8 +820,13 @@ public class AdcPeripheral
         _completeEvent = ScheduleAt(_completeAdcAction, _completeAt);
     }
 
-    private ClockEventHandle ScheduleAt(Action action, ulong at) =>
-        _cpu.ScheduleClockEvent(action, (int)Math.Max(1, (long)(at - _clock.Cycles)), _clock);
+    // At a cycle of the ADC's clock. A clock event served late (after the instruction that ran when it fell due) may
+    // schedule one on a cycle that has passed: it is served in the same round, dated by its own cycle
+    private ClockEventHandle ScheduleAt(Action action, ulong at)
+    {
+        var wait = (long)at - (long)_clock.Cycles;
+        return wait >= 1 ? _cpu.ScheduleClockEvent(action, (int)wait, _clock) : _cpu.ScheduleClockEventAt(action, (ulong)((long)_cpu.Cycles + wait));
+    }
 
     // A write to ADMUX or ADCSRB after ADSC but before the conversion starts still selects its channel and
     // reference: "the conversion starts on the following rising ADC clock edge after ADSC is written"; and

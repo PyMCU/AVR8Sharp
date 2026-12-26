@@ -175,7 +175,7 @@ public class AnalogComparatorPeripheral
         // its cycle), from the clock event or the host's call that moved a voltage (Cpu.EventCycle). "The synchronization
         // introduces a delay of 1 - 2 clock cycles": a delay, so a change undone a cycle or more later still passes, on its
         // own cycle; only two changes on the same cycle, which no clock edge can tell apart, are no change at all
-        var due = _clock.Cycles + (ulong)Math.Max(1, (long)(_cpu.EventCycle + SyncCycles) - (long)_cpu.Cycles);
+        var due = Now + SyncCycles;
         if (_syncCount > 0 && _syncDue[(_syncHead + _syncCount - 1) & (Line - 1)] == due)
         {
             if (--_syncCount == 0) _cpu.CancelClockEvent(_syncEvent);
@@ -187,7 +187,7 @@ public class AnalogComparatorPeripheral
         var tail = (_syncHead + _syncCount) & (Line - 1);
         _syncDue[tail] = due;
         _syncLevel[tail] = output;
-        if (++_syncCount == 1) _syncEvent = _cpu.ScheduleClockEvent(_syncAction, (int)(due - _clock.Cycles), _clock);
+        if (++_syncCount == 1) _syncEvent = ScheduleAt(due);
     }
 
     // The synchroniser lets go of everything in it (ACD set, PRADC on the ATtinies, a reset)
@@ -200,9 +200,21 @@ public class AnalogComparatorPeripheral
 
     private void Serve()
     {
-        var now = _clock.Cycles;
+        var now = Now;
         while (_syncCount > 0 && _syncDue[_syncHead] <= now) Arrive();
-        if (_syncCount > 0) _syncEvent = _cpu.ScheduleClockEvent(_syncAction, (int)Math.Max(1, (long)(_syncDue[_syncHead] - now)), _clock);
+        if (_syncCount > 0) _syncEvent = ScheduleAt(_syncDue[_syncHead]);
+    }
+
+    // The present moment on the comparator's clock: the cycle of the clock event being served (which may be served
+    // up to an instruction late), the landing of an instruction's write, the cycle in progress for the host
+    private ulong Now => _clock.Cycles + _cpu.EventCycle - _cpu.Cycles;
+
+    // A change dated by a late clock event may be due on a cycle that has passed: it is served in the same round, on
+    // its own cycle
+    private ClockEventHandle ScheduleAt(ulong due)
+    {
+        var wait = (long)due - (long)_clock.Cycles;
+        return wait >= 1 ? _cpu.ScheduleClockEvent(_syncAction, (int)wait, _clock) : _cpu.ScheduleClockEventAt(_syncAction, (ulong)((long)_cpu.Cycles + wait));
     }
 
     private void Arrive()

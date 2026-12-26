@@ -429,12 +429,15 @@ the start, 13.5 on the first conversion after the ADC is enabled, 2 when auto-tr
 (see "Conversion timing" below for where a conversion starts). A host whose voltage changes
 over time supplies it at that moment
 through `ReadChannelVolts`, which is called with the channel number (once per side for a
-differential input) and replaces `ChannelValues` while it is set:
+differential input) and replaces `ChannelValues` while it is set. It is called from a clock
+event, which is served after the instruction that was running when it fell due, so the moment
+is `Cpu.EventCycle`, the cycle of the sample-and-hold; `Cpu.Cycles` may be past it by up to an
+instruction, more or less according to the instructions that happen to run:
 
 ```csharp
 // A 50 Hz sine around 2.5 V on A0
 uno.Adc.ReadChannelVolts = channel =>
-    channel == 0 ? 2.5 + 2.0 * Math.Sin(2 * Math.PI * 50 * uno.Cpu.Cycles / 16_000_000.0) : 0.0;
+    channel == 0 ? 2.5 + 2.0 * Math.Sin(2 * Math.PI * 50 * uno.Cpu.EventCycle / 16_000_000.0) : 0.0;
 ```
 
 **Auto trigger.** With ADATE set, a conversion starts on the rising edge of the interrupt flag
