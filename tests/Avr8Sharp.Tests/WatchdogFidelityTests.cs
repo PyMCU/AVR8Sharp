@@ -198,6 +198,95 @@ public class WatchdogFidelity : AvrTestBase
 		Assert.That (Cpu.ReadData (WDTCSR) & ~WDCE, Is.EqualTo (WDP2), "three cycles on, the window still takes the write");
 	}
 
+	const int WDIF = 1 << 7;
+
+	[Test (Description = "ATmega328P 11.8.2: \"it is required that the system uses the WDR - Watchdog Timer Reset - instruction to restart the counter before the time-out value is reached\": rewriting WDTCSR with the value it holds does not postpone the time-out")]
+	public void WdtcsrWriteDoesNotRestartTheCounter ()
+	{
+		Create ();
+		Cpu.WriteData (WDTCSR, WDIE); // interrupt mode, 16 ms
+		PassCycles (160_000);
+		Cpu.WriteData (WDTCSR, WDIE); // the same value again, no WDR
+		PassCycles (Timeout16Ms - 160_000 - 1);
+		var before = Cpu.Mmio.Data[WDTCSR] & WDIF;
+		PassCycles (1);
+		Assert.Multiple (() => {
+			Assert.That (before, Is.Zero);
+			Assert.That (Cpu.Mmio.Data[WDTCSR] & WDIF, Is.EqualTo (WDIF), "16 ms after the watchdog started");
+		});
+	}
+
+	[Test (Description = "ATmega328P 11.8.2: \"a change in the WDP bits can result in a time-out when switching to a shorter time-out period\": 20 ms into a 32 ms period, switching to 16 ms times out at once")]
+	public void ShorterPrescalerWhoseTimeHasPassedTimesOutAtOnce ()
+	{
+		Create ();
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, WDIE | WDP0); // 32 ms
+		PassCycles (20 * 16_000);
+		var before = Cpu.Mmio.Data[WDTCSR] & WDIF;
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, WDIE); // 16 ms, which has already passed
+		PassCycles (1);
+		Assert.Multiple (() => {
+			Assert.That (before, Is.Zero, "no time-out at 20 ms of 32");
+			Assert.That (Cpu.Mmio.Data[WDTCSR] & WDIF, Is.EqualTo (WDIF));
+		});
+	}
+
+	[Test (Description = "A longer prescaler moves the time-out on from where the count started, not from the write")]
+	public void LongerPrescalerCountsFromWhereTheCountStarted ()
+	{
+		Create ();
+		Cpu.WriteData (WDTCSR, WDIE); // 16 ms
+		PassCycles (10 * 16_000);
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, WDIE | WDP0); // 32 ms from the start
+		PassCycles (2 * Timeout16Ms - 10 * 16_000 - 1);
+		var before = Cpu.Mmio.Data[WDTCSR] & WDIF;
+		PassCycles (1);
+		Assert.Multiple (() => {
+			Assert.That (before, Is.Zero);
+			Assert.That (Cpu.Mmio.Data[WDTCSR] & WDIF, Is.EqualTo (WDIF), "32 ms after the start");
+		});
+	}
+
+	[Test (Description = "A write that starts a stopped watchdog starts its count; WDR restarts a running one")]
+	public void StartingTheWatchdogStartsTheCount ()
+	{
+		Create ();
+		PassCycles (100_000);
+		Cpu.WriteData (WDTCSR, WDIE);
+		PassCycles (200_000);
+		Cpu.OnWatchdogReset (); // WDR
+		PassCycles (Timeout16Ms - 1);
+		var before = Cpu.Mmio.Data[WDTCSR] & WDIF;
+		PassCycles (1);
+		Assert.Multiple (() => {
+			Assert.That (before, Is.Zero);
+			Assert.That (Cpu.Mmio.Data[WDTCSR] & WDIF, Is.EqualTo (WDIF));
+		});
+	}
+
+	[Test (Description = "avr-libc wdt_enable (WDR, then WDCE|WDE and the new value written within four cycles): the period counts from the WDR, and the two writes leave it there")]
+	public void WdtEnableCountsFromItsWdr ()
+	{
+		Create ();
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, WDIE | WDP0); // running at 32 ms
+		PassCycles (300_000);
+		Cpu.OnWatchdogReset ();
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		PassCycles (2);
+		Cpu.WriteData (WDTCSR, WDIE); // 16 ms
+		PassCycles (Timeout16Ms - 3);
+		var before = Cpu.Mmio.Data[WDTCSR] & WDIF;
+		PassCycles (1);
+		Assert.Multiple (() => {
+			Assert.That (before, Is.Zero);
+			Assert.That (Cpu.Mmio.Data[WDTCSR] & WDIF, Is.EqualTo (WDIF), "16 ms after the WDR");
+		});
+	}
+
 	[Test (Description = "Safety level 1: WDE is set without the timed sequence, the prescaler still needs it")]
 	public void WdeSetsWithoutTimedSequence ()
 	{
@@ -270,7 +359,6 @@ public class WatchdogFidelity : AvrTestBase
 		Assert.That (Cpu.Pc, Is.EqualTo (vector));
 	}
 
-	const int WDIF = 1 << 7;
 
 	// "If WDE is set, the Watchdog Timer is in Interrupt and System Reset Mode. The first time-out in the Watchdog Timer
 	// will set WDIF. Executing the corresponding interrupt vector will clear WDIE and WDIF automatically by hardware

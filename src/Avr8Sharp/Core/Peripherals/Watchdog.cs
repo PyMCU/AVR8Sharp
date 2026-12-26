@@ -202,6 +202,8 @@ public class WatchdogPeripheral
         {
             SettleWdie();
             oldValue = _cpu.Mmio.Data[config.WDTCSR];
+            var wasRunning = _enabledValue;
+            var oldPeriod = Period();
             // WDIF is cleared by writing a one (at the end of this hook); writing zero keeps it.
             var written = value;
             value = (byte)((value & ~WDTCSR_WDIF) | (oldValue & WDTCSR_WDIF));
@@ -230,8 +232,11 @@ public class WatchdogPeripheral
             _cpu.CancelClockEvent(_checkWatchdogEvent);
             if (Enabled)
             {
-                ResetWatchdog();
-
+                // Only WDR restarts the counter ("the system uses the WDR - Watchdog Timer Reset - instruction to restart
+                // the counter"): a write starts it if it was stopped, and otherwise moves the time-out to the prescaler now
+                // selected, which "can result in a time-out when switching to a shorter time-out period"
+                if (!wasRunning) ResetWatchdog();
+                else _watchdogTimeout = (ulong)Math.Max((long)_watchdogTimeout - (long)oldPeriod + (long)Period(), (long)_cpu.Cycles);
                 _checkWatchdogEvent = _cpu.ScheduleClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
             }
 
@@ -273,8 +278,11 @@ public class WatchdogPeripheral
     {
         // The timeout is counted on the 128 kHz oscillator, whatever the CPU clock
         _timeoutFrequency = _clock.Frequency;
-        _watchdogTimeout = _cpu.Cycles + (ulong)Prescaler * _timeoutFrequency / (ulong)_clockFrequency;
+        _watchdogTimeout = _cpu.Cycles + Period();
     }
+
+    // The time-out of the prescaler selected, in CPU cycles at the frequency the count is kept at
+    private ulong Period() => (ulong)Prescaler * _timeoutFrequency / (ulong)_clockFrequency;
 
     private void RescaleTimeout(uint frequency)
     {
