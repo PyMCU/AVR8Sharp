@@ -83,4 +83,72 @@ public class AttinyWatchdogTests
             Assert.That(cpu.ReadData(WDTCR) & WDIF, Is.EqualTo(WDIF), "16 ms after it was enabled again");
         });
     }
+
+    [Test(Description = "ATtiny25/45/85 8.4.1.2, safety level 2: \"the Watchdog Timer is always enabled, and the WDE bit will always " +
+                        "read as one\"; Table 8-2: WDE = 1 with WDIE = 1 is \"Interrupt\" on time-out; 8.5.2: \"If WDE is set, WDIE is " +
+                        "automatically cleared by hardware when a time-out occurs\". Nothing locks WDIE when WDTON is programmed (the " +
+                        "fuse's note 5 sends to WDTCR, which says nothing of it): the first time-out interrupts, the next one resets")]
+    public void Attiny85WdtonLeavesWdieFree()
+    {
+        var tiny = new ATtiny85Simulation();
+        var cpu = tiny.Cpu;
+        cpu.Pc = 0x20;
+        tiny.SelfProgramming.HighFuse = 0xcf;   // WDTON programmed
+        cpu.WriteData(MCUSR, 0);
+        cpu.WriteData(WDTCR, WDE | WDIE);
+        var written = cpu.ReadData(WDTCR);
+        cpu.WriteData(WDTCR, WDCE | WDE);
+        cpu.WriteData(WDTCR, WDIE);              // the timed sequence cannot clear WDE at level 2
+        var afterClear = cpu.ReadData(WDTCR);
+        Advance(cpu, Timeout16Ms);
+        var first = (cpu.ReadData(WDTCR), cpu.ReadData(MCUSR) & 0x08);
+        Advance(cpu, Timeout16Ms);
+        Assert.Multiple(() =>
+        {
+            Assert.That(written & (WDE | WDIE), Is.EqualTo(WDE | WDIE), "WDIE can be set");
+            Assert.That(afterClear & (WDE | WDIE), Is.EqualTo(WDE | WDIE), "WDE stays one");
+            Assert.That(first.Item1 & (WDIF | WDIE), Is.EqualTo(WDIF), "first time-out: the interrupt flag, WDIE cleared");
+            Assert.That(first.Item2, Is.Zero, "no reset at the first time-out");
+            Assert.That(cpu.ReadData(MCUSR) & 0x08, Is.EqualTo(0x08), "the next one resets");
+        });
+    }
+
+    [Test(Description = "ATtiny24/44/84 Table 19-4, note 4: \"Programming this fuse will disable the Watchdog Timer Interrupt\": with " +
+                        "WDTON programmed WDIE stays zero and the time-out resets")]
+    public void Attiny84WdtonLocksWdie()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        var cpu = tiny.Cpu;
+        cpu.Pc = 0x20;
+        tiny.SelfProgramming.HighFuse = 0xcf;   // WDTON programmed
+        cpu.WriteData(MCUSR, 0);
+        cpu.WriteData(WDTCR, WDE | WDIE);
+        var written = cpu.ReadData(WDTCR);
+        Advance(cpu, Timeout16Ms);
+        Assert.Multiple(() =>
+        {
+            Assert.That(written & (WDE | WDIE), Is.EqualTo(WDE));
+            Assert.That(cpu.ReadData(MCUSR) & 0x08, Is.EqualTo(0x08), "the first time-out resets");
+        });
+    }
+
+    [Test(Description = "ATtiny13A 8.4: \"With the fuse programmed the System Reset mode bit (WDE) and Interrupt mode bit (WDTIE) are " +
+                        "locked to 1 and 0 respectively\" (and Table 17-4, note 2: \"Programming this fuse will disable the Watchdog " +
+                        "Timer Interrupt\")")]
+    public void Attiny13WdtonLocksWdtie()
+    {
+        var tiny = new ATtiny13Simulation();
+        var cpu = tiny.Cpu;
+        cpu.Pc = 0x20;
+        tiny.SelfProgramming.LowFuse = 0x5a;    // the preset's 0x7A with WDTON (bit 5) programmed
+        cpu.WriteData(MCUSR, 0);
+        cpu.WriteData(WDTCR, WDE | WDIE);
+        var written = cpu.ReadData(WDTCR);
+        Advance(cpu, 153_600);   // 16 ms at 9.6 MHz
+        Assert.Multiple(() =>
+        {
+            Assert.That(written & (WDE | WDIE), Is.EqualTo(WDE));
+            Assert.That(cpu.ReadData(MCUSR) & 0x08, Is.EqualTo(0x08), "the first time-out resets");
+        });
+    }
 }

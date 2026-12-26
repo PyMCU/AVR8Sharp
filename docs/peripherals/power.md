@@ -299,7 +299,10 @@ on the megas and the ATtiny13A, whose tables only say "Reserved", the time-out g
 In interrupt and system reset mode (WDIE and WDE both set) the first time-out raises the
 interrupt and the next one resets. On the ATmega328P, ATmega2560 and ATtiny13A WDIE stays set
 until the WDT vector runs, which clears it, and a second time-out before that resets the chip;
-on the ATtiny85 and ATtiny24/44/84 the time-out itself clears WDIE, as their datasheets say.
+on the ATtiny85 and ATtiny24/44/84 the time-out itself clears WDIE, as their datasheets say. A
+programmed WDTON keeps WDE at one and, on every chip but the ATtiny85, WDIE at zero; the
+ATtiny85's datasheet only keeps the watchdog enabled, so there WDIE can still be set and the
+first time-out interrupts before the next one resets.
 
 After a watchdog reset, or any reset with WDRF still set in MCUSR, the watchdog stays on: WDE
 reads 1 with the prescaler at its reset value until the firmware clears WDRF and then WDE.

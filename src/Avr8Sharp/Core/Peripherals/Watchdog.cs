@@ -46,6 +46,8 @@ public class WatchdogPeripheral
         WatchdogInterrupt = 0x0c,
         ClearsWdieAtTimeout = true,
         ReservedPrescalerIsValid = true,
+        // WDTON: "In this mode, the Watchdog Timer is always enabled, and the WDE bit will always read as one", nothing on WDIE
+        WdtonLocksWdie = false,
 
         MCUSR = 0x54,
         WDTCSR = 0x41
@@ -106,7 +108,9 @@ public class WatchdogPeripheral
     /// <summary>
     /// The WDTON fuse is programmed: "will force the Watchdog Timer to System Reset mode. With the fuse programmed
     /// the System Reset mode bit (WDE) and Interrupt mode bit (WDIE) are locked to 1 and 0 respectively"
-    /// (ATmega328P, Watchdog Timer). The prescaler still changes through the timed sequence. Off by default.
+    /// (ATmega328P, Watchdog Timer). On the ATtiny85, whose text only says "the Watchdog Timer is always enabled, and
+    /// the WDE bit will always read as one", WDIE stays free (<see cref="WatchdogConfig.WdtonLocksWdie"/>).
+    /// The prescaler still changes through the timed sequence. Off by default.
     /// Setting it starts the watchdog at once, as a power-on with the fuse programmed would.
     /// </summary>
     public bool AlwaysOn
@@ -116,7 +120,7 @@ public class WatchdogPeripheral
         {
             _alwaysOn = value;
             if (!value) return;
-            _cpu.Mmio.Data[_config.WDTCSR] = (byte)((_cpu.Mmio.Data[_config.WDTCSR] | WDTCSR_WDE) & ~WDTCSR_WDIE);
+            _cpu.Mmio.Data[_config.WDTCSR] = (byte)((_cpu.Mmio.Data[_config.WDTCSR] | WDTCSR_WDE) & ~(_config.WdtonLocksWdie ? WDTCSR_WDIE : 0));
             if (_enabledValue) return;
             _enabledValue = true;
             ResetWatchdog();
@@ -229,7 +233,7 @@ public class WatchdogPeripheral
             // "Once written to one, hardware will clear this bit after four clock cycles": it reads one while the window is open
             value = (byte)(_cpu.Cycles < _changeEnabledCycles ? value | WDTCSR_WDCE : value & ~WDTCSR_WDCE);
             if ((_cpu.Mmio.Data[config.MCUSR] & MCUSR_WDRF) != 0) value |= WDTCSR_WDE;
-            if (_alwaysOn) value = (byte)((value | WDTCSR_WDE) & ~WDTCSR_WDIE);
+            if (_alwaysOn) value = (byte)((value | WDTCSR_WDE) & ~(config.WdtonLocksWdie ? WDTCSR_WDIE : 0));
 
             _enabledValue = (value & WDTCSR_WDE) != 0 || (value & WDTCSR_WDIE) != 0;
             _cpu.Mmio.Data[config.WDTCSR] = value;
@@ -363,4 +367,13 @@ public class WatchdogConfig
     /// values "Reserved": there the time-out goes on doubling, 2048 &lt;&lt; WDP3:0.
     /// </summary>
     public bool ReservedPrescalerIsValid { get; set; }
+
+    /// <summary>
+    /// A programmed WDTON locks WDIE to 0 as well as WDE to 1: "With the fuse programmed the System Reset mode bit (WDE)
+    /// and Interrupt mode bit (WDIE) are locked to 1 and 0 respectively" (ATmega328P, ATmega2560, ATtiny13A with WDTIE),
+    /// "Programming this fuse will disable the Watchdog Timer Interrupt" (ATtiny24/44/84 and ATtiny13A, fuse tables).
+    /// False for the ATtiny25/45/85, whose safety level 2 only keeps the watchdog enabled and WDE at one: WDIE can be
+    /// set, and the first time-out gives the interrupt and clears WDIE, the next one resets. True by default.
+    /// </summary>
+    public bool WdtonLocksWdie { get; set; } = true;
 }
