@@ -46,6 +46,16 @@ public class UsartFidelity
 			Cpu.WriteData(UCSR0B, RXEN);
 		}
 
+		[Test(Description = "With its clock stopped (PRUSART0, or a sleep mode below idle) the receiver takes no frame")]
+		public void NoClockNoFrame()
+		{
+			_usart.ClockGate.PowerReduced = true;
+			Assert.That(_usart.WriteByte(0x41), Is.False);
+
+			_usart.ClockGate.PowerReduced = false;
+			Assert.That(_usart.WriteByte(0x41), Is.True);
+		}
+
 		[Test(Description = "Two unread frames both wait in the two-level receive FIFO; RXC stays set until both are read")]
 		public void TwoUnreadFramesAreBothKept()
 		{

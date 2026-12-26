@@ -729,11 +729,13 @@ public class UsartPeripheral
     /// <paramref name="parityError"/> a parity mismatch (UPE). Up to two frames wait in the receive
     /// buffer and a third in the shift register; a further start bit overwrites that third frame,
     /// and DOR is reported with the next frame read. Returns false when the frame cannot be taken:
-    /// the receiver is disabled, another frame is still arriving, or the USART is in master SPI mode.
+    /// the receiver is disabled, another frame is still arriving, the USART is in master SPI mode, or its
+    /// clock is stopped.
     /// </summary>
     public bool WriteByte(ushort value, bool immediate = false, bool frameError = false, bool parityError = false)
     {
-        if (_rxBusyValue || !RxEnable || MasterSpiMode) return false;
+        // Without its clock (a sleep mode below idle, or PRUSARTn) the receiver takes nothing
+        if (_rxBusyValue || !RxEnable || MasterSpiMode || !_clock.Running) return false;
 
         RxStartBit();
         if (immediate)
