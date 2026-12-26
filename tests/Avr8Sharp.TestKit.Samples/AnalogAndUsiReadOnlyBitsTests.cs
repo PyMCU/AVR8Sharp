@@ -87,7 +87,7 @@ public class AnalogAndUsiReadOnlyBitsTests
         const ushort ADCSRA = 0x26, ADCL = 0x24, ADCH = 0x25;
         var sim = new ATtiny13Simulation();
         var cpu = sim.Cpu;
-        AdcOf(sim).ChannelValues[0] = 5.0 * 291.5 / 1024;   // 0x123
+        AdcOf(sim).ChannelValues[0] = 5.0 * 291.0 / 1024;   // 0x123, on the code itself
         cpu.WriteData(ADCSRA, 0xC0);
         for (var k = 0; k < 100_000 && (cpu.Mmio.Data[ADCSRA] & 0x10) == 0; k++) sim.RunCycles(1);
         cpu.WriteData(ADCL, 0x00);

@@ -291,7 +291,7 @@ public abstract class Audit3AdcTinyConversion : AvrTestBase
 		var s2 = NextEdge (write);
 		WriteAt (s2 + 128, ADMUX, 0x82);
 		RunTo (s2 + 13 * 128);
-		Assert.That (Result, Is.EqualTo (112), "0.55 V against Vcc, 5 V");
+		Assert.That (Result, Is.EqualTo (113), "0.55 V against Vcc, 5 V: 112.64 LSB, the nearest code");
 	}
 
 	[Test (Description = "17.6.1 / 16.6.1 Free Running: \"wait for the first conversion to complete, and then change the channel selection. Since the next conversion has already " +
@@ -412,7 +412,7 @@ public abstract class Audit3AdcTinyConversion : AvrTestBase
 		}
 		Cpu.WriteData (ADMUX, (byte)mux);
 		var expected = negative < 0
-			? (int)Math.Floor (_adc.ChannelValues[positive] * 1024 / 5)
+			? (int)Math.Floor (_adc.ChannelValues[positive] * 1024 / 5 + 0.5)
 			: positive == negative ? 0 : gain == 1 ? 64 : 128;
 		Assert.That (Convert (), Is.EqualTo (expected));
 	}

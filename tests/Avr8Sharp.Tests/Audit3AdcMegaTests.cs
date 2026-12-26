@@ -105,7 +105,7 @@ public class Audit3AdcMegaTests : AvrTestBase
 			_asked.Clear ();
 			var result = Convert ();
 			var volts = mux switch { < 8 => 0.25 + 0.5 * mux, 8 => 0.314, 14 => 1.1, _ => 0.0 };
-			Assert.That (result, Is.EqualTo ((int)Math.Floor (volts * 1024 / 5.0)), $"MUX {mux}");
+			Assert.That (result, Is.EqualTo ((int)Math.Floor (volts * 1024 / 5.0 + 0.5)), $"MUX {mux}");
 			Assert.That (_asked, Is.EqualTo (mux < 8 ? new[] { mux } : Array.Empty<int> ()), $"pins read for MUX {mux}");
 		}
 	}
@@ -133,7 +133,7 @@ public class Audit3AdcMegaTests : AvrTestBase
 		_adc.Aref = 4.0;
 		_adc.ChannelValues[0] = 0.8;
 		Cpu.WriteData (ADMUX, (byte)refs);
-		Assert.That (Convert (), Is.EqualTo ((int)Math.Floor (0.8 / vref * 1024)));
+		Assert.That (Convert (), Is.EqualTo ((int)Math.Floor (0.8 / vref * 1024 + 0.5)));
 	}
 
 	[TestCase (0x00, 4.0, Description = "ATmega2560 Table 26-3: REFS 00, AREF")]
@@ -146,7 +146,7 @@ public class Audit3AdcMegaTests : AvrTestBase
 		_adc.Aref = 4.0;
 		_adc.ChannelValues[0] = 0.8;
 		Cpu.WriteData (ADMUX, (byte)refs);
-		Assert.That (Convert (), Is.EqualTo ((int)Math.Floor (0.8 / vref * 1024)));
+		Assert.That (Convert (), Is.EqualTo ((int)Math.Floor (0.8 / vref * 1024 + 0.5)));
 	}
 
 	// Table 26-4, ATmega2560, every row
@@ -181,7 +181,7 @@ public class Audit3AdcMegaTests : AvrTestBase
 			int expected;
 			int[] pins;
 			if (row.Single >= 0) {
-				expected = (int)Math.Floor (_adc.ChannelValues[row.Single] / 2.56 * 1024);
+				expected = (int)Math.Floor (_adc.ChannelValues[row.Single] / 2.56 * 1024 + 0.5);
 				pins = [row.Single];
 			}
 			else if (row.Single == -1) {
@@ -190,7 +190,7 @@ public class Audit3AdcMegaTests : AvrTestBase
 				pins = [row.Pos, row.Neg];
 			}
 			else {
-				expected = row.Single == -2 ? (int)Math.Floor (1.1 / 2.56 * 1024) : 0;
+				expected = row.Single == -2 ? (int)Math.Floor (1.1 / 2.56 * 1024 + 0.5) : 0;
 				pins = [];
 			}
 			Assert.That (_asked, Is.EqualTo (pins), $"inputs of MUX5:0 = {System.Convert.ToString (mux, 2).PadLeft (6, '0')}");
@@ -286,9 +286,9 @@ public class Audit3AdcMegaTests : AvrTestBase
 		Run (5 * Adck);
 		Cpu.WriteData (ADMUX, 0xc0);
 		Run (21 * Adck);
-		Assert.That (Result, Is.EqualTo ((int)Math.Floor (0.8 / 5.0 * 1024)), "AVCC");
+		Assert.That (Result, Is.EqualTo ((int)Math.Floor (0.8 / 5.0 * 1024 + 0.5)), "AVCC");
 		Cpu.WriteData (ADCSRA, ADEN | ADIF | ADPS_128);
-		Assert.That (Convert (), Is.EqualTo ((int)Math.Floor (0.8 / 1.1 * 1024)), "1.1 V for the next");
+		Assert.That (Convert (), Is.EqualTo ((int)Math.Floor (0.8 / 1.1 * 1024 + 0.5)), "1.1 V for the next");
 	}
 
 	[Test (Description = "26.8.2 MUX5: \"If this bit is changed during a conversion, the change will not go in effect until this conversion is complete\"")]

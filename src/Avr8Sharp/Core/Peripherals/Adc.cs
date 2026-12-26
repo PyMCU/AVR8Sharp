@@ -811,6 +811,10 @@ public class AdcPeripheral
     {
         if (input.Type == AdcMuxInputType.Differential)
         {
+            // Floored. The accuracy definitions that place the transitions half an LSB from the codes are those of "An
+            // n-bit single-ended ADC", and the ATmega2560's Table 26-2 fits no single rule: flooring breaks its rows
+            // VREF x 0.001 / GAIN (0 where it reads 0x001) and -0.999 (-512 where it reads 0x201), rounding to the
+            // nearest code breaks 0.998 (511 where it reads 0x1FE). The ATtinies' differential chapters give no values.
             var positive = Volts(input.PositiveChannel);
             var negative = Volts(input.NegativeChannel);
             var adcsrb = _cpu.Mmio.Data[_config.ADCSRB];
@@ -832,7 +836,9 @@ public class AdcPeripheral
             _ => 0.0
         };
 
-        return Math.Clamp((int)Math.Floor(voltage / reference * 1024), 0, 1023);
+        // The ideal converter of the accuracy definitions: "the first transition (0x000 to 0x001) ... (at 0.5 LSB)", the last
+        // (0x3FE to 0x3FF) "at 1.5 LSB below maximum", and a quantization error "Always ±0.5 LSB": the nearest code
+        return Math.Clamp((int)Math.Floor(voltage / reference * 1024 + 0.5), 0, 1023);
     }
 
     public void CompleteAdcRead(int result)

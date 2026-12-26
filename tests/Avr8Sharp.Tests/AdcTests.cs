@@ -258,8 +258,8 @@ public class Adc : AvrTestBase
 		var high   = Cpu.Mmio.Data[ADCH];
 		var result = (high << 8) | low;
 
-		// Expected: 0.4 / 5.0 * 1024 = 81.92 → floor → 81
-		Assert.That (result, Is.EqualTo (81),
+		// Expected: 0.4 / 5.0 * 1024 = 81.92, the nearest code 82 (the ideal transitions, half an LSB from the codes)
+		Assert.That (result, Is.EqualTo (82),
 			"ADC result must reflect the configured TemperatureVoltage");
 	}
 

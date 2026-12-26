@@ -366,10 +366,10 @@ public class Audit3Attiny13AnalogTests
         sim.Cpu.WriteData(ADCSRA, ADEN | ADSC);
         Until(sim, () => Adif(sim));
         var result = sim.Cpu.ReadData(ADCL) | sim.Cpu.ReadData(ADCH) << 8;
-        Assert.That(result, Is.EqualTo((int)Math.Floor((1.0 + channel) / 5.0 * 1024)));
+        Assert.That(result, Is.EqualTo((int)Math.Floor((1.0 + channel) / 5.0 * 1024 + 0.5)), "the nearest code");
     }
 
-    [TestCase(0, 0.55, 112)]
+    [TestCase(0, 0.55, 113)]   // 112.64 LSB: the nearest code
     [TestCase(1, 0.55, 512)]
     [Description("14.12.1 Table 14-2: REFS0 0 VCC used as analog reference, 1 Internal Voltage Reference (1.1 V, 14.3 and 14.6.2)")]
     public void Refs0_Selects_The_Reference(int refs0, double vin, int expected)
@@ -388,7 +388,7 @@ public class Audit3Attiny13AnalogTests
     {
         var sim = new ATtiny13Simulation();
         var cpu = sim.Cpu;
-        sim.Adc.ChannelValues[0] = 5.0 * 291.5 / 1024;   // 0x123
+        sim.Adc.ChannelValues[0] = 5.0 * 291.0 / 1024;   // 0x123, on the code itself
         cpu.WriteData(ADCSRA, ADEN | ADSC | 0x07);
         Until(sim, () => Adif(sim));
         var right = (Peek(sim, ADCH), Peek(sim, ADCL));
@@ -405,20 +405,20 @@ public class Audit3Attiny13AnalogTests
     {
         var sim = new ATtiny13Simulation();
         var cpu = sim.Cpu;
-        sim.Adc.ChannelValues[0] = 1.0;                 // 204
+        sim.Adc.ChannelValues[0] = 1.0;                 // 204.8 LSB: 205 (the nearest code: the ideal transitions lie half an LSB from the codes)
         cpu.WriteData(ADCSRA, ADEN | ADSC);
         Until(sim, () => Adif(sim));
         cpu.WriteData(ADCSRA, ADEN | ADIF);
-        Assert.That(cpu.ReadData(ADCL), Is.EqualTo(204));
-        sim.Adc.ChannelValues[0] = 2.0;                 // 409
+        Assert.That(cpu.ReadData(ADCL), Is.EqualTo(205));
+        sim.Adc.ChannelValues[0] = 2.0;                 // 409.6 LSB: 410
         cpu.WriteData(ADCSRA, ADEN | ADSC);
         Until(sim, () => Adif(sim));
-        Assert.That((Peek(sim, ADCL), Peek(sim, ADCH)), Is.EqualTo(((byte)204, (byte)0)), "the result is lost, ADIF set");
+        Assert.That((Peek(sim, ADCL), Peek(sim, ADCH)), Is.EqualTo(((byte)205, (byte)0)), "the result is lost, ADIF set");
         Assert.That(cpu.ReadData(ADCH), Is.Zero);
         cpu.WriteData(ADCSRA, ADEN | ADIF);
         cpu.WriteData(ADCSRA, ADEN | ADSC);
         Until(sim, () => Adif(sim));
-        Assert.That(cpu.ReadData(ADCL) | cpu.ReadData(ADCH) << 8, Is.EqualTo(409), "ADCH read re-enabled the registers");
+        Assert.That(cpu.ReadData(ADCL) | cpu.ReadData(ADCH) << 8, Is.EqualTo(410), "ADCH read re-enabled the registers");
     }
 
     [Test(Description = "14.12.3: \"if the result is left adjusted and no more than 8-bit precision is required, it is sufficient to read ADCH\"")]
@@ -448,7 +448,7 @@ public class Audit3Attiny13AnalogTests
         sim.RunCycles(20 * 128);                       // past the sample at 13.5 ADC clocks
         sim.Adc.ChannelValues[0] = 4.0;
         Until(sim, () => Adif(sim));
-        Assert.That(cpu.ReadData(ADCL) | cpu.ReadData(ADCH) << 8, Is.EqualTo(204));
+        Assert.That(cpu.ReadData(ADCL) | cpu.ReadData(ADCH) << 8, Is.EqualTo(205));
     }
 
     // ---------------------------------------------------------------- 14 ADC: starting and timing
@@ -487,7 +487,7 @@ public class Audit3Attiny13AnalogTests
             Assert.That(first, Is.GreaterThan(25 * n).And.LessThanOrEqualTo(26 * n), "first: 25 ADC clocks from the next edge");
             Assert.That(second, Is.GreaterThan(13 * n).And.LessThanOrEqualTo(14 * n), "then 13");
             Assert.That(adscHigh, Is.True, "ADSC one throughout");
-            Assert.That(atAdif, Is.EqualTo((0, (byte)204)), "ADSC cleared and the result written with ADIF");
+            Assert.That(atAdif, Is.EqualTo((0, (byte)205)), "ADSC cleared and the result written with ADIF");
         });
     }
 
@@ -711,7 +711,7 @@ public class Audit3Attiny13AnalogTests
         cpu.WriteData(ADCSRA, ADEN | ADSC | ADIF | 0x07);
         Until(sim, () => Adif(sim));
         var next = Result();
-        Assert.That((beforeStart, during, next), Is.EqualTo((409, 409, 512)));
+        Assert.That((beforeStart, during, next), Is.EqualTo((410, 410, 512)));
     }
 
     [Test(Description = "14.6.1: \"In Free Running mode ... wait for the first conversion to complete, and then change the channel selection. Since the next conversion has already started automatically, " +
@@ -929,7 +929,7 @@ public class Audit3Attiny13AnalogTests
             break
             """);
         sim.RunToBreak();
-        Assert.That((sim.Data[20], sim.Data[21]), Is.EqualTo((1, 204)));
+        Assert.That((sim.Data[20], sim.Data[21]), Is.EqualTo((1, 205)));
     }
 
     [Test(Description = "14.7: \"If another interrupt wakes up the CPU before the ADC conversion is complete, the interrupt will be executed, and an ADC Conversion Complete interrupt request will be generated " +

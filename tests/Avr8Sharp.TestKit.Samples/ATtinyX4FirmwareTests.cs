@@ -281,7 +281,7 @@ public class ATtinyX4FirmwareTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(tiny.Data[0x60] | tiny.Data[0x61] << 8, Is.EqualTo(112), "0.55 V against 5 V");
+            Assert.That(tiny.Data[0x60] | tiny.Data[0x61] << 8, Is.EqualTo(113), "0.55 V against 5 V: 112.64 LSB, the nearest code");
             Assert.That(tiny.Data[0x62] | tiny.Data[0x63] << 8, Is.EqualTo(512), "0.55 V against 1.1 V");
             Assert.That(tiny.Data[0x64], Is.EqualTo(0x5A));
             Assert.That(tiny.Data[0x65], Is.EqualTo(0xFF));
