@@ -879,9 +879,11 @@ public class TwiPeripheral
     private bool SdaLevel => _port!.ReadPin(_config.SdaPin);
     private bool SclLevel => _port!.ReadPin(_config.SclPin);
 
-    // "While the TWINT Flag is set, the SCL low period is stretched" (TWCR): for the statuses of an addressed
-    // slave. 0x38 and 0x00 release the bus, and a master holds SCL low itself.
-    private bool SlaveHoldsScl => IsClockStretched && _state is >= STATUS_SLAVE_SLAW_ACK and <= STATUS_SLAVE_LAST_DATA_ACK;
+    // "While the TWINT Flag is set, the SCL low period is stretched" (TWCR); "As long as the TWINT Flag is set, the SCL
+    // line is held low" (Control Unit): for the statuses of an addressed slave, and for 0x38 and 0x00, where the bus
+    // "will be released" only once TWINT is written (Table 22-2; Table 22-6, with TWSTO). A master holds SCL low itself.
+    private bool SlaveHoldsScl => IsClockStretched
+        && _state is >= STATUS_SLAVE_SLAW_ACK and <= STATUS_SLAVE_LAST_DATA_ACK or STATUS_DATA_LOST_ARBITRATION or STATUS_BUS_ERROR;
 
     private void TwcrPins(byte value, bool clearInt)
     {

@@ -79,6 +79,10 @@ public class TwiMultiMaster
         Until (() => slow.Twint);
         Assert.That (slow.Status, Is.EqualTo (0x38), "arbitration lost in SLA, not addressed");
         Assert.That (slow.Cpu.Mmio.Data[TWDR], Is.EqualTo (0xA4), "TWDR holds the winner's address, the last byte on the bus");
+        // "As long as the TWINT Flag is set, the SCL line is held low" (Control Unit): the loser stretches the bus until
+        // its firmware takes the interrupt, as the Wire library's ISR does at once
+        fast.Cpu.Cycles++; slow.Cpu.Cycles++; fast.Cpu.Tick (); slow.Cpu.Tick ();
+        slow.Cpu.WriteData (TWCR, TWINT | TWEN);
         Until (() => fast.Twint);
         Assert.That (fast.Status, Is.EqualTo (0x20), "the winner sends its address to the end: nobody answers");
 
