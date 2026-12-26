@@ -87,6 +87,50 @@ public class ATtiny85PeripheralTests
         });
     }
 
+    // Three-wire mode clocked from USCK: the host shifts a byte in while the chip sleeps
+    [TestCase(0x20, true, TestName = "The USI counter overflow wakes the chip from idle")]
+    [TestCase(0x28, false, TestName = "The USI counter overflow does not wake the chip from ADC noise reduction")]
+    [TestCase(0x30, false, TestName = "The USI counter overflow does not wake the chip from power-down")]
+    public void Usi_OverflowWakesFromIdleOnly(int mcucr, bool wakes)
+    {
+        const int USISR = 0x2E, USIOIF = 0x40, R21 = 21;
+        var tiny = new ATtiny85Simulation();
+        tiny.WithAsm($@"
+            rjmp main
+        .org 0x1C               ; USI overflow, vector 14
+            rjmp isr
+        isr:
+            inc  r21
+            ldi  r17, 0x40
+            out  0x0E, r17      ; USISR: write a one to USIOIF
+            reti
+        main:
+            ldi  r16, {mcucr}
+            out  0x35, r16      ; MCUCR: SE and the mode
+            ldi  r16, 0x58
+            out  0x0D, r16      ; USICR: USIOIE, three-wire, external clock
+            sei
+        loop:
+            sleep
+            rjmp loop
+        ");
+        tiny.RunCycles(200);
+        Assert.That(tiny.Cpu.IsSleeping, Is.True);
+
+        for (var edge = 0; edge < 16; edge++)
+        {
+            tiny.PortB.SetPinValue(2, edge % 2 == 0);
+            tiny.RunCycles(50);
+        }
+        tiny.RunCycles(200);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Data[R21], Is.EqualTo(wakes ? 1 : 0));
+            Assert.That(tiny.Data[USISR] & USIOIF, Is.EqualTo(wakes ? 0 : USIOIF), wakes ? "served" : "set, and waiting for another wake-up");
+        });
+    }
+
     [Test]
     public void Timer1_TccrWrite_DoesNotFreezePb1High()
     {

@@ -285,15 +285,17 @@ public unsafe partial class Cpu
 
 	// "If an enabled interrupt occurs while the MCU is in a sleep mode, the MCU wakes up" (Sleep Modes).
 	// With I clear nothing is served, so nothing wakes it. SPM and EEPROM ready wake it from idle and
-	// ADC noise reduction only (the table of wake-up sources); the other sources that a mode does not
-	// allow stand on a stopped clock and raise no request at all.
+	// ADC noise reduction only, the USI counter overflow from idle only (the table of wake-up sources);
+	// the other sources that a mode does not allow stand on a stopped clock and raise no request at all.
 	private bool WakeRequested ()
 	{
 		if (_nextInterrupt < 0 || (_data[95] & 0x80) == 0) return false;
-		var deep = SleepMode is not (SleepMode.Idle or SleepMode.AdcNoiseReduction);
+		var mode = SleepMode;
+		var deep = mode is not (SleepMode.Idle or SleepMode.AdcNoiseReduction);
 		for (var i = (int)_nextInterrupt; i <= _maxInterrupt; i++) {
 			var pending = _pendingInterrupts[i];
-			if (pending != null && !(deep && pending.WakesFromIdleAndAdcOnly)) return true;
+			if (pending == null) continue;
+			if (pending.WakesFromIdleOnly ? mode == SleepMode.Idle : !(deep && pending.WakesFromIdleAndAdcOnly)) return true;
 		}
 		return false;
 	}
@@ -686,6 +688,11 @@ public class InterruptConfig (byte address, ushort enableRegister, int enableMas
 	/// has woken the CPU.
 	/// </summary>
 	public bool WakesFromIdleAndAdcOnly;
+	/// <summary>
+	/// The request wakes a sleeping CPU from idle only, although its source needs no clock of the chip
+	/// and can raise it in any mode: the counter overflow of the USI on an external clock.
+	/// </summary>
+	public bool WakesFromIdleOnly;
 }
 
 public struct ClockEventEntry

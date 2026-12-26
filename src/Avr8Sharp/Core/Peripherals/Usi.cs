@@ -117,7 +117,12 @@ public class UsiPeripheral
             enableRegister: config.USICR,
             enableMask: USIOIE,
             constant: true
-        );
+        )
+        {
+            // Of the USI only the start condition is a wake-up source of power-down and ADC noise reduction
+            // ("only ... USI start condition interrupt ... can wake up the MCU"): the overflow wakes from idle
+            WakesFromIdleOnly = true
+        };
 
         port.AddPeripheralInput(config.ClockPin, ClockPinChanged);
         port.AddPeripheralInput(config.DataInputPin, DataPinChanged);
