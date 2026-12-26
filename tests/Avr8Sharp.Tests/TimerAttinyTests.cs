@@ -382,7 +382,9 @@ public class TimerAttiny : AvrTestBase
     public void CompareMatchClearsPin()
     {
         Cpu.WriteData(DDRB, 1 << PB1);
-        Cpu.WriteData(PORTB, 1 << PB1);
+        // OC1A is low after a reset, whatever PORTB1 is: set it with a forced match first
+        Cpu.WriteData(TCCR1, COM1A1 | COM1A0);
+        Cpu.WriteData(GTCCR, FOC1A);
         Cpu.WriteData(OCR1A, 5);
         Cpu.WriteData(TCCR1, COM1A1 | CS10);
         Start(1);

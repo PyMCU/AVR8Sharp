@@ -170,6 +170,10 @@ public class AttinyTimer1Peripheral
     private bool _matchWaveHigh;
     // OC1A, OC1B, inverted OC1A, inverted OC1B: whether the timer holds the pin
     private readonly bool[] _connected = new bool[4];
+    // The same four outputs as the timer drives them, bit n for output n: the port shows "OC1A" from the timer, not
+    // PORTB1, while "OC1A Enable" is set (Table 10-5, PVOV), so a pin handed to the timer takes this level. Low after a
+    // reset; only the actions COM1x selects move it, so it keeps its level while COM1x is 0
+    private byte _oc;
 
     private readonly InterruptConfig _ovf;
     private readonly InterruptConfig _ocfa;
@@ -746,6 +750,7 @@ public class AttinyTimer1Peripheral
         _ocrC = 0xff;
         Array.Clear(_wave);
         Array.Clear(_connected);
+        _oc = 0;
         _riseUnit[0] = _riseUnit[1] = ulong.MaxValue;
         _matchWaveUnit = ulong.MaxValue;
         _cpu.Mmio.Data[_config.TCCR1] = 0;
@@ -1042,19 +1047,16 @@ public class AttinyTimer1Peripheral
             3 => PinOverrideMode.Set,
             _ => PinOverrideMode.None,
         };
-        if (mode != PinOverrideMode.None) SetPin(channelA, mode);
-    }
-
-    private void SetPin(bool channelA, PinOverrideMode mode)
-    {
-        if (_cpu.GpioByPort.TryGetValue(_config.ComparatorPort, out var port))
-        {
-            port.TimerOverridePin(channelA ? _config.ComparatorPinA : _config.ComparatorPinB, mode);
-        }
+        if (mode == PinOverrideMode.None) return;
+        var ch = channelA ? 0 : 1;
+        var high = mode == PinOverrideMode.Set || mode == PinOverrideMode.Toggle && (_oc & (1 << ch)) == 0;
+        SetOutput(ch, false, high);
     }
 
     private void SetOutput(int channel, bool inverted, bool high)
     {
+        var bit = 1 << (inverted ? 2 + channel : channel);
+        _oc = (byte)(high ? _oc | bit : _oc & ~bit);
         if (!_cpu.GpioByPort.TryGetValue(_config.ComparatorPort, out var port)) return;
         var pin = inverted
             ? channel == 0 ? _config.ComparatorPinAInverted : _config.ComparatorPinBInverted
@@ -1134,7 +1136,8 @@ public class AttinyTimer1Peripheral
     {
         if (_connected[output] == connected) return;
         _connected[output] = connected;
-        port.TimerOverridePin(pin, connected ? PinOverrideMode.Enable : PinOverrideMode.None);
+        port.TimerOverridePin(pin, !connected ? PinOverrideMode.None
+            : (_oc & (1 << output)) != 0 ? PinOverrideMode.Set : PinOverrideMode.Clear);
     }
 
     /// <summary>Puts a freshly enabled PWM output at the level the waveform has at the current count.</summary>

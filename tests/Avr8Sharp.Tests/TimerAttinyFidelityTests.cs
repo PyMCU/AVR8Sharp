@@ -801,6 +801,53 @@ public class TimerAttinyFidelity : AvrTestBase
         Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High));
     }
 
+    // The OC1A level is the timer's, not PORTB1's: the port shows "OC1A" from the timer while "OC1A Enable" is set
+    // (Table 10-5, PVOV), and the timer drives OC1A only through COM1A ("Toggle the OC1A output line", Table 12-4;
+    // FOC1A acts "according to the values already set in COM1A1 and COM1A0")
+
+    [Test(Description = "After a reset OC1A is low: with PORTB1 set, COM1A = 11 and no match yet the pin is low")]
+    public void Oc1aStartsLowNotFromPortb()
+    {
+        Cpu.WriteData(PORTB, 1 << 1);
+        Cpu.WriteData(DDRB, 1 << 1);
+        Cpu.WriteData(TCCR1, COM1A1 | COM1A0);
+        PassInputSynchronisation();
+        Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low));
+    }
+
+    [Test(Description = "A level FOC1A gave OC1A is kept while COM1A is 0 and shown again when COM1A is set")]
+    public void Oc1aKeepsAForcedLevelWhileDisconnected()
+    {
+        Cpu.WriteData(DDRB, 1 << 1);
+        Cpu.WriteData(TCCR1, COM1A1 | COM1A0);
+        Cpu.WriteData(GTCCR, FOC1A);
+        PassInputSynchronisation();
+        Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High), "forced high");
+        Cpu.WriteData(TCCR1, 0);
+        PassInputSynchronisation();
+        Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low), "PORTB1");
+        Cpu.WriteData(TCCR1, COM1A1);
+        PassInputSynchronisation();
+        Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High), "OC1A again, no match yet");
+    }
+
+    [Test(Description = "A match toggles OC1A while PB1 is an input; with COM1A = 0 a match does nothing; OC1A shows when COM1A is set again")]
+    public void Oc1aMovedByAMatchWhilePb1IsAnInput()
+    {
+        Cpu.WriteData(OCR1A, 10);
+        Cpu.WriteData(TCCR1, COM1A0 | 1);
+        Start(1);
+        RunPinsTo(1 + 20);
+        Cpu.WriteData(TCCR1, 1);
+        PassInputSynchronisation();
+        RunPinsTo(1 + 256 + 20);
+        Cpu.WriteData(DDRB, 1 << 1);
+        Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.Low), "PORTB1");
+        Cpu.WriteData(TCCR1, COM1A1 | 1);
+        PassInputSynchronisation();
+        Assert.That(_portB.GetPinState(1), Is.EqualTo(PinState.High), "toggled once, by the match while COM1A was 01");
+    }
+
     [Test(Description = "PSR1 reads as zero, but with TSM set the PSR0 bit Timer0 owns stays set")]
     public void TsmKeepsPsr0()
     {
