@@ -518,7 +518,7 @@ public class TwiPeripheral
     {
         _busy = true;
         _awaitingCompletion = true;
-        _eventStartCycle = _clock.Cycles;
+        _eventStartCycle = ClockNow;
         var onPins = _pinsTaken && BusOnPins;
         _onPins = onPins;
         // On the pins the Complete call comes when the last edge is done: no wire time to add
@@ -545,8 +545,9 @@ public class TwiPeripheral
     /// </summary>
     private void Finish(Action apply)
     {
-        var remaining = _busy ? (long)(_eventStartCycle + _eventWireCycles) - (long)_clock.Cycles : 0;
-        if (remaining <= 0)
+        // By the cycle the Complete call is made in (a clock event's own cycle, not the one it is served in)
+        var due = _eventStartCycle + _eventWireCycles;
+        if (!_busy || due <= ClockNow)
         {
             _deferred = null;
             _busy = false;
@@ -556,14 +557,14 @@ public class TwiPeripheral
 
         _deferred = apply;
         _cpu.CancelClockEvent(_completeDeferredEvent);
-        _completeDeferredEvent = _cpu.ScheduleClockEvent(_completeDeferred ??= () =>
+        _completeDeferredEvent = At(_completeDeferred ??= () =>
         {
             if (_deferred == null) return;
             var action = _deferred;
             _deferred = null;
             _busy = false;
             action();
-        }, (int)remaining, _clock);
+        }, due);
     }
 
     // Ends every transfer, as clearing TWEN does: nothing in flight or queued is applied later
@@ -1082,8 +1083,7 @@ public class TwiPeripheral
     {
         _wireStage = stage;
         _wireDue += (ulong)cycles;
-        var now = _clock.Cycles;
-        _wireEvent = _cpu.ScheduleClockEvent(_wireStepAction ??= WireStep, _wireDue > now ? (int)(_wireDue - now) : 0, _clock);
+        _wireEvent = At(_wireStepAction ??= WireStep, _wireDue);
     }
 
     // The TWI clock's count on the cycle the event or edge being handled happened, which Cycles may have passed
@@ -1097,6 +1097,16 @@ public class TwiPeripheral
             var now = (long)_clock.Cycles + shift;
             return _clock.Running && now >= 0 ? (ulong)now : _clock.Cycles;
         }
+    }
+
+    // A clock event on the cycle of the TWI's clock it is due on. A callback served after the instruction that was running
+    // when it fell due may find that cycle passed for the next event it schedules: that one is then served with the others
+    // due, at once, with Cpu.EventCycle its own cycle, so what the TWI does does not follow the instructions.
+    private ClockEventHandle At(Action action, ulong due)
+    {
+        var now = _clock.Cycles;
+        if (due > now || !_clock.Running) return _cpu.ScheduleClockEvent(action, due > now ? (int)(due - now) : 1, _clock);
+        return _cpu.ScheduleClockEventAt(action, _cpu.Cycles - (now - due));
     }
 
     private void WireStep()

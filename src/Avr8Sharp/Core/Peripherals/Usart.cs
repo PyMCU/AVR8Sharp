@@ -675,6 +675,16 @@ public class UsartPeripheral
     // cycle of a host's write or of a clock event
     private ulong Landing => (ulong)((long)_clock.Cycles + ((long)_cpu.EventCycle - (long)_cpu.Cycles));
 
+    // A clock event on the cycle of the USART's clock it is due on. A callback served after the instruction that was
+    // running when it fell due may find that cycle passed for the next event it schedules: that one is then served with the
+    // others due, at once, with Cpu.EventCycle its own cycle, so what the USART does does not follow the instructions.
+    private ClockEventHandle At(Action action, ulong due)
+    {
+        var now = _clock.Cycles;
+        if (due > now || !_clock.Running) return _cpu.ScheduleClockEvent(action, due > now ? (int)(due - now) : 1, _clock);
+        return _cpu.ScheduleClockEventAt(action, _cpu.Cycles - (now - due));
+    }
+
     private void RestartBaudCount()
     {
         // The down-counter is loaded where the UBRRnL write lands
@@ -886,7 +896,7 @@ public class UsartPeripheral
         while (((_txFrame >> next) & 1) == level) next++;
         _txBit = next;
         var due = _txFrameStart + (ulong)(next * _cachedBitCycles);
-        _txEdgeEvent = _cpu.ScheduleClockEvent(_txEdgeAction, (int)((long)due - (long)_clock.Cycles), _clock);
+        _txEdgeEvent = At(_txEdgeAction, due);
     }
 
     // A falling edge on RXD starts a frame. "Sample 1 denote[s] the first zero-sample" (datasheet, Asynchronous Clock
@@ -910,7 +920,7 @@ public class UsartPeripheral
         var samplesPerBit = Multiplier;
         var sample = _rxBit * samplesPerBit + samplesPerBit / 2 - 1 + _rxSample;
         var due = _rxFrameStart + (ulong)(sample * (UBRR + 1));
-        _rxSampleEvent = _cpu.ScheduleClockEvent(_rxSampleAction, (int)((long)due - (long)_clock.Cycles), _clock);
+        _rxSampleEvent = At(_rxSampleAction, due);
     }
 
     private void RxSample()
@@ -1012,8 +1022,7 @@ public class UsartPeripheral
     {
         _cpu.CancelClockEvent(_xckEvent);
         _xckDue = due;
-        var now = _clock.Cycles;
-        _xckEvent = _cpu.ScheduleClockEvent(_xckFreeAction, due > now ? (int)(due - now) : 0, _clock);
+        _xckEvent = At(_xckFreeAction, due);
     }
 
     // "The down-counter ... is loaded with the UBRRn value each time the counter has counted down to zero" (The Baud
@@ -1055,31 +1064,25 @@ public class UsartPeripheral
         _xckStart = start;
         _xckEdge = 0;
         _xckPort!.SetAlternateValue(_config.XckPin, XckIdleHigh);
-        if (!SetUpOnLeadingEdge && ScheduleXckEdge()) return;
-        XckEdge();
+        if (!SetUpOnLeadingEdge) ScheduleXckEdge();
+        else XckEdge();
     }
 
     // Edge 2n is the leading edge of bit n: at the start of the bit when data changes on it, in mid-bit otherwise
-    private bool ScheduleXckEdge()
+    private void ScheduleXckEdge()
     {
         var halfBits = SetUpOnLeadingEdge ? _xckEdge : _xckEdge + 1;
-        var due = _xckStart + (ulong)(halfBits * (UBRR + 1));
-        if (due <= _clock.Cycles) return false;
-        _xckEvent = _cpu.ScheduleClockEvent(_xckEdgeAction, (int)(due - _clock.Cycles), _clock);
-        return true;
+        _xckEvent = At(_xckEdgeAction, _xckStart + (ulong)(halfBits * (UBRR + 1)));
     }
 
     private void XckEdge()
     {
-        var setUpLeading = SetUpOnLeadingEdge;
-        var idle = XckIdleHigh;
-        do
-        {
-            var leading = (_xckEdge & 1) == 0;
-            _xckPort!.SetAlternateValue(_config.XckPin, leading != idle);
-            ShiftEdge(leading == setUpLeading);
-            if (++_xckEdge == 2 * _shiftLength) return;
-        } while (!ScheduleXckEdge());
+        // One edge an event, each on its own cycle (see At)
+        var leading = (_xckEdge & 1) == 0;
+        _xckPort!.SetAlternateValue(_config.XckPin, leading != XckIdleHigh);
+        ShiftEdge(leading == SetUpOnLeadingEdge);
+        if (++_xckEdge == 2 * _shiftLength) return;
+        ScheduleXckEdge();
     }
 
     // A slave shifts on the edges it sees on XCK. "External clock input from the XCKn pin is sampled by a
@@ -1105,7 +1108,7 @@ public class UsartPeripheral
         // the other edge correct at every legal rate.
         // The edge is dated from Cpu.EventCycle, the cycle the level is at the pin from: for a level from outside, and for
         // a PORT write that moves an input XCK through its pull-up (its landing, PINx from one cycle later, Figure 14-4).
-        var due = _clock.Cycles + (_cpu.EventCycle + XckEdgeDelay - _cpu.Cycles);
+        var due = Landing + XckEdgeDelay;
         // shortcut: more than eight edges within two cycles is far above fosc / 4; the oldest arrives early to make room
         if (_xckLineCount == XckLineCapacity) XckLineArrive();
         var tail = (_xckLineHead + _xckLineCount) & (XckLineCapacity - 1);
@@ -1113,7 +1116,7 @@ public class UsartPeripheral
         _xckLineSetUp[tail] = setUp;
         _xckLineRxd[tail] = RxdLevel;
         if (++_xckLineCount == 1)
-            _xckLineEvent = _cpu.ScheduleClockEvent(_xckLineAction, (int)(due - _clock.Cycles), _clock);
+            _xckLineEvent = At(_xckLineAction, due);
     }
 
     // From the pin to the shift registers: one clock to PINx (the synchronisation register), one in the edge detector
@@ -1130,10 +1133,11 @@ public class UsartPeripheral
     // One clock event serves the edges on their way, without allocating per edge
     private void ServeXckLine()
     {
-        var now = _clock.Cycles;
+        // The edges due by this event's own cycle, not by the cycle it is served in: a later one has an event of its own
+        var now = Landing;
         while (_xckLineCount > 0 && _xckLineDue[_xckLineHead] <= now) XckLineArrive();
         if (_xckLineCount > 0)
-            _xckLineEvent = _cpu.ScheduleClockEvent(_xckLineAction, (int)(_xckLineDue[_xckLineHead] - now), _clock);
+            _xckLineEvent = At(_xckLineAction, _xckLineDue[_xckLineHead]);
     }
 
     private void XckLineArrive()
@@ -1166,13 +1170,13 @@ public class UsartPeripheral
             // that would set up the next bit; the next frame starts on that edge
             if (_xckFree && _shiftLoaded && _shiftFromPin && _shiftSampled == _shiftLength)
             {
-                _txFrameEnd = _clock.Cycles;
+                _txFrameEnd = Landing;
                 TxFrameEnd();
             }
             // An idle synchronous master takes a byte from the buffer on this tick of txclk
             else if (_xckFree && !_txShiftBusy && _txBufferFull && (TxEnable || _txCommitted))
             {
-                StartShift(_clock.Cycles);
+                StartShift(Landing);
                 _cpu.SetInterruptFlag(_udre);
             }
             if (!_shiftLoaded || _shiftSetUp == _shiftLength) return;
@@ -1191,7 +1195,7 @@ public class UsartPeripheral
         if (++_shiftSampled == _shiftLength && _shiftFromPin && !_xckFree)
         {
             // A slave's frame is out when its last bit is sampled; the next one waits for the next edges
-            _txFrameEnd = _clock.Cycles;
+            _txFrameEnd = Landing;
             TxFrameEnd();
         }
     }

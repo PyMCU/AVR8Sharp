@@ -401,30 +401,35 @@ public class SpiPeripheral
 	// Edge 2n is the leading edge of bit n; the byte is complete after the 16th edge, eight SCK periods after the SPDR write
 	void MasterEdge ()
 	{
+		// One edge an event, each on its own cycle (see At)
+		if (_edge == 2 * BitsPerByte) {
+			CompleteTransfer (_masterIn);
+			return;
+		}
 		var spcr = _cpu.Mmio.Data[_config.SPCR];
 		var cpha = (spcr & SPCR_CPHA) != 0;
-		while (true) {
-			if (_edge == 2 * BitsPerByte) {
-				CompleteTransfer (_masterIn);
-				return;
-			}
-			var leading = (_edge & 1) == 0;
-			var bit = _edge >> 1;
-			_port!.SetAlternateValue (_config.SckPin, leading != ((spcr & SPCR_CPOL) != 0));
-			if (leading != cpha) {
-				if (_sampleMiso && _port.ReadPin (_config.MisoPin)) _masterIn |= BitMask (bit);
-			} else {
-				var next = cpha ? bit : bit + 1;
-				if (next < BitsPerByte) _port.SetAlternateValue (_config.MosiPin, (_masterOut & BitMask (next)) != 0);
-			}
-			_edge++;
-			var offset = _edge == 2 * BitsPerByte || cpha ? _edge * _halfPeriod : (_edge + 1) * _halfPeriod;
-			var due = _transferStart + (ulong)offset;
-			if (due > _clock.Cycles) {
-				_transferEvent = _cpu.ScheduleClockEvent (_masterEdgeAction, (int)(due - _clock.Cycles), _clock);
-				return;
-			}
+		var leading = (_edge & 1) == 0;
+		var bit = _edge >> 1;
+		_port!.SetAlternateValue (_config.SckPin, leading != ((spcr & SPCR_CPOL) != 0));
+		if (leading != cpha) {
+			if (_sampleMiso && _port.ReadPin (_config.MisoPin)) _masterIn |= BitMask (bit);
+		} else {
+			var next = cpha ? bit : bit + 1;
+			if (next < BitsPerByte) _port.SetAlternateValue (_config.MosiPin, (_masterOut & BitMask (next)) != 0);
 		}
+		_edge++;
+		var offset = _edge == 2 * BitsPerByte || cpha ? _edge * _halfPeriod : (_edge + 1) * _halfPeriod;
+		_transferEvent = At (_masterEdgeAction, _transferStart + (ulong)offset);
+	}
+
+	// A clock event on the cycle of the SPI's clock it is due on. A callback served after the instruction that was running
+	// when it fell due may find that cycle passed for the next event it schedules: that one is then served with the others
+	// due, at once, with Cpu.EventCycle its own cycle, so what the SPI does does not follow the instructions.
+	ClockEventHandle At (Action action, ulong due)
+	{
+		var now = _clock.Cycles;
+		if (due > now || !_clock.Running) return _cpu.ScheduleClockEvent (action, due > now ? (int)(due - now) : 1, _clock);
+		return _cpu.ScheduleClockEventAt (action, _cpu.Cycles - (now - due));
 	}
 
 	void ClearFlagsSeenInSpsr ()
