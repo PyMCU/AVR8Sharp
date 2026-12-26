@@ -372,6 +372,22 @@ public class TwiStatusTableXCellsBytePath : AvrTestBase
 
         Assert.That(_twi.SimulateIncomingAddress(check == "GCA" ? (byte)0x00 : (byte)0x42, true), Is.EqualTo(check != "GCA"));
     }
+
+    [Test(Description = "Table 22-3, 0x40, No TWDR action, 0 0 1 0: \"Data byte will be received and NOT ACK will be returned\": the byte is " +
+                        "read with a NOT ACK, 0x58, and TWDR holds it")]
+    public void MasterReceiverNotAckAfter0x40()
+    {
+        ReachMaster(0x40);
+
+        Step(TWINT | TWEN);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_handler.Events, Is.EqualTo(new[] { "RN" }));
+            Assert.That(Status, Is.EqualTo(0x58));
+            Assert.That(Cpu.ReadData(TWDR), Is.EqualTo(0x66));
+        });
+    }
 }
 
 /// <summary>
@@ -835,6 +851,37 @@ public class TwiStatusTableXCellsPins
         {
             Assert.That(master, Is.EqualTo(0x20), "general call not acknowledged");
             Assert.That(s.Twint, Is.False);
+        });
+    }
+
+    [Test(Description = "Table 22-6 on the pins, 0xF8, No TWDR action, No TWCR action: \"No relevant state information available; TWINT = 0\", " +
+                        "\"Wait or proceed current transfer\": while a master sends its address and a slave receives a byte on SDA and SCL, each " +
+                        "reads 0xF8 with TWINT clear, and the transfer goes on to its next status")]
+    public void NoRelevantStateBetweenStates()
+    {
+        var m = Add(new Chip());
+        var s = Add(new Chip(0x84, TWEN | TWEA));
+        Do(m, TWINT | TWSTA | TWEN);
+        m.Twdr = 0x84;
+        m.W(TWINT | TWEN);
+        Run(40);
+        var masterMid = (m.Twint, m.Cpu.ReadData(0xb9) & 0xf8);
+        Until(() => m.Twint);
+        var masterAfter = m.Status;
+        Assert.That(s.Status, Is.EqualTo(0x60), "status reached");
+        s.W(TWINT | TWEA | TWEN);
+        m.Twdr = 0x3C;
+        m.W(TWINT | TWEN);
+        Run(40);
+        var slaveMid = (s.Twint, s.Cpu.ReadData(0xb9) & 0xf8);
+        Until(() => m.Twint && s.Twint);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(masterMid, Is.EqualTo((false, 0xf8)));
+            Assert.That(masterAfter, Is.EqualTo(0x18));
+            Assert.That(slaveMid, Is.EqualTo((false, 0xf8)));
+            Assert.That((m.Status, s.Status, s.Twdr), Is.EqualTo((0x28, 0x80, (byte)0x3C)));
         });
     }
 }
