@@ -108,12 +108,11 @@ public class EepromPeripheral
             // EEPROM write takes place" (EECR): only a window opened by an earlier write counts.
             var writeEnabled = cpu.Cycles < _writeEnabledCycles;
 
-            // EEPE is set only by the write sequence below and cleared by hardware when the
-            // programming finishes; writing zero to it (e.g. toggling EERIE) must not clear it.
-            var keepEepe = (eecr & EEPE) == 0 ? cpu.Mmio.Data[_config.EECR] & EEPE : 0;
+            // EEPE is set only by the write sequence below and cleared by hardware when the programming finishes: the
+            // bit written is never stored, so EEPE reads one only while a write is in progress
             // "While EEPE is set, any write to EEPMn will be ignored"
-            var kept = cpu.Cycles < _writeCompleteCycles ? EEPM0 | EEPM1 : 0;
-            cpu.Mmio.Data[_config.EECR] = (byte)((cpu.Mmio.Data[_config.EECR] & ~(EECR_WRITE_MASK & ~kept)) | (eecr & EECR_WRITE_MASK & ~kept) | keepEepe);
+            var kept = EEPE | (cpu.Cycles < _writeCompleteCycles ? EEPM0 | EEPM1 : 0);
+            cpu.Mmio.Data[_config.EECR] = (byte)((cpu.Mmio.Data[_config.EECR] & ~(EECR_WRITE_MASK & ~kept)) | (eecr & EECR_WRITE_MASK & ~kept));
             // A page operation holds the request back on the chips where it does (see SelfProgrammingStarted)
             if ((eecr & EERIE) == 0 || cpu._selfProgramming?.HoldsEepromReady != true) cpu.UpdateInterruptEnable(_eer, eecr);
 
@@ -143,11 +142,7 @@ public class EepromPeripheral
             {
                 // If EEMPE is zero, setting EEPE will have no effect; nor does it while self-programming writes the flash:
                 // "The EEPROM can not be programmed during a CPU write to the Flash memory" (megas; the ATtinies halt the CPU)
-                if (!writeEnabled || cpu._selfProgramming?.Busy == true)
-                {
-                    if (cpu.Cycles >= _writeCompleteCycles) cpu.Mmio.Data[_config.EECR] &= ~EEPE & 0xFF;
-                    return true;
-                }
+                if (!writeEnabled || cpu._selfProgramming?.Busy == true) return true;
 
                 if (cpu.Cycles < _writeCompleteCycles)
                 {
