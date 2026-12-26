@@ -93,8 +93,9 @@ public class Audit5M2560W_WakeUpCycleTests
         ("INT5 low level", 0x0C, "ldi r16,0x20\n out 0x1D,r16", m => m.PortE, 5, false, 0),
         ("INT6 low level", 0x0E, "ldi r16,0x40\n out 0x1D,r16", m => m.PortE, 6, false, 0),
         ("INT7 low level", 0x10, "ldi r16,0x80\n out 0x1D,r16", m => m.PortE, 7, false, 0),
-        ("INT4 falling edge", 0x0A, "ldi r16,0x02\n sts 0x6A,r16\n ldi r16,0x10\n out 0x1D,r16", m => m.PortE, 4, true, 0),
-        ("INT7 any change", 0x10, "ldi r16,0x40\n sts 0x6A,r16\n ldi r16,0x80\n out 0x1D,r16", m => m.PortE, 7, true, 0),
+        // EICRB: "The value on the INT7:4 pins are sampled before detecting edges": the flag one clock after the level
+        ("INT4 falling edge", 0x0A, "ldi r16,0x02\n sts 0x6A,r16\n ldi r16,0x10\n out 0x1D,r16", m => m.PortE, 4, true, 1),
+        ("INT7 any change", 0x10, "ldi r16,0x40\n sts 0x6A,r16\n ldi r16,0x80\n out 0x1D,r16", m => m.PortE, 7, true, 1),
         ("PCINT0 (PB0)", 0x12, "ldi r16,0x01\n sts 0x6B,r16\n sts 0x68,r16", m => m.PortB, 0, true, 3),
         ("PCINT8 (PE0)", 0x14, "ldi r16,0x01\n sts 0x6C,r16\n ldi r16,0x02\n sts 0x68,r16", m => m.PortE, 0, true, 3),
         ("PCINT15 (PJ6)", 0x14, "ldi r16,0x80\n sts 0x6C,r16\n ldi r16,0x02\n sts 0x68,r16", m => m.PortJ, 6, true, 3),
@@ -132,7 +133,7 @@ public class Audit5M2560W_WakeUpCycleTests
     {
         foreach (Mode mode in Enum.GetValues(typeof(Mode)))
             for (var i = 0; i < Pins.Length; i++)
-                if (Pins[i].Sync != 0)
+                if (Pins[i].Name.StartsWith("PCINT"))
                     yield return new TestCaseData(mode, i).SetName($"{mode}: {Pins[i].Name} changed by the host now");
     }
 
