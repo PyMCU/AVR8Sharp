@@ -188,7 +188,10 @@ public class EepromPeripheral
 
                 // The write before is done, only no Tick() has applied it yet: one write in flight at a time
                 CompletePendingWrite();
-                _writeCompleteCycles = cpu.Cycles + (ulong)duration;
+                // The programming time counts from the landing of the EEPE write, by the rule (a write lands at the end of
+                // its cycle): the write by an instruction in cycle C ends at C + 1 + duration
+                var started = cpu.EventCycle;
+                _writeCompleteCycles = started + (ulong)duration;
                 cpu.Mmio.Data[_config.EECR] |= EEPE;
                 cpu._selfProgramming?.EepromWriteStarted();
                 // Queued above while EEPE was still clear: no EE READY during a write (8.6.3)
@@ -198,7 +201,7 @@ public class EepromPeripheral
                 _pendingAddr = capturedAddr;
                 _pendingData = capturedData;
                 _completionQueued = true;
-                _completeWriteEvent = cpu.ScheduleClockEvent(_completeWriteAction, duration);
+                _completeWriteEvent = cpu.ScheduleClockEvent(_completeWriteAction, (int)(_writeCompleteCycles - cpu.Cycles));
 
                 cpu.Cycles += 2;
             }
