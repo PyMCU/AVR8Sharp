@@ -1034,6 +1034,48 @@ public class Audit3Attiny13SystemTests
         });
     }
 
+    [Test(Description = "16.7: \"If a reset occurs while a write operation is in progress, the write operation will be completed\"")]
+    public void ResetDuringAPageWriteCompletesIt()
+    {
+        var sim = Programmer($"""
+                ldi r30, 0x00
+                ldi r31, 0x02
+                ldi r16, 0x5A
+                mov r0, r16
+                mov r1, r16
+            {LoadOne}
+                ldi r17, 0x05       ; PGWRT
+                out 0x37, r17
+                spm
+                break
+            """);
+        sim.RunInstructions(10);
+        sim.RunCycles(1000);                     // halted in the page write
+        var during = sim.Cpu.ProgramMemory[0x100];
+        sim.Reset();
+        Assert.Multiple(() =>
+        {
+            Assert.That(during, Is.EqualTo(0xFFFF), "not yet written");
+            Assert.That(sim.Cpu.ProgramMemory[0x100], Is.EqualTo(0x5A5A), "completed at the reset");
+        });
+    }
+
+    [Test(Description = "17.1 Table 17-1: LB2 and LB1 default \"1 (unprogrammed)\", bits 7:2 \"1\"; read by RFLB with Z = 0x0001 (16.6.1)")]
+    public void DefaultLockBitsReadOne()
+    {
+        var sim = new ATtiny13Simulation();
+        sim.WithAsm("""
+                ldi r16, 0x09
+                ldi r31, 0
+                ldi r30, 1
+                out 0x37, r16
+                lpm r20, Z
+                break
+            """);
+        sim.RunToBreak();
+        Assert.That(sim.Data[20], Is.EqualTo(0xFF));
+    }
+
     // ── 17 Memory Programming ───────────────────────────────────────────────
 
     [Test(Description = "17.1 Table 17-2: lock bit modes 2 and 3 disable programming and verification \"in High-voltage and Serial " +
