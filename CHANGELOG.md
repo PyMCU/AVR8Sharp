@@ -688,6 +688,9 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   `MmioController.SetImplementedBits`, `ReservedBits`, `AvrBuilder.WithReservedBits`.
 - **The start-up time after a wake-up ignored CLKPR.** The tables count cycles of the clock
   source: with the clock divided by 8, the 16K CK of a crystal last 2,048 CPU cycles.
+- **The AREF pin of the ATtinies stayed a port pin.** "Pullup and output driver are disabled on
+  PA0 when the pin is used as an external reference" (PB0 on the ATtiny85): selecting the
+  external reference in ADMUX takes the driver and the pull-up of that pin.
 - **RESET, XTAL1 and XTAL2 were ordinary port pins.** "If PB7 is used as a clock pin, DDB7,
   PORTB7 and PINB7 will all read 0", and the same for PB6 and, with RSTDISBL unprogrammed, PC6:
   the fuses now take these pins from the ports of the ATmega328P, and on the ATtinies the RESET
@@ -702,6 +705,27 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   flags pass through the synchronisation registers of the datasheet's figure (½ + 1 CK in,
   1 + ½ CK out): a write is in the counter three cycles later, and "the read back values are
   delayed for the Timer/Counter1 (TCNT1) register and flags".
+- **The 16-bit timers had no shared TEMP register.** "The same temporary register is shared
+  between all 16-bit registers": a write of a high byte goes to TEMP alone and the write of the
+  low byte stores both; a read of TCNTnL or ICRnL loads TEMP, which the read of the high byte
+  returns; OCRnx is read directly. An interrupt routine that touches a 16-bit register between
+  the two halves of an access in the main program corrupts it, as on the chip.
+- **ICRn could be written in any mode.** "The ICR1 Register can only be written when using a
+  Waveform Generation mode that utilizes the ICR1 Register for defining the counter's TOP
+  value": in the other modes the write is lost, so the mode has to be selected before ICRn is
+  written.
+- **A timer output took the PORT bit when it was connected.** Each channel has its OCnx
+  register: "If a system reset occur, the OC0x Register is reset to 0", and it keeps its value
+  through mode changes and while COMnx is 0. Setting COMnx shows that register on the pin.
+- **The FOCnx bits of TCCRnC read back as written**; they "are always read as zero".
+- **ATmega2560: sleeping again within one TOSC1 cycle** of a Timer/Counter2 wake-up now loses
+  the interrupt ("the interrupt will not occur, and the device will fail to wake up"), where
+  the ATmega328P's datasheet has it occur at once.
+- **CLKPCE and WDCE read zero during their windows.** Each reads one until hardware clears it
+  four cycles after it was written (CLKPCE also when CLKPS is written), and "rewriting the
+  CLKPCE bit within this time-out period does neither extend the time-out period, nor clear the
+  CLKPCE bit". SIGRD and SPMEN "auto-clear" after three cycles on the ATmega328P, ATmega2560 and
+  ATtiny84.
 - **The ATtiny15 compatibility mode of the ATtiny85 was missing.** "The ATtiny15 compatibility
   mode is selected by writing the code "0011" to the CKSEL fuses": Timer/Counter1 then has the
   ATtiny15's prescaler and clock select table, PCKE and PLLE are always set, OCR1B is replaced

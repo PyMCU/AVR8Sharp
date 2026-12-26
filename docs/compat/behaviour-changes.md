@@ -145,6 +145,10 @@ and the other API changes are in `CHANGELOG.md`.
 - **ADC.** If ADCL is read and a conversion completes before ADCH is read, the result is lost.
   Clearing ADEN stops a conversion in progress. On the ATmega328P, ADMUX bit 4 no longer
   selects a channel. Auto trigger sources other than free running now start conversions.
+- **16-bit timers.** ICRn can only be written in the modes that use it as TOP (8, 10, 12 and
+  14): select the mode first, as the datasheet says; a write made earlier is lost. A high byte
+  written alone waits in the shared TEMP register until the low byte is written. A timer output
+  starts from its own OCnx register (0 after a reset), not from the PORT bit, when COMnx is set.
 - **Timers.** ICRnH keeps its high byte in the 8, 9 and 10-bit modes. TIFRn bits are cleared
   by writing a one and leave the other flags alone.
 - **ATtiny85 Timer1.** TOV1 is set by an overflow from 0xFF in normal mode and at OCR1C in PWM

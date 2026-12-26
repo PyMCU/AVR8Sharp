@@ -132,7 +132,11 @@ and the pins of a crystal or an external clock are not driven and read 0 in PINx
 and PORTx keep what is written, which is all their datasheets say. With the CKOUT fuse
 programmed the clock output pin (PB0 on the ATmega328P, PE7 on the ATmega2560, PB4 on the
 ATtiny85, PB2 on the ATtiny24/44/84) is an output the port does not control; the emulator
-cannot show the clock's two edges per cycle, so the pin reads low. A host that changes a fuse
+cannot show the clock's two edges per cycle, so the pin reads low. A RESET pin, and TDI, TMS
+and TCK with JTAGEN programmed, report an input with pull-up to `GetPinState` and to
+listeners, as their override tables say, while PINx reads 0. On the ATtinies the pin of the
+external reference (PA0 on the ATtiny24/44/84, PB0 on the ATtiny85) loses its driver and its
+pull-up while ADMUX selects it. A host that changes a fuse
 (`LowFuse`, `HighFuse`) gives the pins back or takes them at once, and a level set with
 `SetPinValue` on a taken pin, or on one the chip does not have, is not seen.
 
@@ -217,6 +221,13 @@ uno.Timer1.OnTimerEvent = e =>
     if (e == TimerEvent.Capture) Console.WriteLine($"ICR1 captured at cycle {uno.Cpu.Cycles}");
 };
 ```
+
+Each output compare channel has its own OCnx register, cleared by a reset and kept through
+mode changes and while COMnx is 0: connecting an output with COMnx shows that register on the
+pin, not the PORT bit, and a compare match with the output disconnected leaves it alone. The
+16-bit timers reach TCNTn, ICRn and OCRnx through one TEMP register, as the chip does: write
+the high byte first, read the low byte first. ICRn can only be written in the modes that use
+it as TOP, so firmware selects the mode before it writes ICRn.
 
 In phase correct PWM the 8-bit timers keep the output symmetric around BOTTOM: when OCRnx is
 changed from MAX, or the counter missed its up-counting match because it started above OCRnx,
