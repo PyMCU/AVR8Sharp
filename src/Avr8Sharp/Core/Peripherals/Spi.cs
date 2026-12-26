@@ -125,6 +125,18 @@ public class SpiPeripheral
 				// SPI not enabled, ignore write
 				return true;
 			}
+
+			if (!IsMaster) {
+				// A slave only loads its shift register: the byte leaves when an external master clocks it
+				// out. SPIF is cleared by the SPSR-then-SPDR sequence alone (datasheet, SPSR), so a reply
+				// loaded before the firmware has seen SPIF does not hide the byte that flag announces.
+				_shiftRegister = value;
+				if (_spsrReadWithSpif) {
+					_spsrReadWithSpif = false;
+					_cpu.ClearInterrupt (_spi);
+				}
+				return true;
+			}
 			
 			// Write collision
 			if (_transmissionActive) {
@@ -191,20 +203,34 @@ public class SpiPeripheral
 	}
 
 	/// <summary>
-	/// Simulate a byte driven by an external SPI master when this device is in slave mode (MSTR=0).
-	/// The received byte is stored in SPDR; SPIF is set and the SPI interrupt fires if SPIE is set.
+	/// One byte clocked by an external SPI master while this device is an enabled slave (SPE set, MSTR
+	/// clear). The slave shifts out what its shift register holds: the byte the firmware last wrote to
+	/// SPDR or, if it wrote none since the previous transfer, the byte received then (the two shift
+	/// registers form a ring). The master's byte lands in the receive buffer, where it replaces one the
+	/// firmware has not read yet (the SPI is "double buffered in the receive direction" only, ATmega328P
+	/// datasheet, SPI overview). SPIF is set, and the SPI interrupt fires if SPIE is set.
+	/// The caller models the SS pin: it calls this only while it holds this slave selected.
 	/// </summary>
-	public void SimulateIncomingMasterByte (byte masterByte)
+	/// <returns>False, with <paramref name="slaveByte"/> 0xFF, when the device is not an enabled slave.</returns>
+	public bool SimulateMasterTransfer (byte masterByte, out byte slaveByte)
 	{
 		if ((_cpu.Mmio.Data[_config.SPCR] & SPCR_SPE) == 0 || IsMaster) {
-			return;
+			slaveByte = 0xFF;
+			return false;
 		}
 
+		slaveByte = _shiftRegister;
 		_shiftRegister = masterByte;
-		_cpu.Mmio.Data[_config.SPDR] = _shiftRegister;
+		_cpu.Mmio.Data[_config.SPDR] = masterByte;
 		OnSlaveTransfer?.Invoke (masterByte);
 		_cpu.SetInterruptFlag (_spi);
+		return true;
 	}
+
+	/// <summary>
+	/// <see cref="SimulateMasterTransfer"/> for a master that does not look at the reply.
+	/// </summary>
+	public void SimulateIncomingMasterByte (byte masterByte) => SimulateMasterTransfer (masterByte, out _);
 }
 
 public class SpiConfig
