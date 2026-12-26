@@ -631,7 +631,7 @@ public class AdcPeripheral
         var pin = (byte)(1 << _config.ArefPin);
         port.AdcNoPullUp = (byte)(take ? port.AdcNoPullUp | pin : port.AdcNoPullUp & ~pin);
         // DDOE with DDOV = 0 makes the pin an input; PVOE with PVOV = 0 has no effect on an input
-        port.OverridePins(pin, take ? pin : (byte)0, 0, 0);
+        port.OverrideDirection(pin, take ? pin : (byte)0, 0);
     }
 
     private enum StartKind { User, Auto, FreeRunning }

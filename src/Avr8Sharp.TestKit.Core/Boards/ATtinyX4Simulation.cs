@@ -35,7 +35,11 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
             pcie: 4, pcicr: 0x5B, pcifr: 0x5A, pcmsk: 0x32,
             pinChangeInterrupt: 2, mask: 0xFF, offset: 0),
         pullUpDisable: 1 << 6,
-        digitalInputDisable: 0x21, digitalInputDisableMask: 0xFF);
+        digitalInputDisable: 0x21, digitalInputDisableMask: 0xFF)
+    {
+        // Table 10-4: PA5 "PVOV = three-wire • DO + not three-wire • OC1B", PA6 "PVOV = not (USIWM1 • DDA6) • OC1A"
+        AlternateWins = 0x60,
+    };
     // Port B — PIN 0x36, DDR 0x37, PORT 0x38 (PB3 is RESET by default); PCINT8-11 in PCMSK1 (0x40),
     // PCIE1 bit 5, vector 3 (iotnx4.h:177-193, 242, 378-381, 405)
     private static readonly GpioPortConfig PortBConfig = new(

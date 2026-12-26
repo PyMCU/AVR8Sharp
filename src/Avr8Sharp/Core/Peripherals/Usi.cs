@@ -54,9 +54,9 @@ public class UsiPeripheral
     private int _clockSelect;
     private bool _latch;
     private bool _startHold;
-    private PinOverrideMode _doMode;
-    private PinOverrideMode _sdaMode;
-    private PinOverrideMode _sclMode;
+    // The modes whose outputs the USI has taken from the port: DO in three-wire mode, SDA and SCL in two-wire mode
+    private bool _doTaken;
+    private bool _twoWireTaken;
     private bool _updating;
     private bool _outputsDirty;
     // The last USIDR write: the cycle its instruction started on and the edge it landed on. An edge in between
@@ -162,7 +162,7 @@ public class UsiPeripheral
         _dataChangeFrom = 0;
         _latch = false;
         _startHold = false;
-        _doMode = _sdaMode = _sclMode = PinOverrideMode.None;
+        _doTaken = _twoWireTaken = false;
         _port.OpenCollector &= (byte)~(_dataMask | _clockMask);
         _port.UsiNoPullUp = 0;
         _pullUpsTaken = false;
@@ -386,7 +386,6 @@ public class UsiPeripheral
         var mode = (control >> 4) & 3;
         var twoWire = mode >= 2;
         var pins = (byte)(_dataMask | _clockMask);
-        _port.OpenCollector = (byte)(twoWire ? _port.OpenCollector | pins : _port.OpenCollector & ~pins);
         // "Pull-ups on the SDA and SCL port pin are disabled in Two-wire mode" (Table 15-1)
         // Changed on a change of mode only: each update of the mask updates the pins
         if (twoWire != _pullUpsTaken)
@@ -395,18 +394,29 @@ public class UsiPeripheral
             _port.UsiNoPullUp = twoWire ? pins : (byte)0;
         }
 
-        var dataOutput = mode == 1 ? (_latch ? PinOverrideMode.Set : PinOverrideMode.Clear) : PinOverrideMode.None;
-        SetPin(_config.DataOutputPin, ref _doMode, dataOutput);
-        SetPin(_config.DataInputPin, ref _sdaMode, twoWire && !_latch ? PinOverrideMode.Clear : PinOverrideMode.None);
-        var hold = twoWire && (_startHold || (mode == 3 && (_cpu.Mmio.Data[_config.USISR] & USIOIF) != 0));
-        SetPin(_config.ClockPin, ref _sclMode, hold ? PinOverrideMode.Clear : PinOverrideMode.None);
-    }
+        // The outputs go through the port's alternate value, which it combines with the timers' outputs as the chip's
+        // table says (ATtiny85 PB1: "PVOV = OC0B + OC1A + DO"; ATtiny84 PA5: DO wins in three-wire mode). The level is
+        // set before the override is taken, so that taking it shows the right level at once.
+        var doMask = (byte)(1 << _config.DataOutputPin);
+        _port.SetAlternateValue(_config.DataOutputPin, _latch);
+        if ((mode == 1) != _doTaken)
+        {
+            _doTaken = mode == 1;
+            _port.OverrideValue(doMask, _doTaken ? doMask : (byte)0);
+        }
 
-    private void SetPin(byte pin, ref PinOverrideMode current, PinOverrideMode mode)
-    {
-        if (current == mode) return;
-        current = mode;
-        _port.TimerOverridePin(pin, mode);
+        // Two-wire mode: open-drain drivers whose alternate value is the USI's own pull, SDA low when the latch is 0 and
+        // SCL low while the clock is held; with PORTxn they decide whether the pin is driven: "the SDA line will be forced
+        // low if the output of the USI Data Register or the corresponding bit in the PORTB register is zero"
+        var hold = twoWire && (_startHold || (mode == 3 && (_cpu.Mmio.Data[_config.USISR] & USIOIF) != 0));
+        _port.SetAlternateValue(_config.DataInputPin, _latch);
+        _port.SetAlternateValue(_config.ClockPin, !hold);
+        if (twoWire != _twoWireTaken)
+        {
+            _twoWireTaken = twoWire;
+            _port.OverrideValue(pins, twoWire ? pins : (byte)0);
+            _port.OpenCollector = (byte)(twoWire ? _port.OpenCollector | pins : _port.OpenCollector & ~pins);
+        }
     }
 }
 

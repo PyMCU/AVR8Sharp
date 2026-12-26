@@ -253,8 +253,18 @@ public class GpioPort
 	private readonly GpioPortConfig _portConfig;
 	private int _pinValue;
 	private int _driven;
+	// The value overrides (PVOE/PVOV), one per source, each pin = (PORTxn & mask) | value:
+	// the timers of TimerPeripheral (with the Output Compare Modulator of PB7)
 	private byte _overrideMask = 0xff;
 	private byte _overrideValue = 0;
+	// the second timer of a pin, the ATtiny85's Timer/Counter1: enabled pins and their levels
+	private byte _timer2Enabled;
+	private byte _timer2Value;
+	// What DriveOutputs applies, worked out when a source changes: output = (PORTx & _pass) | _forced
+	private byte _pass = 0xff;
+	private byte _forced;
+	// Pins where the alternate function wins over the timers instead of being ORed with them
+	private readonly byte _alternateWins;
 	private byte _lastValue = 0;
 	private byte _lastDdr = 0;
 	private byte _lastPin = 0;
@@ -287,14 +297,55 @@ public class GpioPort
 
 	private byte _openCollector;
 
-	/// <summary>Output pins with an open-drain driver: a high output releases the line, and the pin reads what the bus holds.</summary>
+	/// <summary>
+	/// Output pins with an open-drain driver: a high output releases the line, and the pin reads what the bus holds. On
+	/// these pins the alternate value is the function's own pull (0 pulls low, as the USI's SDA and SCL in two-wire mode),
+	/// which decides with PORTxn whether the pin is driven, "(SDA low + PORTxn low) • DDxn" (DDOV), while the timers'
+	/// outputs give the level it is driven to (PVOV), so that a high one releases the line.
+	/// </summary>
 	public byte OpenCollector {
 		get => _openCollector;
 		set {
 			_openCollector = value;
-			UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
+			CombineOverrides ();
+			var ddr = _cpu.Mmio.Data[_portConfig.DDR];
+			WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
+			UpdatePinRegister (ddr, NextCycle);
 		}
 	}
+
+	/// <summary>
+	/// Works out from the sources what DriveOutputs applies. The timers' outputs OR together, and with the alternate
+	/// function (ATmega328P PB3: "PVOV = SPI MSTR OUTPUT + OC2A"; ATtiny85 PB1: "PVOV = OC0B + OC1A + DO"), except on the
+	/// pins of AlternateWins and the clock output, where an enabled alternate function has the pin (ATtiny24/44/84 PA5:
+	/// "PVOV = three-wire • DO + not three-wire • OC1B"; PB2: "CKOUT • System Clock + not CKOUT • OC0A").
+	/// </summary>
+	private void CombineOverrides ()
+	{
+		var timerPass = _overrideMask & ~_timer2Enabled;
+		var timerValue = _overrideValue | (_timer2Value & _timer2Enabled);
+		var altEnabled = _altValueMask;
+		var altValue = _altValue & altEnabled;
+		var wins = (_alternateWins | _clockOut) & altEnabled;
+		var pass = timerPass & ~altEnabled & ~wins;
+		var forced = ((timerValue | altValue) & ~wins) | (altValue & wins);
+		// Open drain: PORTxn and the function's pull decide the drive, the timers (not where the function wins) the level
+		var openDrain = _openCollector;
+		if (openDrain != 0) {
+			var release = (byte)(~altEnabled | altValue);
+			var level = timerValue & ~(_alternateWins & altEnabled);
+			pass = (pass & ~openDrain) | (release & openDrain);
+			forced = (forced & ~openDrain) | (level & openDrain);
+		}
+		_pass = (byte)pass;
+		_forced = (byte)forced;
+	}
+
+	/// <summary>
+	/// Set by Timer/Counter1 of the ATtiny25/45/85 around its call of <see cref="TimerOverridePin"/>: its outputs share
+	/// PB0 and PB1 with Timer/Counter0's, and each keeps its own override, which the port ORs.
+	/// </summary>
+	internal bool SecondTimer;
 
 	public Action<bool>?[] ExternalClockListeners { get; } = new Action<bool>?[8];
 
@@ -318,6 +369,7 @@ public class GpioPort
 		_portAddress = portConfig.PORT;
 		_ddrAddress = portConfig.DDR;
 		_pinAddress = portConfig.PIN;
+		_alternateWins = portConfig.AlternateWins;
 		
 		_cpu.GpioPorts.Add (this);
 		_cpu.GpioByPort[_portConfig.PORT] = this;
@@ -462,11 +514,13 @@ public class GpioPort
 	{
 		_overrideMask = 0xff;
 		_overrideValue = 0;
+		_timer2Enabled = _timer2Value = 0;
 		_modulatorOc = _modulatorEnabled = 0;
 		_altDdrMask = _altDdrValue = _altValueMask = _altValue = 0;
 		// The fuses keep their pins through a reset: "It will also be output during reset"
 		_altDdrMask = (byte)(_disconnected | _clockOut);
 		_altDdrValue = _altValueMask = _clockOut;
+		CombineOverrides ();
 		foreach (var external in _externalInts) {
 			if (external != null) external.Constant = false;
 		}
@@ -567,7 +621,18 @@ public class GpioPort
 	private void DelegateTimerOverridePin (byte pin, PinOverrideMode mode)
 	{
 		var bitMask = 1 << pin;
-		if (ModulatorChannel != '\0') {
+		if (SecondTimer) {
+			var enable = mode != PinOverrideMode.None;
+			var high = mode switch {
+				PinOverrideMode.Set => true,
+				PinOverrideMode.Clear => false,
+				PinOverrideMode.Toggle => (_timer2Value & bitMask) == 0,
+				PinOverrideMode.Enable => (_cpu.Mmio.Data[_portConfig.PORT] & bitMask) != 0,
+				_ => false,
+			};
+			_timer2Enabled = (byte)(enable ? _timer2Enabled | bitMask : _timer2Enabled & ~bitMask);
+			_timer2Value = (byte)(high ? _timer2Value | bitMask : _timer2Value & ~bitMask);
+		} else if (ModulatorChannel != '\0') {
 			OverrideModulatorInput (bitMask, ModulatorChannel == 'A' ? 1 : 2, mode);
 		} else if (mode == PinOverrideMode.None) {
 			_overrideMask |= (byte)bitMask;
@@ -590,7 +655,8 @@ public class GpioPort
 					break;
 			}
 		}
-		
+
+		CombineOverrides ();
 		var ddrMask = _cpu.Mmio.Data[_portConfig.DDR];
 		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddrMask);
 		UpdatePinRegister (ddrMask, NextCycle);
@@ -664,6 +730,27 @@ public class GpioPort
 		_altDdrMask = (byte)((_altDdrMask & ~pins) | (direction & pins));
 		_altDdrValue = (byte)((_altDdrValue & ~pins) | (direction & output & pins));
 		_altValueMask = (byte)((_altValueMask & ~pins) | (value & pins));
+		CombineOverrides ();
+		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
+		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
+		UpdatePinRegister (ddr, NextCycle);
+	}
+
+	/// <summary>The direction part of <see cref="OverridePins"/> alone (DDOE/DDOV), leaving the value overrides of the pins as they are.</summary>
+	internal void OverrideDirection (byte pins, byte direction, byte output)
+	{
+		_altDdrMask = (byte)((_altDdrMask & ~pins) | (direction & pins));
+		_altDdrValue = (byte)((_altDdrValue & ~pins) | (direction & output & pins));
+		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
+		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
+		UpdatePinRegister (ddr, NextCycle);
+	}
+
+	/// <summary>The value part of <see cref="OverridePins"/> alone (PVOE), leaving the direction overrides of the pins as they are.</summary>
+	internal void OverrideValue (byte pins, byte value)
+	{
+		_altValueMask = (byte)((_altValueMask & ~pins) | (value & pins));
+		CombineOverrides ();
 		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
 		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
 		UpdatePinRegister (ddr, NextCycle);
@@ -678,6 +765,7 @@ public class GpioPort
 		if (value == _altValue) return;
 		_altValue = value;
 		if ((_altValueMask & pins) == 0) return;
+		CombineOverrides ();
 		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
 		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
 		UpdatePinRegister (ddr, NextCycle);
@@ -1253,7 +1341,7 @@ public class GpioPort
 	// ddr is the effective direction (EffectiveDdr)
 	private void DriveOutputs (byte value, byte ddr)
 	{
-		var output = (byte)((((value & _overrideMask) | _overrideValue) & ~_altValueMask) | (_altValue & _altValueMask));
+		var output = (byte)((value & _pass) | _forced);
 		var newValue = (byte)((output & ddr) | (value & ~ddr));
 		var prevValue = _lastValue;
 		if (newValue == prevValue && ddr == _lastDdr) return;
@@ -1318,6 +1406,13 @@ public class GpioPortConfig (ushort pin, ushort ddr, ushort port, PinChangeInter
 	public readonly ushort DIDR = digitalInputDisable;
 	public readonly byte DIDRMask = digitalInputDisableMask;
 	public readonly byte DIDRShift = digitalInputDisableShift;
+
+	/// <summary>
+	/// Pins where an enabled alternate function (the USI, a serial output) has the pin to itself instead of being ORed with
+	/// the timers' outputs, as the port's override table gives it: PA5 and PA6 of the ATtiny24/44/84. 0, the default, ORs
+	/// them on every pin, as the other chips' tables do. A clock output always wins.
+	/// </summary>
+	public byte AlternateWins { get; init; }
 }
 
 public enum PinState

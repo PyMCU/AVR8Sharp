@@ -1073,7 +1073,10 @@ public class AttinyTimer1Peripheral
         var pin = inverted
             ? channel == 0 ? _config.ComparatorPinAInverted : _config.ComparatorPinBInverted
             : channel == 0 ? _config.ComparatorPinA : _config.ComparatorPinB;
+        // Timer/Counter0 drives PB0 and PB1 too: the port keeps this timer's override apart and ORs them
+        port.SecondTimer = true;
         port.TimerOverridePin(pin, high ? PinOverrideMode.Set : PinOverrideMode.Clear);
+        port.SecondTimer = false;
     }
 
     /// <summary>
@@ -1148,8 +1151,10 @@ public class AttinyTimer1Peripheral
     {
         if (_connected[output] == connected) return;
         _connected[output] = connected;
+        port.SecondTimer = true;
         port.TimerOverridePin(pin, !connected ? PinOverrideMode.None
             : (_oc & (1 << output)) != 0 ? PinOverrideMode.Set : PinOverrideMode.Clear);
+        port.SecondTimer = false;
     }
 
     /// <summary>Puts a freshly enabled PWM output at the level the waveform has at the current count.</summary>
