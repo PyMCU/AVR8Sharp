@@ -453,10 +453,11 @@ public class TimerAttinyFidelity : AvrTestBase
         RunTo(21);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(10), "counts on the even cycles, from the reset of the prescaler");
         Cpu.WriteData(GTCCR, PSR1);
-        // PSR1 reaches the prescaler one cycle after the write on PCK
-        RunTo(23);
-        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(10), "the half count before PSR1 is lost");
+        // PSR1 reaches the prescaler at the end of the cycle after the write on PCK, and the first PCK edge after it
+        // starts the count: sixteen PCK edges, two cycles, from there
         RunTo(24);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(10), "the half count before PSR1 is lost");
+        RunTo(25);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(11));
     }
 

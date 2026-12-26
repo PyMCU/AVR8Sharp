@@ -314,11 +314,13 @@ public class TimerAttiny : AvrTestBase
         Cpu.WriteData(TCCR1, CS13); // /128
         Start(1);
         RunTo(100);
-        // Written three counter cycles after 100: the read a cycle late, the input synchronisation two more
+        // Written three counter cycles after 100: the read a cycle late, the input synchronisation two more. The prescaler
+        // holds zero through the cycle the reset reaches it in, as a written counter holds its value ("A CPU write
+        // overrides (has priority over) all counter clear or count operations"): the tap goes over 128 clocks after
         Cpu.WriteData(GTCCR, PSR1);
-        RunTo(103 + 127);
+        RunTo(104 + 127);
         Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
-        RunTo(103 + 128);
+        RunTo(104 + 128);
         Assert.Multiple(() =>
         {
             Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(1));

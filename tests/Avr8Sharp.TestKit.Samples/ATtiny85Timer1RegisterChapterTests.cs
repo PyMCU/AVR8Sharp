@@ -257,7 +257,8 @@ public class ATtiny85Timer1RegisterChapterTests
         W(u, TCCR1, 11);
         u.RunCycles(5000);
         W(u, GTCCR, PSR1);
-        Assert.That(CyclesToNextCount(u, TCNT1), Is.InRange(1024, 1027), "PSR1 restarts Timer1's prescaler");
+        // The synchronisation and the cycle the prescaler holds zero in, as a written counter holds its value, come on top
+        Assert.That(CyclesToNextCount(u, TCNT1), Is.InRange(1025, 1028), "PSR1 restarts Timer1's prescaler");
         W(u, GTCCR, PSR0);
         Assert.That(CyclesToNextCount(u, TCNT0), Is.InRange(1024, 1027), "PSR0 restarts Timer0's prescaler");
     }

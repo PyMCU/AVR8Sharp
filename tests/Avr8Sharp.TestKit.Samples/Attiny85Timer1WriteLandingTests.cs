@@ -92,4 +92,28 @@ public class Attiny85Timer1WriteLandingTests
         var pinb = WriteThenRead(sts, reader == Reader.Lds, 0x2c, 0x04, 0x16, after, setup, ldd: reader == Reader.Ldd);
         Assert.That(pinb & 0x02, Is.EqualTo(after >= 3 ? 0x02 : 0));
     }
+
+    // PSR1 passes GTCCR_SI as TCNT1 passes TCNT1_SI and resets the prescaler where a written TCNT1 is loaded into the
+    // counter: from W + 3 on CK. As a written counter holds its value through that cycle ("A CPU write overrides (has
+    // priority over) all counter clear or count operations"), the prescaler is zero through W + 3 and its tap for /N
+    // goes over N clocks later: the first count at CK/8 is on W + 11, and TCNT1 reads it from W + 12. On PCK the
+    // write reaches the prescaler at the end of W + 1 and the first PCK edge after it counts: at PCK/64, eight cycles
+    // of an 8 MHz CPU, the first count is on W + 10 and reads at once
+    [Test, Description("PSR1 written in W, CK/8: TCNT1 reads the first count of the restarted prescaler from W + 12")]
+    public void Psr1RestartsThePrescalerOnCk([Values(false, true)] bool sts, [Values] Reader reader, [Values(10, 11, 12, 13)] int after)
+    {
+        const string setup = "ldi r17, 0x04\nout 0x30, r17\nnop\nnop\nnop\nnop";
+        var baseline = WriteThenRead(sts, reader == Reader.Lds, 0x2c, 0x02, 0x2f, 5, setup, ldd: reader == Reader.Ldd);
+        var tcnt = WriteThenRead(sts, reader == Reader.Lds, 0x2c, 0x02, 0x2f, after, setup, ldd: reader == Reader.Ldd);
+        Assert.That(tcnt - baseline, Is.EqualTo(after >= 12 ? 1 : 0), $"read in W + {after}");
+    }
+
+    [Test, Description("PSR1 written in W, PCK/64: TCNT1 reads the first count of the restarted prescaler from W + 10")]
+    public void Psr1RestartsThePrescalerOnPck([Values(false, true)] bool sts, [Values] Reader reader, [Values(8, 9, 10, 11)] int after)
+    {
+        const string setup = "ldi r17, 0x07\nout 0x30, r17\nnop\nnop\nnop\nnop";
+        var baseline = WriteThenRead(sts, reader == Reader.Lds, 0x2c, 0x02, 0x2f, 3, setup, ldd: reader == Reader.Ldd, board: Pck);
+        var tcnt = WriteThenRead(sts, reader == Reader.Lds, 0x2c, 0x02, 0x2f, after, setup, ldd: reader == Reader.Ldd, board: Pck);
+        Assert.That(tcnt - baseline, Is.EqualTo(after >= 10 ? 1 : 0), $"read in W + {after}");
+    }
 }

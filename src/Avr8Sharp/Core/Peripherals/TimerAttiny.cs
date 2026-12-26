@@ -531,8 +531,12 @@ public class AttinyTimer1Peripheral
                 Count(false);
                 if ((value & PSR1) != 0)
                 {
-                    _prescalerEpoch = _clock.Cycles;
-                    _lastUnit = _clock.Cycles * _cycleUnits;
+                    // Through the input synchronisation, PSR1 reaches the prescaler where a written TCNT1 reaches the
+                    // counter, on the next clock edge, and the prescaler holds zero through that cycle as a written
+                    // counter holds its value ("A CPU write overrides (has priority over) all counter clear or count
+                    // operations"): its first tick is N clocks after that edge. On PCK the first edge after it counts
+                    _prescalerEpoch = _clock.Cycles + 1;
+                    _lastUnit = _prescalerEpoch * _cycleUnits;
                 }
                 _gtccr = (byte)(value & ~(FOC1A | FOC1B | PSR1));
                 UpdateCompConfig();
