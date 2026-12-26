@@ -38,12 +38,15 @@ uno.Serial.Should().Contain("Hello");
 |---|---|---|---|---|---|
 | `ArduinoUnoSimulation` | ATmega328P | 32 KB | 2 KB | 0–2 | USART0 |
 | `ArduinoMegaSimulation` | ATmega2560 | 256 KB | 8 KB | 0–5 | USART0–3 |
-| `ATtiny85Simulation` | ATtiny85 | 8 KB | 512 B | TC0, TC1 | none |
-| `ATtiny13Simulation` | ATtiny13 | 1 KB | 64 B | none wired | none |
-| `ATtinyX4Simulation` | ATtiny24/44/84 | 2/4/8 KB | 128/256/512 B | none wired | none |
+| `ATtiny85Simulation` | ATtiny85 | 8 KB | 512 B | TC0, TC1 (with PLL) | USI |
+| `ATtiny13Simulation` | ATtiny13 | 1 KB | 64 B | TC0 | none |
+| `ATtinyX4Simulation` | ATtiny24/44/84 | 2/4/8 KB | 128/256/512 B | TC0, TC1 (16-bit) | USI |
 
-The ATtiny85 has no USART, and its preset does not mount the USI or the ADC. The ATtiny13
-and ATtiny x4 presets wire the GPIO ports only.
+Every preset also mounts the EEPROM, the ADC, the analog comparator, the watchdog, the clock
+prescaler (CLKPR) and the power reduction register. The Uno and Mega add SPI and TWI. Flash
+self-programming (SPM, fuses, signature, boot section) is on the Uno, the Mega and the
+ATtiny85. The ATtinies have no USART; their serial interface is the USI, played through the
+pins.
 
 Other AVR 8-bit devices can be modelled with `AvrTestSimulation.Create()` and custom
 peripheral configs, within the limits listed on the
@@ -54,10 +57,15 @@ peripheral configs, within the limits listed on the
 - **Full AVR Enhanced instruction set** — all ATmega328P / ATmega2560 instructions
 - **Datasheet-accurate flags** — half-carry, overflow, sign, and carry verified against
   Microchip datasheets; accuracy bugs from avr8js corrected
-- **Board presets** — Uno and Mega 2560 with their peripherals wired up; ATtiny85 with
-  GPIO, both timers and EEPROM; ATtiny13 and ATtiny24/44/84 with GPIO only
-- **Peripherals** — GPIO, USART, Timers (8/16-bit), SPI, TWI (I²C), ADC, EEPROM, USI,
-  Watchdog
+- **Board presets** — Uno, Mega 2560, ATtiny85, ATtiny13 and ATtiny24/44/84 with their
+  peripherals wired up
+- **Peripherals** — GPIO, USART, Timers (8/16-bit, Timer2 on a watch crystal), SPI, TWI (I²C),
+  ADC, analog comparator, EEPROM, USI, Watchdog, clock prescaler, power reduction, SPM
+- **Sleep modes**: `SLEEP` stops the CPU, each mode stops the clocks the chip stops, and an
+  interrupt wakes it
+- **Serial on the pins**: the USART, SPI and USI drive and read their pins, so two emulated
+  chips can be wired to each other
+- **Bootloaders**: flash self-programming, fuses, lock bits and signature; Optiboot runs
 - **Fluent TestKit** — `RunUntilSerial`, `RunToBreak`, `RunUntilMs` with bounded,
   never-hanging runs
 - **FluentAssertions extensions** — CPU, GPIO, memory, and serial probe assertions
@@ -142,20 +150,23 @@ public void Firmware_output_matches_expected()
   emulator does not reject those instructions on them)
 - [x] Interrupts, SREG, SP, cycle-accurate timing
 - [x] Accuracy fixes: half-carry in ADC, CPI, NEG, SBIW, SUBI
-- [ ] `SPM` (self-programming flash)
+- [x] Sleep modes and the clock domains they stop
+- [x] `SPM` (self-programming flash), fuses, lock bits, signature, boot section
 
 ### Peripherals
 - [x] GPIO with pin-change and external interrupts
-- [x] USART (multiple channels on Mega)
-- [x] Timers 0–5 (8-bit and 16-bit)
-- [x] SPI
-- [x] TWI / I²C (master mode, and slave mode by bytes)
-- [x] SPI slave mode by bytes
-- [x] ADC
-- [x] EEPROM (read/write/erase)
-- [x] USI
+- [x] USART (multiple channels on Mega), TXD and RXD on the port
+- [x] Timers 0–5 (8-bit and 16-bit), Timer2 asynchronous on a watch crystal
+- [x] SPI, master and slave, on its pins or by bytes
+- [x] TWI / I²C (master mode, and slave mode by bytes; arbitration and bus errors as host calls)
+- [ ] TWI on SCL and SDA
+- [x] ADC (ATmega and ATtiny layouts, differential channels, auto trigger)
+- [x] Analog comparator
+- [x] EEPROM (read/write/erase, `.eep` images)
+- [x] USI on its pins
 - [x] Watchdog
-- [x] ATtiny85 TC1 (Normal, CTC1, PWM1A/PWM1B)
+- [x] Clock prescaler (CLKPR) and power reduction register (PRR)
+- [x] ATtiny85 TC1 (Normal, CTC1, PWM1A/PWM1B, PLL, dead time)
 
 ### Ecosystem
 - [x] Board presets: Uno, Mega 2560, ATtiny85, ATtiny13, ATtiny24/44/84

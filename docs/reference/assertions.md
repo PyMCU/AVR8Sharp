@@ -87,6 +87,11 @@ Obtained from any `GpioPort` via `port.Should()`.
 | `HavePinsLow(IEnumerable<int>)` | All listed pins are low |
 | `HaveOutputValue(byte)` | The mask of output pins driven high equals `byte` (input pins count as 0) |
 
+The states are those of `GpioPort.GetPinState`. A pin that a peripheral has taken over (TXD
+while the transmitter is enabled, SCK of an SPI master, a timer's compare output) reports what
+the peripheral drives, whatever DDR and PORT hold, and a released open-drain output reports
+`Input`.
+
 **Pin states:**
 
 ```csharp

@@ -53,9 +53,9 @@ instructions. Accuracy bugs inherited from the parent avr8js repo have been corr
 :::
 
 :::{grid-item-card} Board presets
-`ArduinoUnoSimulation` and `ArduinoMegaSimulation` wire up ports, timers, serial, EEPROM,
-SPI, TWI, ADC and the watchdog. The ATtiny85, ATtiny13 and ATtiny24/44/84 presets wire
-fewer peripherals; see [Peripherals](peripherals/index.md).
+Uno, Mega 2560, ATtiny85, ATtiny13 and ATtiny24/44/84 presets wire up their ports, timers,
+serial interfaces, EEPROM, ADC, comparator, watchdog, sleep modes and, where the chip has
+them, self-programming; see [Peripherals](peripherals/index.md).
 :::
 
 :::{grid-item-card} AOT-friendly

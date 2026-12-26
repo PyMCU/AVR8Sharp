@@ -35,23 +35,39 @@ The emulator does not check the chip: it runs `MUL`, `JMP` and `CALL` on a tiny 
 of rejecting them. It does reject `ELPM` on parts without RAMPZ, `EIJMP` and `EICALL` on
 parts without EIND, and `XCH`, `LAC`, `LAS` and `LAT` on every classic core.
 
+`SPM Z+` (0x95F8), an AVRxm and AVRxt instruction, is rejected on the classic core too.
+
 Known limitations:
 
-- `SPM` (Store Program Memory) — not emulated; self-programming flash is not modelled.
-- TWI and SPI slave modes work by bytes, with the host as the master. Arbitration between TWI
-  masters, TWI bus errors and the SPI SS pin (mode fault included) are not modelled.
-- USART, SPI and TWI do not drive or read their pins on the GPIO port: bytes go through the
-  peripheral's API, and a pin listener does not see a TX line toggle.
-- No analog comparator on any chip, and no PLL or USB controller. The ATmega32U4 is not
-  supported.
-- The ATtiny85 preset does not mount the USI, the ADC or the watchdog. The ATtiny13 and
-  ATtiny x4 presets mount GPIO only (no timers, external or pin-change interrupts, ADC,
-  USI, watchdog or EEPROM).
+- TWI slave mode works by bytes, with the host as the master, and the TWI does not drive or
+  read SCL and SDA. Lost arbitration and bus errors are statuses the host raises, not an
+  electrical model of the bus. The USART drives TXD and RXD and the SPI its four pins; see
+  [Serial interfaces on the pins](../peripherals/serial-pins.md). XCK and the pins of the
+  USART in master SPI mode are not driven.
+- No USB controller. The ATmega32U4 is not supported.
+- Self-programming exists on the Uno, Mega and ATtiny85 presets only; on the ATtiny13 and
+  ATtiny24/44/84 presets SPM runs as a NOP. The read protection of the boot lock bits is not
+  modelled.
+- The fuses are values the firmware reads. Apart from BOOTRST, BOOTSZ, the boot lock bits and
+  SELFPRGEN, they do not configure the emulator: the clock is set with `WithFrequency` and the
+  wake-up time with `Cpu.OscillatorStartUpCycles`.
 - The ATmega2560 external memory interface (XMCRA/XMCRB) is not modelled.
-- Peripherals read the CPU frequency when they are created. A board preset creates them at
-  its default clock, so calling `WithFrequency` on a preset afterwards changes run times
-  but not baud rates or EEPROM write times.
-- No ELF or `.eep` loading, and no state snapshot in C#.
+- The USART, SPI and TWI report `BaudRate`, `SpiFrequency` and `SclFrequency` from the
+  frequency they were created with; their timing in cycles does not depend on it. Everything
+  else on the presets follows `WithFrequency` and CLKPR.
+- Each peripheral section of the [Peripherals](../peripherals/index.md) page lists what it
+  does not model.
+- No ELF loading, and no state snapshot in C#. The EEPROM image of an `.eep` file loads through
+  `IntelHex.ParseEeprom` (see [EEPROM](../peripherals/index.md#eeprom)).
+
+Upgrading from 1.x: [Behaviour changes in 2.0](behaviour-changes.md) lists what a test
+written for 1.x will notice.
+
+```{toctree}
+:hidden:
+
+behaviour-changes
+```
 
 ## Accuracy fixes vs. avr8js
 

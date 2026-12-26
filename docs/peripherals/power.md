@@ -1,0 +1,249 @@
+# Sleep, clocks and power
+
+This page covers what stops and starts the CPU and the peripheral clocks: the sleep modes, the
+power reduction register, the clock prescaler and the watchdog. The board presets wire all of
+them; a custom board adds them as shown at the end of each section.
+
+## Sleep
+
+`SLEEP` with the SE bit set stops the CPU until an interrupt wakes it, as on the chip. With SE
+clear it does nothing. This matters to any firmware that calls `sleep_mode()`, `sleep_cpu()` or
+a low-power library between events: before 2.0 the instruction returned at once and the main
+loop ran flat out.
+
+While the CPU sleeps, its program counter stays on the `SLEEP` and no instruction runs.
+Simulated time still passes and the peripherals whose clocks are running carry on. The host
+sees the state on the CPU:
+
+- `Cpu.IsSleeping` is true from the `SLEEP` until the wake-up.
+- `Cpu.SleepMode` is the mode of the current sleep, or of the last one (`SleepMode.Idle`,
+  `AdcNoiseReduction`, `PowerDown`, `PowerSave`, `Standby`, `ExtendedStandby`).
+- `Cpu.OnSleep` is raised once on entry, with the raw value of the mode bits.
+
+```csharp
+var uno = new ArduinoUnoSimulation();
+uno.WithHex(File.ReadAllText("sleep.hex"));   // enables PCINT0 on PB0, then sleeps in power-down
+uno.Cpu.OnSleep += modeBits => Console.WriteLine($"SLEEP, SM = {modeBits}, cycle {uno.Cpu.Cycles}");
+
+uno.RunMilliseconds(10);
+Assert.That(uno.Cpu.IsSleeping, Is.True);
+Assert.That(uno.Cpu.SleepMode, Is.EqualTo(SleepMode.PowerDown));
+
+uno.PortB.SetPinValue(0, true);   // a pin change on PB0 wakes it; the ISR runs
+uno.RunMilliseconds(2);
+```
+
+The presets set where the chip keeps SE and the mode bits (`Cpu.SleepConfig`): SMCR on the
+megas, which is the default, and MCUCR on the ATtinies (`SleepConfig.McucrTiny`,
+`SleepConfig.McucrTinyX4`). A custom ATtiny board sets it too.
+
+### What each mode stops
+
+Each peripheral runs on one of three clocks, and each mode stops some of them, after the
+datasheet's table of active clock domains:
+
+| Mode | Stopped | Still running |
+|---|---|---|
+| Idle | the CPU | every peripheral |
+| ADC noise reduction | the CPU and clkI/O: the timers, USART, SPI, TWI, USI | the ADC, Timer/Counter2 on its crystal, the watchdog |
+| Power-down, standby | every peripheral clock | the watchdog |
+| Power-save, extended standby | every peripheral clock but the asynchronous one | Timer/Counter2 on its crystal, the watchdog |
+
+A stopped peripheral freezes: its counters stand still, it sets no flag and it wakes nothing.
+So in power-down the Timer0 overflow behind `millis()` no longer wakes the chip every
+millisecond, and the analog comparator, whose output is clocked by clkI/O, wakes it from idle
+only. Some functions need no clock and work in every mode: the pin change interrupts, the low
+level of the external interrupts, the TWI address match (stopped only by PRTWI) and the USI
+start condition detector.
+
+Two sources follow rules of their own:
+
+- **Edges on INTn.** Where the chip detects them with the I/O clock, an edge does nothing in the
+  modes that stop that clock: INT7:4 of the ATmega2560 and INT0 of the ATtinies. INT3:0 of the
+  ATmega2560 detect edges without a clock and wake the chip from every mode. The ATmega328P
+  datasheet puts INT0 and INT1 in the first group, but the chips are reported to wake on edges,
+  so the Uno preset lets them. `ExternalInterrupt.EdgeNeedsIoClock` is the switch, one per
+  interrupt.
+- **EEPROM ready and SPM ready** wake the chip from idle and ADC noise reduction only. In the
+  deeper modes the request waits and is served once something else has woken the chip.
+
+Entering ADC noise reduction or idle starts a conversion when the ADC is enabled in single
+conversion mode. With ADIE set, the end of that conversion wakes the CPU.
+
+### Waking up
+
+An enabled interrupt wakes the CPU when the I bit is set. The request starts the oscillator:
+the start-up time passes first (in power-down and power-save; six cycles in standby and
+extended standby; none in idle and ADC noise reduction), then the CPU stays halted for four
+more cycles, runs the interrupt routine and resumes after the `SLEEP`. `IsSleeping` is true
+until the start-up time is over, and the clocks of the peripherals come back at that moment.
+With I clear nothing wakes it; a reset does.
+
+A low level on INTn that ends before the start-up time is over still wakes the chip, but no
+interrupt is served, as on the chip: the request is looked at again once the oscillator runs.
+
+`Cpu.OscillatorStartUpCycles` is that start-up time in CPU cycles, from the clock fuses. The
+Uno and Mega presets set 16,384 (their 16 MHz crystal), the ATtiny presets 6 (the internal RC
+oscillator). It is 0 on a custom board until set.
+
+### Running a sleeping chip
+
+A run passes a sleep in one step, up to the next clock event or the end of the run, so a chip
+that sleeps most of the time costs little host time. That holds for every run of `AvrRunner`,
+with any decoder, and for every run of the TestKit. A run never goes past its target because
+of a sleep or of a wake-up.
+
+The TestKit runs that count instructions (`RunInstructions`, `RunUntil`, `RunToBreak` and
+their profiled twins) have no target, so a sleeping chip passes to its next clock event in
+one instruction, however far that is: a second asleep costs a handful of instructions of the
+`maxInstructions` limit, not sixteen million.
+
+A loop of your own that calls `Decode` and `Tick` sets `Cpu.SleepLimit` first: the cycle the
+loop stops at, or `ulong.MaxValue` to let a sleep pass to the next clock event whatever the
+distance. At 0, the default, a sleeping CPU advances one cycle per `Decode`, which is always
+correct and slow.
+
+## Clock gates and the power reduction register
+
+The power reduction register (PRR; PRR0 and PRR1 on the ATmega2560) stops the clock of single
+peripherals. `power_timer0_disable()` and its siblings now work, which matters beyond power
+figures: `LowPower.idle()` with the timers switched off relies on PRR to keep Timer0 from waking
+the CPU every millisecond. A set bit freezes the peripheral, as a sleep mode does; clearing it
+lets it carry on, and a reset clears the register. That the registers of a stopped peripheral
+cannot be read or written is not modelled.
+
+Both mechanisms work through `ClockGate`, the clock of one peripheral. A host that writes a
+peripheral of its own uses it to get the same behaviour without code of its own:
+
+- `Cpu.CreateClockGate(kind)` gives the peripheral a clock. The kind says which sleep modes
+  stop it: `ClockKind.Io`, `ClockKind.Adc` or `ClockKind.Asynchronous`.
+- `ClockGate.Cycles` counts the cycles this clock has run: the CPU's cycles less the time it
+  was stopped. Count elapsed time in it instead of `Cpu.Cycles`.
+- `Cpu.ScheduleClockEvent(callback, cycles, clock)` schedules an event in cycles of that clock.
+  While the clock is stopped the event waits and keeps the cycles it had left, and its
+  `ClockEventHandle` stays valid.
+- `ClockGate.PowerReduced` is the peripheral's bit in a power reduction register.
+  `PowerReductionPeripheral` sets it from the register the firmware writes.
+
+```csharp
+public sealed class TickCounter
+{
+    private readonly Cpu _cpu;
+    private readonly Action _tick;
+
+    public ClockGate Clock { get; }
+    public int Ticks { get; private set; }
+
+    public TickCounter(Cpu cpu)
+    {
+        _cpu = cpu;
+        _tick = Tick;
+        Clock = cpu.CreateClockGate(ClockKind.Io);   // stops in every mode below idle
+        cpu.OnPeripheralReset += Start;               // a reset drops the events that were waiting
+        Start();
+    }
+
+    private void Start() => _cpu.ScheduleClockEvent(_tick, 1000, Clock);
+
+    private void Tick()
+    {
+        Ticks++;
+        _cpu.ScheduleClockEvent(_tick, 1000, Clock);
+    }
+}
+```
+
+To put it behind a PRR bit on a custom board, pass its gate to the register with the others.
+Each argument is the gate behind one bit, from bit 0 up, and `null` marks a bit with no model:
+
+```csharp
+var sim = AvrTestSimulation.Create(0x8000, 2048)
+    .AddTimer(TimerPeripheral.Timer0Config, out var timer0);
+var counter = new TickCounter(sim.Cpu);
+
+// ATmega328P PRR: PRADC, PRUSART0, PRSPI, PRTIM1, -, PRTIM0, PRTIM2, PRTWI. Bit 4 is unused
+// on the chip, so a custom peripheral can take it here.
+_ = new PowerReductionPeripheral(sim.Cpu, PowerReductionPeripheral.MegaPrr,
+    null, null, null, null, counter.Clock, timer0.ClockGate);
+```
+
+The built-in peripherals expose their gate as `ClockGate` (`TimerPeripheral`,
+`UsartPeripheral`, `SpiPeripheral`, `TwiPeripheral`, `AdcPeripheral`, `UsiPeripheral`,
+`AttinyTimer1Peripheral`). The register addresses of the supported chips are constants on
+`PowerReductionPeripheral`: `MegaPrr`, `Mega2560Prr1`, `Attiny85Prr`, `AttinyX4Prr` and
+`Attiny13Prr`.
+
+## Clock prescaler
+
+`ClockPeripheral` models CLKPR, through which firmware divides its clock
+(`clock_prescale_set`, or the CKDIV8 fuse that ATtinies ship with). `Frequency` is the
+effective CPU clock, `BaseFrequency` the oscillator before the prescaler, and
+`FrequencyChanged` is raised with the new CPU frequency whenever CLKPR, a reset or
+`BaseFrequency` changes it. The elapsed time stays continuous: the cycles counted so far ran
+at the old frequency.
+
+Everything that converts time to cycles has to follow it. On the presets this is done: the
+TestKit's `RunMilliseconds`, `RunMicroseconds` and the waits built on them, the EEPROM write
+time, the watchdog timeout, the self-programming time, the ATtiny85 Timer1 and the Uno and Mega
+Timer2 all follow the effective frequency, and a timed run that is in progress rescales the
+cycles it has left. A host that steps a fixed number of cycles per sample follows it the same
+way:
+
+```csharp
+var tiny = new ATtiny85Simulation();
+tiny.Clock!.Ckdiv8 = true;   // the fuse as the chip ships: CLKPR resets to divide by 8
+tiny.Clock.FrequencyChanged += hz => Console.WriteLine($"CPU clock now {hz} Hz");
+
+tiny.WithHex(File.ReadAllText("firmware.hex"));
+tiny.RunMilliseconds(100);   // 100 ms at whatever clock the firmware selects
+```
+
+`Ckdiv8` is off by default, as on an Arduino. `WithFrequency` on a preset sets
+`BaseFrequency`. A CLKPR write inside the last 100 microseconds of a timed run can make the run
+overshoot by up to that much.
+
+The USART, SPI and TWI still report `BaudRate`, `SpiFrequency` and `SclFrequency` from the
+frequency they were created with. Their timing in cycles does not depend on it.
+
+Without the TestKit, `AvrBuilder.AddClock` creates the prescaler at the runner's speed and
+makes `AvrRunner.Speed` follow it. Give the clock to the watchdog and to the EEPROM:
+
+```csharp
+var runner = AvrBuilder.Create(0x8000, 2048)
+    .SetSpeed(16_000_000)
+    .AddClock(ClockPeripheral.ClockConfig, out var clock)
+    .AddWatchdog(WatchdogPeripheral.WatchdogConfig, clock, out var watchdog)
+    .AddEeprom(EepromPeripheral.EepromConfig, new EepromMemoryBackend(1024), out var eeprom)
+    .Build();
+eeprom.Clock = clock;   // write times follow CLKPR
+```
+
+`ClockPeripheral.AttinyClockConfig` places CLKPR where the ATtiny13, ATtiny25/45/85 and
+ATtiny24/44/84 have it; `ClockConfig` is the megas'.
+
+## Watchdog
+
+The watchdog counts periods of its 128 kHz oscillator, so its timeout is exact at any CPU
+clock and follows CLKPR. Setting WDE needs no timed sequence; clearing it or changing the
+prescaler does.
+
+After a watchdog reset, or any reset with WDRF still set in MCUSR, the watchdog stays on: WDE
+reads 1 with the prescaler at its reset value until the firmware clears WDRF and then WDE.
+Firmware that never clears WDRF therefore resets every 16 ms, as on the chip.
+
+A real Uno hides this from a sketch, because Optiboot runs first after every reset, clears
+MCUSR and turns the watchdog off (the Mega 2560's bootloader does the same). A preset runs the
+sketch without a bootloader, so it shows the chip's behaviour. `BootloaderClearsReset` models
+the board instead: the sketch then finds MCUSR at 0 and the watchdog off after every reset.
+
+```csharp
+var uno = new ArduinoUnoSimulation();
+uno.Watchdog.BootloaderClearsReset = true;   // behave like a Uno with Optiboot
+uno.WithHex(File.ReadAllText("sketch.hex"));
+uno.RunMilliseconds(500);
+```
+
+It is off by default. Leave it off when the bootloader itself runs in the emulator (see
+[Self-programming and bootloaders](self-programming.md)), since that code clears MCUSR on its
+own. `Tiny85WatchdogConfig`, `Tiny13WatchdogConfig` and `TinyX4WatchdogConfig` are the ATtiny
+configurations; the presets use them.

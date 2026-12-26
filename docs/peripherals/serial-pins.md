@@ -1,0 +1,194 @@
+# Serial interfaces on the pins
+
+The USART, the SPI and the USI drive and read their pins on the GPIO port, as the datasheet's
+alternate port functions describe. A test can measure a waveform on TX, clock a slave through
+its pins, or wire two emulated chips to each other. The byte-level calls of the
+[Peripherals](index.md) page keep working alongside, and remain the simpler way when the bits
+on the wire do not matter.
+
+The TWI does not drive or read SCL and SDA; it works by bytes only.
+
+## USART: TXD and RXD
+
+**Directions.** While the transmitter is enabled (TXEN), TXD is an output driven by the USART,
+whatever DDR and PORT hold; it idles high. While the receiver is enabled (RXEN), RXD is an
+input, and its PORT bit still selects the pull-up. Disabling the transmitter releases TXD once
+the frames in hand are out. The pins are PD0 (RXD) and PD1 (TXD) on the ATmega328P, and PE0/PE1,
+PD2/PD3, PH0/PH1 and PJ0/PJ1 for USART0 to USART3 of the ATmega2560.
+
+**Transmit.** TXD carries each frame bit by bit: start bit, data bits least significant first,
+parity, stop bits, each level change on its own cycle. This happens only while something
+listens to the port with `AddListener`. With no listener TXD stays at its idle level, which
+costs nothing; the bytes still reach `OnByteTransmit` and the `SerialProbe`.
+
+**Receive.** A falling edge on RXD starts a frame. Each bit is decided by majority over samples
+8, 9 and 10 of 16 (4, 5 and 6 of 8 at double speed), a start bit that does not hold is
+rejected as a noise spike, parity is checked, and a low first stop bit sets FE. The frame goes
+into the same receive buffer as `WriteByte` and `InjectByte`, with the same overrun and MPCM
+rules.
+
+A custom `UsartConfig` names its pins with `RxdPort`, `RxdPin`, `TxdPort` and `TxdPin`. A
+configuration that names none leaves the port alone, as before.
+
+Not modelled: XCK, and the pins in master SPI mode (UMSEL = 11).
+
+### Measuring TX
+
+```csharp
+var uno = new ArduinoUnoSimulation();
+uno.WithHex(File.ReadAllText("serial_hello.hex"));
+
+ulong lastEdge = 0;
+uno.PortD.AddListener((value, oldValue) =>
+{
+    if (((value ^ oldValue) & 0x02) == 0) return;   // PD1, TXD
+    Console.WriteLine($"TXD {(value >> 1) & 1} after {uno.Cpu.Cycles - lastEdge} cycles");
+    lastEdge = uno.Cpu.Cycles;
+});
+uno.RunMilliseconds(20);
+```
+
+### Two chips talking to each other
+
+Wire TXD of each chip to RXD of the other with a listener, and step both chips in short
+slices, so that a level reaches the other chip soon after it changes:
+
+```csharp
+var a = new ArduinoUnoSimulation();
+var b = new ArduinoUnoSimulation();
+a.WithHex(File.ReadAllText("sender.hex"));
+b.WithHex(File.ReadAllText("receiver.hex"));
+
+// An idle line is high
+a.PortD.SetPinValue(0, true);
+b.PortD.SetPinValue(0, true);
+
+// TXD of each chip (PD1) drives RXD of the other (PD0)
+a.PortD.AddListener((value, _) => b.PortD.SetPinValue(0, (value & 0x02) != 0));
+b.PortD.AddListener((value, _) => a.PortD.SetPinValue(0, (value & 0x02) != 0));
+
+for (var i = 0; i < 100_000; i++)
+{
+    a.RunCycles(16);
+    b.RunCycles(16);
+}
+Console.WriteLine($"A sent {a.Serial.Text}, B sent {b.Serial.Text}");
+```
+
+A level reaches the other chip up to one slice late. Keep the slice well below the receiver's
+sample period, the bit time divided by 16 (by 8 at double speed): at 9600 baud and 16 MHz that
+is 104 cycles, so 16 is ample, while 115200 baud needs a few cycles at most. As on the chip, a
+receiver enabled after the first start bit has gone by picks up the frame in the middle and
+reads garbage, so let the receiving firmware start first.
+
+The listener is also called when the firmware writes PORTD or DDRD; forwarding the TXD bit
+again then does no harm.
+
+## SPI: SCK, MOSI, MISO and SS
+
+**Directions** follow the datasheet's table of pin overrides. In master mode MISO is an input
+and MOSI, SCK and SS are set by DDR. In slave mode MOSI, SCK and SS are inputs and MISO is set
+by DDR while SS is low; with SS high the slave releases MISO. The pins are SS PB2, MOSI PB3,
+MISO PB4 and SCK PB5 on the ATmega328P, and SS PB0, SCK PB1, MOSI PB2 and MISO PB3 on the
+ATmega2560.
+
+**Master.** SCK idles at its CPOL level, and SCK and MOSI move for every bit as CPOL, CPHA,
+DORD and the clock rate say. The received byte comes from the byte-level handler `OnTransfer`
+when the host has installed one, as before; with none, it is shifted in from the MISO pin on
+the sampling edges. A bit can last two CPU cycles, so the per-bit events are produced only when
+they can be seen: while something listens to the port, or when MISO has to be sampled.
+Otherwise there is one event per byte.
+
+The presets install `OnTransfer` to answer from the scripted `SpiBus`, so on a preset SCK and
+MOSI move for a listener but MISO is not read. Set `uno.Spi.OnTransfer = null!` to read MISO
+from the pin.
+
+**SS.** In master mode with SS configured as an input, an outside drive of SS low is a mode
+fault: MSTR is cleared and SPIF set. A floating SS does not cause one. In slave mode, SS high
+resets the shift logic and drops a partial byte, and `OnSlaveSelect` reports each change of
+its level.
+
+**Slave on the pins.** With SS low, edges on SCK from outside shift MOSI in and MISO out, and
+SPIF is set after eight bits, with the buffer rules of `SimulateMasterTransfer`. That call stays
+the byte-level way for a host that models SS itself.
+
+Not taken from the datasheet: the delay of the first SCK edge after the SPDR write, and MOSI
+keeping its last bit while idle.
+
+### An SPI master and slave on two chips
+
+```csharp
+var master = new ArduinoUnoSimulation();
+var slave = new ArduinoUnoSimulation();
+master.WithHex(File.ReadAllText("spi_master.hex"));
+slave.WithHex(File.ReadAllText("spi_slave.hex"));
+
+master.Spi.OnTransfer = null!;    // read MISO from the pin, not from the SpiBus stub
+slave.PortB.SetPinValue(2, true); // SS deselected until the master drives it
+
+// ATmega328P: SS PB2, MOSI PB3, MISO PB4, SCK PB5
+master.PortB.AddListener((value, _) =>
+{
+    slave.PortB.SetPinValue(2, (value & 0x04) != 0);
+    slave.PortB.SetPinValue(3, (value & 0x08) != 0);
+    slave.PortB.SetPinValue(5, (value & 0x20) != 0);
+});
+slave.PortB.AddListener((value, _) => master.PortB.SetPinValue(4, (value & 0x10) != 0));
+
+for (var i = 0; i < 100_000; i++)
+{
+    master.RunCycles(4);
+    slave.RunCycles(4);
+}
+```
+
+The slice has to be shorter than half an SCK period: 4 cycles suits fosc/16 and slower. At
+fosc/2 and fosc/4 step one cycle at a time.
+
+## USI on the ATtinies
+
+The USI is the serial interface of the ATtiny85 and the ATtiny24/44/84, where SPI and I2C
+libraries are built on it. Both presets mount it as `Usi`, and its other side is played
+through the pins of the port: DI/SDA PB0, DO PB1 and USCK/SCL PB2 on the ATtiny85, PA6, PA5 and
+PA4 on the ATtiny24/44/84.
+
+- In three-wire mode DO overrides its PORT bit; PORTB and DDRB keep their values. The output
+  latch follows the datasheet, so a write to USIDR reaches DO at once while the latch is open.
+- In two-wire mode the USI pulls SDA low when the data register or the PORT bit is 0, and
+  otherwise leaves it to the bus, which reads high unless the host drives it low. The start
+  condition detector watches the pins, whoever drives them, and holds SCL low after a start
+  condition (and after a counter overflow with USIWM = 11).
+- The clock comes from edges on USCK, from USITC strobes, or from Timer/Counter0 compare match,
+  as USICS and USICLK select.
+
+The host plays an SPI master in mode 0 by setting DI, reading DO, and raising and lowering USCK:
+
+```csharp
+var tiny = new ATtiny85Simulation();
+tiny.WithHex(File.ReadAllText("usi_spi_slave.hex"));   // three-wire mode, external clock
+tiny.RunMicroseconds(10);
+
+byte sent = 0xA5, received = 0;
+for (var bit = 7; bit >= 0; bit--)
+{
+    tiny.PortB.SetPinValue(0, ((sent >> bit) & 1) != 0);   // DI
+    received = (byte)((received << 1) | (tiny.PortB.GetPinState(1) == PinState.High ? 1 : 0));   // DO
+    tiny.PortB.SetPinValue(2, true);    // USCK rising: the USI samples DI
+    tiny.RunMicroseconds(5);
+    tiny.PortB.SetPinValue(2, false);   // USCK falling: DO moves to the next bit
+    tiny.RunMicroseconds(5);
+}
+```
+
+For I2C, drive SDA and SCL low with `SetPinValue(pin, false)` and release them with
+`ReleasePin(pin)`. In the two-wire modes the USI makes both pins open-drain
+(`GpioPort.OpenCollector`), so while they are outputs a released line reads high, as with the
+bus pull-ups; while one is an input it reads its pull-up, the PORT bit.
+
+A custom board passes a `UsiConfig` (`UsiPeripheral.Attiny85UsiConfig`,
+`UsiPeripheral.AttinyX4UsiConfig`) to `AvrBuilder.AddUsi` or to the constructor, with Timer0 if
+the USI may take its clock from it. The older constructor that takes a port and pin numbers
+still works.
+
+Not modelled: no shift when a clock and a USIDR write land on the same cycle, the SDA delay,
+and the input synchroniser.

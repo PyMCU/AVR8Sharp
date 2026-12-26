@@ -154,7 +154,8 @@ Passed!  - Failed: 0, Passed: 2, Skipped: 0, Total: 2
 ## 6. What just happened
 
 - `ArduinoUnoSimulation` wired up an ATmega328P with 16 MHz clock, PortB/C/D, three timers,
-  USART0, EEPROM, SPI, TWI, the ADC and the watchdog, all in one line.
+  USART0, EEPROM, SPI, TWI, the ADC, the analog comparator, the watchdog, the clock
+  prescaler, the power reduction register and flash self-programming, all in one line.
 - `WithHex(...)` loaded the compiled firmware into flash.
 - `RunUntilSerial(uno.Serial, "count=2", maxMs: 3000)` ran the simulation until `"count=2"`
   appeared in the captured serial output, or threw `TimeoutException` after 3 s of simulated

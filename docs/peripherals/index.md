@@ -1,50 +1,63 @@
 # Peripherals
 
 Avr8Sharp emulates the ATmega/ATtiny peripheral set with datasheet-accurate register
-behaviour. All peripherals are optional and added through the `AvrTestSimulation` builder
-API (or wired up automatically by the board presets).
+behaviour. All peripherals are optional. The board presets wire them up; a custom simulation
+adds them through the `AvrTestSimulation` builder API, or constructs the ones it has no
+`Add...` method for (the analog comparator, the USI, PRR, self-programming) on `sim.Cpu`.
 
 ## Coverage
 
-| Peripheral | Status | Notes |
-|---|---|---|
-| GPIO (I/O ports) | ✅ | Pin-change and external interrupts; the host drives and releases input pins |
-| USART | ✅ | Baud and frame format, TX/RX with a transmit buffer, interrupts; bytes only, the TX/RX pins are not driven |
-| Timer 0/2 (8-bit) | ✅ | Normal, CTC, Fast PWM, Phase-correct PWM; compare outputs drive their pins |
-| Timer 1/3/4/5 (16-bit) | ✅ | Normal, CTC, Fast PWM, Phase-correct PWM, Input Capture (from the ICPn pin on the Mega; through `TriggerCapture()` on the Uno) |
-| ATtiny85 TC1 (8-bit) | ✅ | Normal, CTC1, PWM1A/PWM1B with OCR1C as TOP, prescalers /1 to /16384 (`AttinyTimer1Peripheral`) |
-| SPI | ✅ | Master and slave mode by bytes, SPSR/SPCR/SPDR; the SS pin is left to the host |
-| TWI (I²C) | ✅ | Master and slave mode by bytes; no arbitration between masters, no bus errors |
-| ADC | ✅ | 8 channels on the ATmega328P, 16 on the ATmega2560; single conversion and free running, other auto-trigger sources through `Trigger()`; inputs in volts |
-| EEPROM | ✅ | Read/write/erase, EE_RDY interrupt; the write time scales with the CPU frequency |
-| USI | 🟡 | Three-wire and two-wire mode; registers and vectors fixed to the ATtiny85; no preset mounts it |
-| Watchdog | ✅ | Prescaler, reset, interrupt mode |
-| Analog comparator | ❌ | Not modelled |
-| SPM (self-programming) | ❌ | Not modelled |
-| PLL, USB | ❌ | Not modelled |
+| Peripheral | Status | Modelled | Not modelled |
+|---|---|---|---|
+| GPIO (I/O ports) | ✅ | Pin-change and external interrupts (an INTn edge sets INTFn while EIMSK masks it); PUD; DIDR; open-drain lines; input listeners; the host drives and releases input pins; the USART, SPI, USI and timer outputs take their pins over through the port | Which INTn sense modes may wake the chip from the deeper sleep modes: an INTn edge wakes it from power-down too |
+| USART | ✅ | Asynchronous and master SPI mode (UMSEL = 11); a two-level receive FIFO plus the shift register; MPCM; 9-bit frames; TXD and RXD on the port, bit by bit | XCK, and the pins in master SPI mode |
+| Timer 0/2 (8-bit) | ✅ | Normal, CTC, fast PWM, phase-correct PWM; compare outputs drive their pins; one free-running prescaler shared by the timers, GTCCR (PSRSYNC, PSRASY, TSM); Timer/Counter2 on a watch crystal (ASSR) | Asynchronous Timer2: the compare function being disabled while a write is in transfer, the crystal start-up time, and a write while its busy flag is set (the newer value is latched) |
+| Timer 1/3/4/5 (16-bit) | ✅ | As above, plus input capture from the ICPn pin (Uno and Mega) or from the analog comparator (ACIC), the noise canceller (ICNCn), and ICRn as TOP | |
+| ATtiny85 TC1 (8-bit) | ✅ | Normal, CTC1, PWM1A/PWM1B with OCR1C as TOP, prescalers /1 to /16384 on a free-running prescaler; the PLL (PLLCSR, PCK at 64 or 32 MHz); the inverted outputs with dead time (`AttinyTimer1Peripheral`) | The synchronisation delays of the flags and of TCNT1 |
+| SPI | ✅ | Master and slave; SCK, MOSI, MISO and SS on the port; mode fault; the byte-level calls | The delay of the first SCK edge after the SPDR write and MOSI keeping its last bit when idle are not taken from the datasheet |
+| TWI (I²C) | ✅ | Master and slave by bytes; TWWC; lost arbitration and bus errors as host calls | SCL and SDA on the port; an electrical bus; a START requested by an addressed slave is sent at once, where the chip waits for the bus to be free |
+| ADC | ✅ | The ATmega328P, ATmega2560 (with the differential channels) and ATtiny layouts; single, free running and auto-triggered conversions; the sample-and-hold moment; the ADCL/ADCH lock; inputs in volts | The extra clock of a differential conversion on the ATmega2560, and the phase of the ADC prescaler |
+| Analog comparator | ✅ | ACSR, the band gap input, the multiplexed negative input, the interrupt edges, ACIC | The interrupt that changing ACD or ACIS can cause, and the settling time of the band gap |
+| EEPROM | ✅ | Read, write, erase, EE_RDY interrupt; the write time follows the CPU clock; the host loads and reads the contents | |
+| USI | ✅ | Three-wire and two-wire mode on its pins; the start condition detector; clocks from USCK, USITC and Timer0 compare match (ATtiny85 and ATtiny24/44/84) | No shift when a clock and a USIDR write land on the same cycle; the SDA delay; the input synchroniser |
+| Watchdog | ✅ | Prescaler, reset and interrupt mode, WDRF holding WDE, the timeout in 128 kHz periods | |
+| Clock prescaler (CLKPR) | ✅ | CLKPR, the CKDIV8 fuse, `FrequencyChanged` | |
+| Sleep modes | ✅ | All six modes, with the clocks each one stops | |
+| Power reduction (PRR) | ✅ | Each bit stops one peripheral's clock | Access to the registers of a stopped peripheral is not blocked |
+| Self-programming (SPM) | ✅ | SPM, SPMCSR, the boot section, BOOTRST, IVSEL, fuses, lock bits, signature (ATmega328P, ATmega2560, ATtiny85) | The read protection of the boot lock bits; a fetch from an RWW section that is busy (a read returns 0xFF); the loss of the page buffer when the EEPROM is written during a page load |
+| USB | ❌ | | Not modelled |
 
 What each preset mounts:
 
 | Preset | Mounted |
 |---|---|
-| `ArduinoUnoSimulation` | Ports B, C, D; Timer0-2; USART0; EEPROM; SPI; TWI; ADC; watchdog |
-| `ArduinoMegaSimulation` | Ports A-L; Timer0-5; USART0-3; EEPROM; SPI; TWI; ADC; watchdog |
-| `ATtiny85Simulation` | Port B with INT0 and pin-change interrupts; Timer0; TC1; EEPROM |
-| `ATtiny13Simulation` | Port B only |
-| `ATtinyX4Simulation` | Ports A and B only |
+| `ArduinoUnoSimulation` | Ports B, C, D; Timer0-2; USART0; EEPROM; SPI; TWI; ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |
+| `ArduinoMegaSimulation` | Ports A-L; Timer0-5; USART0-3; EEPROM; SPI; TWI; ADC; analog comparator; watchdog; CLKPR; PRR0 and PRR1; self-programming |
+| `ATtiny85Simulation` | Port B with INT0 and pin-change interrupts; Timer0; TC1 with its PLL; USI; EEPROM; ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |
+| `ATtiny13Simulation` | Port B with INT0 and pin-change interrupts; Timer0; EEPROM (64 bytes); ADC; analog comparator; watchdog; CLKPR; PRR |
+| `ATtinyX4Simulation` | Ports A and B with INT0 and pin-change interrupts; Timer0; the 16-bit Timer1 (ICP1 on PA7); USI; EEPROM; ADC; analog comparator; watchdog; CLKPR; PRR |
+
+The ATtiny13 and ATtiny24/44/84 presets have no self-programming unit: SPM runs as a NOP on
+them, and LPM always reads flash.
 
 For the mapping between Arduino pin numbers and simulator port/pin properties, see
-[Board pin maps](board-maps.md).
+[Board pin maps](board-maps.md). Sleep, clocks and the watchdog are on
+[Sleep, clocks and power](power.md), the pins of the serial interfaces on
+[Serial interfaces on the pins](serial-pins.md), and SPM and bootloaders on
+[Self-programming and bootloaders](self-programming.md).
 
 ```{note}
-Per-peripheral reference pages are being filled in. For now, the API surface is documented
-via XML-doc comments in the source; see [Reference](../reference/index.md).
+The API surface is documented in XML-doc comments in the source; see
+[Reference](../reference/index.md).
 ```
 
 ```{toctree}
 :hidden:
 
 board-maps
+power
+serial-pins
+self-programming
 ```
 
 ## GPIO
@@ -58,10 +71,11 @@ uno.PortD.SetPinValue(2, false);
 // Let it float again: PIN then reads the pull-up (the PORT bit)
 uno.PortD.ReleasePin(2);
 
-// Read what the firmware drives: Low, High, Input or InputPullup
+// Read what the pin does: Low, High, Input or InputPullup
 bool isHigh = uno.PortB.GetPinState(5) == PinState.High;
 
-// Called when the firmware changes the port's output value or DDR
+// Called when the output value or direction of the port changes, whether the firmware wrote
+// PORT or DDR or a peripheral drives the pin (a timer output, TXD, SCK)
 uno.PortB.AddListener((value, oldValue) =>
     Console.WriteLine($"PORTB 0x{oldValue:X2} -> 0x{value:X2}"));
 ```
@@ -69,12 +83,46 @@ uno.PortB.AddListener((value, oldValue) =>
 A pin set with `SetPinValue` stays driven until `ReleasePin` is called, even across a CPU
 reset.
 
+### Input listeners
+
+`AddListener` reports what the port drives. `AddPinInputListener` reports what one pin reads
+as an input, its PINx bit, each time that level changes, whatever the cause: the host driving
+it, the pull-up, PUD, DIDR, or the chip's own output on that pin. Any number of listeners can
+watch one pin, and a change allocates nothing. This is what a host uses to follow a line that
+both sides can drive, such as the input of a second chip:
+
+```csharp
+uno.PortD.AddPinInputListener(2, level =>
+    Console.WriteLine($"PD2 reads {(level ? 1 : 0)} at cycle {uno.Cpu.Cycles}"));
+uno.PortD.SetPinValue(2, false);   // reported: the pin now reads 0
+```
+
+`RemovePinInputListener` takes one away.
+
+### Open-drain lines, PUD and DIDR
+
+- `GpioPort.OpenCollector` is a mask of output pins with an open-drain driver. A high output
+  releases the line, `GetPinState` reports it as an input, and PINx reads what the bus holds:
+  the host's drive, or 1 when nobody pulls it low. The USI in two-wire mode relies on this, so
+  a released SCL or SDA reads the master's level.
+- The PUD bit in MCUCR disables every pull-up (bit 4 on the megas, bit 6 on the ATtinies).
+  PINx and `GetPinState` follow it.
+- A pin whose bit is set in DIDR0, DIDR1 or DIDR2 reads 0 and its edges reach nothing, unless
+  the pin change interrupt of that pin is enabled. The presets name the pins each register
+  covers: PC0 to PC5, PD6 and PD7 on the ATmega328P, ports F and K and PE2, PE3 on the
+  ATmega2560, PB0 to PB5 on the ATtiny85 and ATtiny13, PA0 to PA7 on the ATtiny24/44/84.
+
+A custom port gives the PUD bit and its DIDR register in `GpioPortConfig`
+(`pullUpDisable`, `digitalInputDisable`, `digitalInputDisableMask`,
+`digitalInputDisableShift`).
+
 ## USART
 
 Board presets attach a `SerialProbe` to every USART. It records what the firmware sends,
 and `InjectByte` delivers a byte to the receiver as if it arrived on RX. The byte arrives
 one frame time later. It is dropped if the firmware has not enabled the receiver or if the
-previous byte is still arriving:
+previous byte is still arriving. Two unread bytes wait in the receive buffer and a third in
+the shift register, as on the chip; the next one is an overrun (DOR):
 
 ```csharp
 sim.AddUsart(UsartPeripheral.Usart0Config, out var serial);
@@ -85,7 +133,8 @@ Console.WriteLine(serial.Text);
 ```
 
 Without the TestKit, use the peripheral itself: `OnByteTransmit` is called for each byte the
-firmware sends, and `WriteByte` receives one.
+firmware sends, and `WriteByte` receives one. `SerialProbe.Usart` gives the peripheral behind a
+probe.
 
 ```csharp
 var usart = new UsartPeripheral(runner.Cpu, UsartPeripheral.Usart0Config, runner.Speed);
@@ -93,10 +142,33 @@ usart.OnByteTransmit = b => Console.Write((char)b);
 usart.WriteByte(0x41);
 ```
 
+These byte-level calls work whether or not anything watches the pins. TXD and RXD are also
+driven and read on the port; see [Serial interfaces on the pins](serial-pins.md).
+
+### Nine-bit frames and master SPI mode
+
+`OnByteTransmit` carries 8 bits. `OnFrameTransmit` is called when a frame starts, with its data
+bits and, in 9-bit frames, TXB8 as bit 8, as it was when UDR was written. It is the one to use
+for a multi-processor protocol (MPCM), where bit 8 marks an address:
+
+```csharp
+uno.Serial.Usart.OnFrameTransmit = frame =>
+    Console.WriteLine((frame & 0x100) != 0 ? $"address 0x{frame & 0xFF:X2}" : $"data 0x{frame:X2}");
+```
+
+With UMSEL = 11 the USART is an SPI master. Each byte takes eight bit times at
+fosc / (2 (UBRR + 1)), and `OnSpiTransfer` supplies the byte the slave sends back (0xFF with
+no callback). `MasterSpiMode`, `SpiDataOrder` and `SpiMode` report the configuration. In this
+mode XCK and the data pins are not driven.
+
+```csharp
+uno.Serial.Usart.OnSpiTransfer = sent => (byte)~sent;   // a slave that answers the complement
+```
+
 ## Timers
 
 Compare outputs drive their OC pins on the GPIO port, so a test watches PWM through the
-port. There is no compare-match callback. On the Uno, OC1A is PB1:
+port. On the Uno, OC1A is PB1:
 
 ```csharp
 uno.PortB.AddListener((value, oldValue) =>
@@ -107,12 +179,63 @@ uno.PortB.AddListener((value, oldValue) =>
 ```
 
 `TimerPeripheral` exposes the decoded configuration (`CS`, `WGM`, `TOP`) for inspection.
+`OnTimerEvent` is called on the cycle of every overflow, compare match and input capture,
+whether or not its flag was already set or its interrupt is enabled:
+
+```csharp
+uno.Timer1.OnTimerEvent = e =>
+{
+    if (e == TimerEvent.Capture) Console.WriteLine($"ICR1 captured at cycle {uno.Cpu.Cycles}");
+};
+```
+
+The synchronous timers count from one free-running prescaler that starts at CPU reset, so a
+timer enabled with a prescaler of N takes its first count 1 to N cycles after the write, as
+on the chip. GTCCR is modelled: PSRSYNC and PSRASY restart the prescaler, and TSM holds the
+timers halted until it is cleared.
+
+### Timer/Counter2 on a watch crystal
+
+With AS2 set in ASSR, Timer/Counter2 counts the 32,768 Hz crystal on TOSC1 instead of the CPU
+clock, as a real-time clock does (EXCLK selects an external clock there). Writes to TCNT2,
+OCR2x and TCCR2x go through the temporary registers and their busy flags in ASSR, and the timer
+keeps running in power-save and ADC noise reduction, where its interrupts wake the CPU.
+
+The timer needs two frequencies. `CrystalFrequency` is the one on TOSC1, 32,768 Hz by default.
+`ClockFrequency` is the CPU clock, which converts crystal periods into CPU cycles; a timer
+period is then not a whole number of cycles (488.28 at 16 MHz), and nothing is rounded from
+one period to the next. The Uno and Mega presets keep `ClockFrequency` in step with the clock
+prescaler; a custom board whose CPU does not run at 16 MHz sets it.
+
+```csharp
+var uno = new ArduinoUnoSimulation();
+uno.WithHex(File.ReadAllText("rtc.hex"));   // firmware that sets AS2 and counts overflows
+uno.Timer2.CrystalFrequency = 32_768;       // the default; another crystal or clock goes here
+uno.RunMilliseconds(10_000);
+```
 
 ## EEPROM
 
-The presets and `AddEeprom` keep the EEPROM backend to themselves, so its content can be
-neither preloaded nor read from the host. To preload it, create the peripheral with your own
-backend instead of calling `AddEeprom`:
+`EepromPeripheral.Backend` holds the contents. The presets and `AddEeprom` use an
+`EepromMemoryBackend`, which a host can load before a run and read after it. Erased bytes read
+0xFF.
+
+```csharp
+var uno = new ArduinoUnoSimulation();
+var eeprom = (EepromMemoryBackend)uno.Eeprom.Backend;
+
+// The .eep file avr-objcopy writes for EEMEM data; bytes it does not set stay 0xFF
+eeprom.Load(IntelHex.ParseEeprom(File.ReadAllText("sketch.eep"), 1024, out var info));
+
+uno.WithHex(File.ReadAllText("sketch.hex"));
+uno.RunMilliseconds(100);
+byte[] after = eeprom.ToArray();   // a copy, to compare or to save for the next run
+```
+
+`ParseEeprom` reports malformed records and failed checksums in `info.Errors`; pass
+`strict: false` to skip them instead. `Load` copies to the start of the EEPROM and leaves the
+rest as it was. `new EepromMemoryBackend(bytes)` builds a backend from an image, for a custom
+simulation that creates the peripheral itself:
 
 ```csharp
 var backend = new EepromMemoryBackend(1024);
@@ -122,8 +245,9 @@ backend.WriteMemory(1, 0xFE);
 var eeprom = new EepromPeripheral(sim.Cpu, backend, EepromPeripheral.EepromConfig, 16_000_000);
 ```
 
-The last argument is the CPU frequency in Hz, which sets the write time. `backend.ReadMemory`
-reads the content back after a run.
+The last argument is the CPU frequency in Hz, which sets the write time. When
+`EepromPeripheral.Clock` is set, the write time is taken from the clock's frequency when each
+write starts instead, so it follows CLKPR; the presets and `AddEeprom` after `AddClock` set it.
 
 ## ADC
 
@@ -137,6 +261,73 @@ uno.Adc.Aref = 2.048;             // the AREF pin, for analogReference(EXTERNAL)
 
 With a custom simulation, `AddAdc(AdcPeripheral.AdcConfig, out var adc)` returns the same
 object.
+
+The input is sampled at the moment the chip's sample-and-hold takes it: 1.5 ADC clocks after
+the start, 13.5 on the first conversion after the ADC is enabled, 2 when auto-triggered and
+2.5 when free running. A host whose voltage changes over time supplies it at that moment
+through `ReadChannelVolts`, which is called with the channel number (once per side for a
+differential input) and replaces `ChannelValues` while it is set:
+
+```csharp
+// A 50 Hz sine around 2.5 V on A0
+uno.Adc.ReadChannelVolts = channel =>
+    channel == 0 ? 2.5 + 2.0 * Math.Sin(2 * Math.PI * 50 * uno.Cpu.Cycles / 16_000_000.0) : 0.0;
+```
+
+**Auto trigger.** With ADATE set, a conversion starts on the rising edge of the interrupt flag
+ADTS selects: a timer compare match or overflow, input capture, INT0, a pin change or the
+analog comparator, whether or not that interrupt is enabled. Nothing has to be wired by the
+host. As on the chip, a flag left set triggers nothing more until the firmware clears it.
+
+**Differential channels.** The ATmega2560 converts its differential pairs at gain 1, 10 and
+200 to a two's complement result from -512 to 511. Set the voltage of both pins in
+`ChannelValues`. On the ATtinies, BIN selects bipolar or unipolar conversion and IPR swaps the
+inputs.
+
+**ATtiny configurations.** `Attiny85AdcConfig`, `AttinyX4AdcConfig` and `Attiny13AdcConfig`
+place ADLAR, REFS2, MUX5 and BIN where each chip has them, with its channels, references and
+trigger sources. The ATtiny presets mount them. `ChannelValues` is indexed by ADC channel, not
+by pin: on the ATtiny85 and ATtiny13, ADC0 is PB5, ADC1 PB2, ADC2 PB4 and ADC3 PB3.
+
+```csharp
+tiny.Adc.ChannelValues[1] = 1.2;   // 1.2 V on PB2 (ADC1) of an ATtiny85
+```
+
+Not modelled: the extra ADC clock of a differential conversion on the ATmega2560, and the
+phase of the ADC prescaler.
+
+## Analog comparator
+
+`AnalogComparatorPeripheral` compares AIN0 with AIN1 and sets ACO when AIN0 is higher. Every
+preset mounts it as `Comparator`. It models ACSR: ACD, ACBG (the band gap replaces AIN0), ACO,
+ACI with its interrupt on toggle, falling or rising edge, and ACIE. A new result reaches ACO,
+ACI and the input capture two CPU cycles after the inputs change, and a change undone within
+those two cycles is never seen.
+
+The comparator does not poll. It compares again when the host sets `Ain0Volts`, `Ain1Volts` or
+`BandgapVolts`, when the host calls `Update()`, and when the firmware writes ACSR, ADCSRA,
+ADCSRB or ADMUX. Call `Update()` after changing a voltage the comparator reads from elsewhere:
+an ADC channel, or the `ReadAin0Volts` and `ReadAin1Volts` callbacks.
+
+```csharp
+uno.Comparator.Ain1Volts = 2.5;   // AIN1 (PD7), the negative input
+uno.Comparator.Ain0Volts = 3.0;   // AIN0 (PD6) above it: ACO is 1 two cycles later
+uno.RunMicroseconds(10);
+Assert.That(uno.Comparator.Output, Is.True);
+
+// With ACME set and ADEN clear, ADMUX puts an ADC channel on the negative input
+uno.Adc.ChannelValues[3] = 1.0;
+uno.Comparator.Update();
+```
+
+With ACIC set the comparator output is the input capture source of Timer/Counter1, through its
+noise canceller and edge select, and switching the source can cause a capture, as the
+datasheet warns. The ATtiny85 and ATtiny13 have no ACIC. ACI can also start an ADC conversion
+as its auto trigger.
+
+Not modelled: the interrupt that changing ACD or ACIS can cause, and the settling time of the
+band gap. The ATtiny13 and ATmega2560 configurations take their bits and vectors from the
+avr-libc headers; their behaviour is assumed to match the other chips.
 
 ## SPI and TWI with the firmware as the slave
 
@@ -189,4 +380,40 @@ the clock. An address sent to a slave that is still addressed does the first hal
 and returns false; the host sends it again.
 
 An address is acknowledged only while the firmware has TWEN and TWEA set, which
-`Wire.begin(address)` does. Arbitration between two masters and bus errors are not modelled.
+`Wire.begin(address)` does.
+
+To clock the slave through its pins instead, see
+[Serial interfaces on the pins](serial-pins.md): the SPI takes SCK, MOSI and SS from the
+port. The TWI does not: SCL and SDA are not driven or read.
+
+## TWI arbitration and bus errors
+
+When the firmware is the master, the host answers each bus event through the
+`ITwiEventHandler` it installs in `TwiPeripheral.EventHandler` (`TwiDeviceStub` on a preset).
+Two more answers let a test check the firmware's error paths. They are statuses raised on the
+host's request, not an electrical model of the bus:
+
+- `CompleteArbitrationLost()` ends the address, data byte or acknowledge bit in flight with
+  status 0x38: another master won the bus.
+- `CompleteArbitrationLost(address, isWrite)` is for an address in flight. If the winning
+  master's address selects this device, the firmware gets 0x68, 0x78 (general call) or 0xB0
+  and goes on as an addressed slave; otherwise 0x38.
+- `SimulateBusError()` raises 0x00 (a START or STOP at an illegal position) at any time. The
+  firmware recovers by writing TWSTO, which sends no STOP.
+
+A handler on which another master always wins the address phase:
+
+```csharp
+public sealed class LosingBus(TwiPeripheral twi) : ITwiEventHandler
+{
+    public void Start(bool repeated) => twi.CompleteStart();
+    public void Stop() => twi.CompleteStop();
+    public void ConnectToSlave(byte address, bool write) => twi.CompleteArbitrationLost();
+    public void WriteByte(byte data) => twi.CompleteWrite(true);
+    public void ReadByte(bool ack) => twi.CompleteRead(0xFF);
+}
+```
+
+Install it with `uno.Twi.EventHandler = new LosingBus(uno.Twi);` in place of the preset's
+`TwiBus`.
+

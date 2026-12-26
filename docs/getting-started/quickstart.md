@@ -57,15 +57,15 @@ Available presets:
 |---|---|---|---|---|---|---|
 | `ArduinoUnoSimulation` | ATmega328P | 32 KB | 2 KB | B, C, D | 0–2 | 1 (USART0) |
 | `ArduinoMegaSimulation` | ATmega2560 | 256 KB | 8 KB | A–L | 0–5 | 4 (USART0–3) |
-| `ATtiny85Simulation` | ATtiny85 | 8 KB | 512 B | B | 0, 1 | none |
-| `ATtiny13Simulation` | ATtiny13 | 1 KB | 64 B | B | none | none |
-| `ATtinyX4Simulation.ATtiny84()` | ATtiny84 | 8 KB | 512 B | A, B | none | none |
-| `ATtinyX4Simulation.ATtiny44()` | ATtiny44 | 4 KB | 256 B | A, B | none | none |
-| `ATtinyX4Simulation.ATtiny24()` | ATtiny24 | 2 KB | 128 B | A, B | none | none |
+| `ATtiny85Simulation` | ATtiny85 | 8 KB | 512 B | B | 0, 1 | USI |
+| `ATtiny13Simulation` | ATtiny13 | 1 KB | 64 B | B | 0 | none |
+| `ATtinyX4Simulation.ATtiny84()` | ATtiny84 | 8 KB | 512 B | A, B | 0, 1 | USI |
+| `ATtinyX4Simulation.ATtiny44()` | ATtiny44 | 4 KB | 256 B | A, B | 0, 1 | USI |
+| `ATtinyX4Simulation.ATtiny24()` | ATtiny24 | 2 KB | 128 B | A, B | 0, 1 | USI |
 
-The ATtiny presets mount fewer peripherals than the chips have: see
-[Peripherals](../peripherals/index.md). The ATtiny x4 variants share one class and are
-created with the static methods:
+Every preset also mounts the EEPROM, the ADC, the analog comparator, the watchdog, CLKPR
+and PRR; [Peripherals](../peripherals/index.md) lists the rest. The ATtiny x4 variants share
+one class and are created with the static methods:
 
 ```csharp
 var tiny84 = ATtinyX4Simulation.ATtiny84();

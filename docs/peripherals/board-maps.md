@@ -9,21 +9,21 @@ you use to observe or drive them from your tests.
 
 **Preset class:** `ArduinoUnoSimulation`  
 **Properties:** `PortB`, `PortC`, `PortD`, `Timer0`, `Timer1`, `Timer2`, `Serial`, `Eeprom`,
-`Spi`, `SpiBus`, `Twi`, `TwiBus`, `Adc`, `Watchdog`
+`Spi`, `SpiBus`, `Twi`, `TwiBus`, `Adc`, `Comparator`, `Watchdog`, `SelfProgramming`, `Clock`
 
 ### Digital pins → GPIO port
 
 | Arduino pin | AVR port | Pin index | Simulator property | Notes |
 |---|---|---|---|---|
-| 0 | PortD | 0 | `uno.PortD` pin 0 | USART0 RX |
-| 1 | PortD | 1 | `uno.PortD` pin 1 | USART0 TX |
+| 0 | PortD | 0 | `uno.PortD` pin 0 | USART0 RXD |
+| 1 | PortD | 1 | `uno.PortD` pin 1 | USART0 TXD |
 | 2 | PortD | 2 | `uno.PortD` pin 2 | INT0 |
 | 3 | PortD | 3 | `uno.PortD` pin 3 | INT1, OC2B |
 | 4 | PortD | 4 | `uno.PortD` pin 4 | |
 | 5 | PortD | 5 | `uno.PortD` pin 5 | OC0B |
-| 6 | PortD | 6 | `uno.PortD` pin 6 | OC0A |
-| 7 | PortD | 7 | `uno.PortD` pin 7 | |
-| 8 | PortB | 0 | `uno.PortB` pin 0 | |
+| 6 | PortD | 6 | `uno.PortD` pin 6 | OC0A, AIN0 |
+| 7 | PortD | 7 | `uno.PortD` pin 7 | AIN1 |
+| 8 | PortB | 0 | `uno.PortB` pin 0 | ICP1 |
 | 9 | PortB | 1 | `uno.PortB` pin 1 | OC1A |
 | 10 | PortB | 2 | `uno.PortB` pin 2 | OC1B, SS |
 | 11 | PortB | 3 | `uno.PortB` pin 3 | MOSI, OC2A |
@@ -62,7 +62,9 @@ uno.Serial.Should().ContainLine("hello");
 
 **Preset class:** `ArduinoMegaSimulation`  
 **Properties:** `PortA`–`PortL`, `Timer0`–`Timer5`, `Serial0`–`Serial3`, `Eeprom`, `Spi`,
-`SpiBus`, `Twi`, `TwiBus`, `Adc`, `Watchdog`
+`SpiBus`, `Twi`, `TwiBus`, `Adc`, `Comparator`, `Watchdog`, `SelfProgramming`, `Clock`
+
+The analog comparator's AIN0 is PE2 and AIN1 PE3, which have no Arduino pin number.
 
 ### Serial channels
 
@@ -117,22 +119,25 @@ mega.PortA.Should().HaveOutputValue(0xFF);   // all Port A pins high
 ## ATtiny85
 
 **Preset class:** `ATtiny85Simulation`  
-**Properties:** `PortB`, `Timer0`, `Timer1`, `Eeprom`
+**Properties:** `PortB`, `Timer0`, `Timer1`, `Usi`, `Eeprom`, `Adc`, `Comparator`, `Watchdog`,
+`SelfProgramming`, `Clock`
 
 The ATtiny85 has a single 6-pin I/O port (PB0–PB5; PB5 is RESET unless a fuse makes it an
-I/O pin). The preset has no USART, and it does not mount the USI or the ADC: the USI and ADC
-names below are the chip's pin functions.
+I/O pin). It has no USART: its serial interface is the USI, whose other side a test plays
+through the pins (see [Serial interfaces on the pins](serial-pins.md)). `Adc.ChannelValues` is
+indexed by the ADC channel in the table, not by the pin. Timer1 drives the inverted outputs
+OC1A on PB0 and OC1B on PB3 when its COM1x bits select them.
 
 ### Physical pins → port
 
 | DIP8 pin | Signal | Port B pin | Simulator property | Notes |
 |---|---|---|---|---|
-| 1 | PB5 / RESET | 5 | `tiny.PortB` pin 5 | RESET (fuse-dependent) |
+| 1 | PB5 / RESET | 5 | `tiny.PortB` pin 5 | RESET (fuse-dependent), ADC0 |
 | 2 | PB3 / ADC3 | 3 | `tiny.PortB` pin 3 | ADC3 |
 | 3 | PB4 / ADC2 | 4 | `tiny.PortB` pin 4 | ADC2, OC1B |
-| 5 | PB0 / MOSI | 0 | `tiny.PortB` pin 0 | USI DI/SDA, OC0A |
-| 6 | PB1 / MISO | 1 | `tiny.PortB` pin 1 | USI DO, OC0B, OC1A |
-| 7 | PB2 / SCK | 2 | `tiny.PortB` pin 2 | USI SCK, INT0 |
+| 5 | PB0 / MOSI | 0 | `tiny.PortB` pin 0 | USI DI/SDA, OC0A, AIN0 |
+| 6 | PB1 / MISO | 1 | `tiny.PortB` pin 1 | USI DO, OC0B, OC1A, AIN1 |
+| 7 | PB2 / SCK | 2 | `tiny.PortB` pin 2 | USI USCK/SCL, INT0, T0, ADC1 |
 
 ### Common assertions
 
@@ -159,10 +164,12 @@ tiny.PortB.Should().HavePinHigh(0);   // the firmware's response on PB0
 ## ATtiny13
 
 **Preset class:** `ATtiny13Simulation`  
-**Properties:** `PortB`
+**Properties:** `PortB`, `Timer0`, `Eeprom`, `Adc`, `Comparator`, `Watchdog`, `Clock`
 
-One port, PB0–PB5 (PB5 is RESET by default). The preset mounts GPIO only: no timer, no
-external or pin-change interrupt, no ADC. Default clock 9.6 MHz.
+One port, PB0–PB5 (PB5 is RESET by default). The preset mounts Timer/Counter0 (OC0A on PB0,
+OC0B on PB1, T0 on PB2), INT0 on PB1, the pin change interrupt on PB0–PB5, the ADC (ADC0 PB5,
+ADC1 PB2, ADC2 PB4, ADC3 PB3), the analog comparator (AIN0 PB0, AIN1 PB1), 64 bytes of EEPROM,
+the watchdog, CLKPR and PRR. There is no self-programming unit. Default clock 9.6 MHz.
 
 ---
 
@@ -170,10 +177,14 @@ external or pin-change interrupt, no ADC. Default clock 9.6 MHz.
 
 **Preset class:** `ATtinyX4Simulation`, created with `ATtinyX4Simulation.ATtiny24()`,
 `ATtiny44()` or `ATtiny84()`  
-**Properties:** `PortA`, `PortB`
+**Properties:** `PortA`, `PortB`, `Timer0`, `Timer1`, `Usi`, `Eeprom`, `Adc`, `Comparator`,
+`Watchdog`, `Clock`
 
-Port A has PA0–PA7 and Port B PB0–PB3 (PB3 is RESET by default). The preset mounts GPIO
-only. Default clock 8 MHz.
+Port A has PA0–PA7 and Port B PB0–PB3 (PB3 is RESET by default). The preset mounts
+Timer/Counter0 (OC0A on PB2, OC0B on PA7), the 16-bit Timer/Counter1 (OC1A on PA6, OC1B on PA5,
+ICP1 on PA7), INT0 on PB2, the pin change interrupts of both ports, the USI (DI PA6, DO PA5,
+USCK PA4), the ADC, the analog comparator, the EEPROM (128, 256 or 512 bytes), the watchdog,
+CLKPR and PRR. There is no self-programming unit. Default clock 8 MHz.
 
 ```csharp
 var tiny = ATtinyX4Simulation.ATtiny84();

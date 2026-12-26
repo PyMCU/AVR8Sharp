@@ -19,12 +19,19 @@ var sim = AvrTestSimulation.Create(flashSize: 0x4000, sramBytes: 1024)
 ```
 
 Call `WithFrequency` before the `Add...` calls: USART, SPI, TWI and EEPROM read the frequency
-when they are created, and do not follow a later change.
+when they are created. With `AddClock` (CLKPR) added first, the run times, the EEPROM write
+time and the watchdog follow `WithFrequency` and the firmware's CLKPR writes from then on; see
+[Sleep, clocks and power](../peripherals/power.md#clock-prescaler). Asynchronous Timer2 takes
+the CPU clock in its `ClockFrequency`, which a board that does not run at 16 MHz sets.
 
 Set `sim.Cpu.RamStart` to the chip's first SRAM address (0x60 on the ATtiny parts, 0x100 on
 the ATmega328P, 0x200 on the ATmega2560): `Cpu.Reset()` returns the I/O space below it to
 its reset values. `sim.Cpu.StackLowLimit` makes a stack that grows below that address throw
 `AvrStackOverflowException` instead of overwriting the I/O registers.
+
+On an ATtiny, also set `sim.Cpu.SleepConfig` to `SleepConfig.McucrTiny` (`McucrTinyX4` on the
+ATtiny24/44/84), since the default is the megas' SMCR, and set `sim.Cpu.OscillatorStartUpCycles`
+to the wake-up time from power-down that the clock fuses select.
 
 ## Peripheral configs
 

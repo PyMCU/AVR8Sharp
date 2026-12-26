@@ -1,0 +1,120 @@
+# Behaviour changes in 2.0
+
+Version 2.0 corrects many peripherals against their datasheets and adds the ones that were
+missing. Firmware behaves more as it does on the chip, so a host or a test written for 1.x
+can see different results. This page lists what such a test will notice. The renamed types
+and the other API changes are in `CHANGELOG.md`.
+
+## Timing that a test may have pinned
+
+- **Interrupt entry** takes 4 cycles, 5 on parts with a 22-bit PC (the Mega), instead of 3.
+  Every ISR timing moves by one cycle, two on the Mega.
+- **One instruction after SEI and RETI** always runs before a pending interrupt is served.
+- **A compare match acts one timer clock later**: OCFnx is set, and OCnx moves in the non-PWM
+  modes, on the clock that takes the counter past OCRnx, and in CTC mode on the clock that
+  clears it. At clk/64 a compare interrupt comes 64 cycles later than before, and a CTC handler
+  that reads TCNTn finds BOTTOM, not TOP. In the phase correct modes TOVn, ICFn and the update
+  of the buffered OCRnx moved the same way. Periods and duty cycles are unchanged.
+- **A write to TCNTn blocks the compare match of the next timer clock** in every mode. Written
+  equal to an OCRnA or ICRn that is TOP, the counter misses TOP and runs on to MAX.
+- **Timers share one free-running prescaler** that starts at CPU reset. A timer enabled with a
+  prescaler of N counts first on the next tick of that prescaler, 1 to N cycles after the
+  write, not N cycles after it. Cycle stamps of timer events move by less than one prescaler
+  period, and two timers enabled a few instructions apart now count in step.
+- **ATtiny85 Timer1** uses the same rule: a write to TCCR1 no longer restarts its prescaler,
+  only PSR1 and a CPU reset do. Its events move by the phase of the write.
+- **USART transmit buffer.** Back-to-back bytes leave exactly one frame time apart; Arduino
+  serial output arrives about 75 cycles per byte earlier.
+- **ADC.** The input is read at the sample-and-hold moment, not when the conversion starts. An
+  auto-triggered conversion takes 13.5 ADC clocks, not 13. The first conversion after the ADC
+  is enabled takes 25.
+- **Watchdog.** The timeout is exact; it was short by up to 10%.
+- **EEPROM.** The write time scales with the CPU clock and, on the presets, follows CLKPR.
+- **Timed runs follow CLKPR.** `RunMilliseconds`, `RunMicroseconds` and the waits built on
+  them run for simulated time at the effective clock. Firmware that halves its clock now runs
+  half as many cycles in the same time. `WithFrequency` on a preset after construction now
+  reaches the clock, the EEPROM, Timer2 and the self-programming unit.
+
+## Sleep and power
+
+- **SLEEP stops the CPU** until an interrupt wakes it, and `OnSleep` is raised only when SE is
+  set. Firmware that sleeps between events no longer runs its main loop flat out, and a test
+  that ran SLEEP with SE clear no longer sees the callback. Every run passes a sleep in one
+  step; see [Sleep, clocks and power](../peripherals/power.md).
+- **Waking takes the start-up time of the mode**: 16,384 cycles from power-down on the Uno and
+  Mega presets, 6 on the ATtinies, then four cycles more, then the interrupt.
+- **Not everything wakes the chip from the deeper modes.** The analog comparator wakes it from
+  idle only, EEPROM ready and SPM ready from idle and ADC noise reduction, and an edge on INT0
+  of an ATtiny or on INT7:4 of the Mega from idle only (the low level wakes it from any mode).
+- **The deeper sleep modes stop the peripheral clocks.** In power-down the timers stand still
+  and the Timer0 overflow no longer wakes the chip.
+- **PRR stops peripherals.** `power_timer0_disable()` and the other PRR bits freeze the
+  peripheral they name.
+
+## Pins
+
+- **An enabled USART takes its pins from the port.** With TXEN set, TXD is an output driven
+  high at idle whatever DDR and PORT say; with RXEN set, RXD is an input. `GetPinState` and
+  PINx report that, and port listeners see the TXD level change.
+- **An enabled SPI takes its pins** as the datasheet's override table says: MISO is an input
+  in master mode; MOSI, SCK and SS are inputs in slave mode. A low drive on SS while it is an
+  input of a master is a mode fault, which clears MSTR. In slave mode SS high resets the shift
+  logic.
+- **The USI drives DO, SDA and SCL** through the port, and PORTB and DDRB keep their values.
+  Before, the outgoing bit was written into DDRB.
+- **An INTn edge sets INTFn while EIMSK masks it**, so the stale-edge interrupt right after
+  `attachInterrupt` now happens, as on the chip.
+- **A write to PCICR (GIMSK on the ATtinies)** runs a pin change vector whose flag was already
+  set, and turning a group off withdraws its request.
+- **PUD in MCUCR** disables every pull-up, and **a pin disabled in DIDRn reads 0**.
+- **ICP1 is wired on the Uno**: an edge on PB0 (Arduino pin 8) now captures. In modes 8, 10, 12
+  and 14, where ICRn is TOP, the capture input is ignored.
+- **FOCnx with COMnx = 0** no longer takes the pin from the port.
+
+## Registers and flags
+
+- **TWI.** After a STOP in master mode TWINT is not set: wait for TWSTO to clear. The core no
+  longer clears TWINT when it takes the vector, so an ISR that returns without writing a one to
+  TWINT is entered again. The status bits of TWSR are read-only, so `TWSR = 0;` no longer
+  clears the status. TWAR resets to 0xFE and TWDR to 0xFF, TWCR no longer starts with TWINT
+  set, and `SlaveAddress` reads 0x7F after reset, not 0. A TWDR write while TWINT is low is
+  ignored and sets TWWC.
+- **USART.** The receiver keeps two frames in its buffer and a third in the shift register
+  before an overrun; `UsartPeripheral.WriteByte` returns true for a frame lost to an overrun,
+  since the frame was taken. A UDR write with the transmitter disabled waits for TXEN instead of
+  being sent. MPCM ignores frames without the address mark.
+- **SPI master.** SPIF and WCOL are cleared by reading SPSR with the flag set and then
+  accessing SPDR, or by the vector; a plain SPDR write no longer clears them. Clearing SPE
+  during a transfer drops the byte without SPIF.
+- **Watchdog.** After a watchdog reset, or any reset with WDRF set, the watchdog stays on until
+  the firmware clears WDRF and then WDE; firmware that never clears WDRF resets every 16 ms.
+  Setting WDE alone, with no timed sequence, starts it. `BootloaderClearsReset` models the
+  Optiboot behaviour that hid this on a real Uno.
+- **ADC.** If ADCL is read and a conversion completes before ADCH is read, the result is lost.
+  Clearing ADEN stops a conversion in progress. On the ATmega328P, ADMUX bit 4 no longer
+  selects a channel. Auto trigger sources other than free running now start conversions.
+- **Timers.** ICRnH keeps its high byte in the 8, 9 and 10-bit modes. TIFRn bits are cleared
+  by writing a one and leave the other flags alone.
+- **ATtiny85 Timer1.** TOV1 is set by an overflow from 0xFF in normal mode and at OCR1C in PWM
+  mode only, not by the CTC1 clear. PLOCK in PLLCSR reads 1 from 100 us after PLLE is set.
+
+## Instructions and memory
+
+- **SPM programs flash** on the Uno, Mega and ATtiny85 presets, and LPM right after SIGRD or
+  BLBSET reads the signature, fuses and lock bits instead of flash. SPM is still a NOP where
+  no self-programming unit is mounted.
+- **`SPM Z+` (0x95F8) throws** `AvrUnsupportedInstructionException` on the classic core, as
+  `XCH`, `LAC`, `LAS` and `LAT` do. So do `ELPM` on parts without RAMPZ and `EIJMP` and
+  `EICALL` on parts without EIND.
+- **The stack pointer resets to `Cpu.RamEnd`**, the last SRAM address. On the ATtiny13 and
+  ATtiny24 this makes compiled programs start at all; before, they crashed on the first call.
+- **`Cpu.Reset()` is a full reset** of the I/O registers and peripheral state.
+
+## The ATtiny presets
+
+The ATtiny13 and ATtiny24/44/84 presets mounted ports only, and the ATtiny85 preset had no ADC,
+watchdog, clock prescaler or USI. They now mount the peripherals listed on the
+[Peripherals](../peripherals/index.md) page. Registers that were plain memory now act:
+`delay()` returns, `analogRead` completes, `wdt_enable` resets the chip and a CLKPR write
+changes the clock. A test that relied on one of those writes doing nothing will see the
+difference.
