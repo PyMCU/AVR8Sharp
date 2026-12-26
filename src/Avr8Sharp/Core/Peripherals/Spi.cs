@@ -43,6 +43,8 @@ public class SpiPeripheral
 	
 	bool _transmissionActive = false;
 	bool _spsrReadWithSpif = false;
+	bool _spsrReadWithWcol = false;
+	ClockEventHandle _transferEvent;
 	byte _shiftRegister = 0;
 	// One completion callback per received byte value (CompleteTransfer only uses the low byte),
 	// created on first use: a queued transfer keeps its own value without a closure per byte.
@@ -115,7 +117,7 @@ public class SpiPeripheral
 		
 		OnByte = value => {
 			var valueIn = OnTransfer?.Invoke(value) ?? 0;
-			_cpu.ScheduleClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), TransferCycles);
+			_transferEvent = _cpu.ScheduleClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), TransferCycles);
 		};
 		
 		OnTransfer = _ => 0;
@@ -131,47 +133,43 @@ public class SpiPeripheral
 				// out. SPIF is cleared by the SPSR-then-SPDR sequence alone (datasheet, SPSR), so a reply
 				// loaded before the firmware has seen SPIF does not hide the byte that flag announces.
 				_shiftRegister = value;
-				if (_spsrReadWithSpif) {
-					_spsrReadWithSpif = false;
-					_cpu.ClearInterrupt (_spi);
-				}
+				ClearFlagsSeenInSpsr ();
 				return true;
 			}
 			
+			ClearFlagsSeenInSpsr ();
 			// Write collision
 			if (_transmissionActive) {
 				_cpu.Mmio.Data[_config.SPSR] |= SPSR_WCOL;
 				return true;
 			}
 			
-			// Clear write collision / interrupt flags
-			_spsrReadWithSpif = false;
-			_cpu.Mmio.Data[_config.SPSR] &= ~SPSR_WCOL & 0xFF;
-			_cpu.ClearInterrupt (_spi);
-			
 			_transmissionActive = true;
 			OnByte(value);
 			return true;
 		});
 		
-		// SPIF is cleared by reading SPSR with SPIF set and then accessing SPDR (datasheet SPSR).
+		// SPIF and WCOL are cleared by reading SPSR with the flag set and then accessing SPDR (datasheet SPSR).
 		cpu.Mmio.RegisterRead(_config.SPSR, _ => {
 			var value = _cpu.Mmio.Data[_config.SPSR];
 			_spsrReadWithSpif = (value & SPSR_SPIF) != 0;
+			_spsrReadWithWcol = (value & SPSR_WCOL) != 0;
 			return value;
 		});
 
 		cpu.Mmio.RegisterRead(_config.SPDR, _ => {
 			var value = _cpu.Mmio.Data[_config.SPDR];
-			if (_spsrReadWithSpif) {
-				_spsrReadWithSpif = false;
-				_cpu.ClearInterrupt (_spi);
-			}
+			ClearFlagsSeenInSpsr ();
 			return value;
 		});
 
 		cpu.Mmio.RegisterWrite(_config.SPCR, (value, _, _, _) => {
 			_cpu.UpdateInterruptEnable (_spi, value);
+			// With SPE cleared the SPI is off: the byte being shifted is lost and SPIF is not set
+			if (_transmissionActive && (value & SPCR_SPE) == 0) {
+				_cpu.CancelClockEvent (_transferEvent);
+				_transmissionActive = false;
+			}
 			return false;
 		});
 
@@ -187,7 +185,22 @@ public class SpiPeripheral
 			_transmissionActive = false;
 			_shiftRegister = 0;
 			_spsrReadWithSpif = false;
+			_spsrReadWithWcol = false;
 		};
+	}
+
+	void ClearFlagsSeenInSpsr ()
+	{
+		if (_spsrReadWithWcol) {
+			// "The WCOL bit (and the SPIF bit) are cleared" by this sequence (datasheet SPSR)
+			_cpu.Mmio.Data[_config.SPSR] &= ~SPSR_WCOL & 0xFF;
+			_spsrReadWithSpif = true;
+		}
+		_spsrReadWithWcol = false;
+		if (_spsrReadWithSpif) {
+			_spsrReadWithSpif = false;
+			_cpu.ClearInterrupt (_spi);
+		}
 	}
 
 	Action CaptureTransfer (int receivedByte) => () => CompleteTransfer (receivedByte);
