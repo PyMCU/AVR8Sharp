@@ -855,6 +855,9 @@ public unsafe partial class Cpu
 		if (!interrupt.Constant) {
 			ClearInterrupt(interrupt);
 		}
+		// The clock events that fell due in the cycles of the entry run before the routine's first instruction,
+		// and before a host looks at the registers between two instructions
+		if (Cycles >= _nextEventCycle) ProcessClockEvents ();
 	}
 	
 	private void ProcessClockEvents()
