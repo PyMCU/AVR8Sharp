@@ -189,6 +189,8 @@ public class UsartPeripheral
     private readonly Action _txLoadAction;
     private ClockEventHandle _txLoadEvent;
     private bool _txLoadPending;
+    // The byte in the buffer is to go out, the transmitter having been enabled with it there
+    private bool _txCommitted;
     private ulong _txLoadDue;
     private ClockEventHandle _txFrameEndEvent;
     private bool _txShiftBusy;
@@ -428,7 +430,8 @@ public class UsartPeripheral
             // DDR_XCKn selects between xcko and xcki in synchronous mode (Figure 20-2)
             if (SyncMode) UpdateXck();
             ClockSourceChanged();
-            ReloadTransmitter();
+            // XCK is an ordinary pin in asynchronous mode ("The XCKn pin is only active when using synchronous mode")
+            if (SyncMode || MasterSpiMode) ReloadTransmitter();
             return false;
         };
 
@@ -466,6 +469,8 @@ public class UsartPeripheral
             _cpu.ClearInterruptByFlag(_txc, value);
             if ((value & UCSRA_CFG_MASK) != (oldValue & UCSRA_CFG_MASK))
             {
+                // U2Xn changes the divider of txclk: a byte waiting for its tick waits for one of the new clock
+                ReloadTransmitter();
                 OnConfigurationChange?.Invoke();
             }
 
@@ -524,8 +529,8 @@ public class UsartPeripheral
                 // A frame half received in the old mode is dropped: the new one recovers bits its own way
                 StopRxdFrame();
                 ClockSourceChanged();
+                ReloadTransmitter();
             }
-            ReloadTransmitter();
             OnConfigurationChange?.Invoke();
             return true;
         });
@@ -612,7 +617,12 @@ public class UsartPeripheral
     // so its byte goes to the shift register at once and waits for them there.
     private void KickTransmitter()
     {
-        if (!_txBufferFull || _txShiftBusy || _txLoadPending || !TxEnable || _xckFree) return;
+        // A byte in the buffer goes once the transmitter has been enabled with it there, TXEN cleared or not since: "The
+        // disabling of the Transmitter ... will not become effective until ongoing and pending transmissions are
+        // completed, i.e., when the Transmit Shift Register and Transmit Buffer Register do not contain data to be
+        // transmitted" (Disabling the Transmitter)
+        if (_txBufferFull && TxEnable) _txCommitted = true;
+        if (!_txBufferFull || _txShiftBusy || _txLoadPending || !_txCommitted || _xckFree) return;
         if (_xckPort != null && (SyncMode || MasterSpiMode) && !_xckPort.IsDdrOutput(_config.XckPin))
         {
             StartShift(_clock.Cycles);
@@ -635,7 +645,8 @@ public class UsartPeripheral
         _txLoadEvent = _cpu.ScheduleClockEvent(_txLoadAction, (int)wait, _clock);
     }
 
-    // The clock of a byte waiting in the buffer changed (mode, XCK direction, a UBRRnL write): it waits for the new one
+    // The clock of a byte waiting in the buffer changed (mode, XCK direction in a synchronous mode, UBRRnL, U2Xn): it
+    // waits for the new one
     private void ReloadTransmitter()
     {
         if (_txLoadPending)
@@ -656,6 +667,7 @@ public class UsartPeripheral
 
     private void StartShift(ulong start)
     {
+        _txCommitted = false;
         _txShiftBusy = true;
         _txBufferFull = false;
         _txShift = _txBuffer;
@@ -739,7 +751,7 @@ public class UsartPeripheral
         if (_config.TxdPort != 0)
         {
             _txdPort ??= _cpu.GpioByPort.GetValueOrDefault(_config.TxdPort);
-            var drive = TxEnable || _txShiftBusy || _txLoadPending;
+            var drive = TxEnable || _txShiftBusy || _txCommitted;
             if (_txdPort != null && drive != _txdDriven)
             {
                 _txdDriven = drive;
@@ -1102,7 +1114,7 @@ public class UsartPeripheral
                 TxFrameEnd();
             }
             // An idle synchronous master takes a byte from the buffer on this tick of txclk
-            else if (_xckFree && !_txShiftBusy && _txBufferFull && TxEnable)
+            else if (_xckFree && !_txShiftBusy && _txBufferFull && (TxEnable || _txCommitted))
             {
                 StartShift(_clock.Cycles);
                 _cpu.SetInterruptFlag(_udre);
@@ -1145,6 +1157,7 @@ public class UsartPeripheral
         _cpu.CancelClockEvent(_txFrameEndEvent);
         _cpu.CancelClockEvent(_txLoadEvent);
         _txLoadPending = false;
+        _txCommitted = false;
         ClearXckLine();
         _txShiftBusy = false;
         _txBufferFull = false;
