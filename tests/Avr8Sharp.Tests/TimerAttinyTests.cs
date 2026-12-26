@@ -112,12 +112,38 @@ public class TimerAttiny : AvrTestBase
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(1));
     }
 
-    [Test(Description = "Should set TOV1 when timer overflows past OCR1C")]
-    public void CtcSetsTov1()
+    [Test(Description = "CTC1 clears the counter at OCR1C; that is no overflow, so TOV1 stays clear")]
+    public void CtcClearIsNotAnOverflow()
     {
         Cpu.WriteData(OCR1C, 9);
         Cpu.WriteData(TCNT1, 9);
         Cpu.WriteData(TCCR1, CTC1 | CS10);
+        Start(1);
+        RunTo(2);
+        Assert.Multiple(() =>
+        {
+            Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
+            Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
+        });
+    }
+
+    [Test(Description = "CTC1 with OCR1C = 0xFF counts from 0xFF to 0: an overflow, TOV1 is set")]
+    public void CtcAtFullScaleSetsTov1()
+    {
+        Cpu.WriteData(OCR1C, 0xff);
+        Cpu.WriteData(TCNT1, 0xff);
+        Cpu.WriteData(TCCR1, CTC1 | CS10);
+        Start(1);
+        RunTo(2);
+        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
+    }
+
+    [Test(Description = "In PWM mode TOV1 is set at the compare match with OCR1C")]
+    public void PwmSetsTov1AtOcr1c()
+    {
+        Cpu.WriteData(OCR1C, 9);
+        Cpu.WriteData(TCNT1, 9);
+        Cpu.WriteData(TCCR1, PWM1A | CS10);
         Start(1);
         RunTo(2);
         Assert.Multiple(() =>
@@ -168,7 +194,7 @@ public class TimerAttiny : AvrTestBase
     [Test(Description = "Should overflow after a full period with prescaler 128")]
     public void FullPeriodPrescaler128()
     {
-        Cpu.WriteData(TCCR1, CTC1 | CS13);
+        Cpu.WriteData(TCCR1, PWM1A | CS13);
         Cpu.WriteData(OCR1C, 249);
         Cpu.WriteData(TIMSK, OCIE1A);
         Cpu.Mmio.Data[SREG] = 0x80;
@@ -185,7 +211,7 @@ public class TimerAttiny : AvrTestBase
     {
         Cpu.WriteData(OCR1C, 9);
         Cpu.WriteData(TCNT1, 9);
-        Cpu.WriteData(TCCR1, CTC1 | CS10);
+        Cpu.WriteData(TCCR1, PWM1A | CS10);
         Start(1);
         RunTo(2);
         Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));

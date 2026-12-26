@@ -84,14 +84,14 @@ public class ATtiny85PeripheralTests
     }
 
     [Test]
-    public void Timer1_CtcMode_SetsTov1AtOcr1cAndNotTheTimer0Bit()
+    public void Timer1_PwmMode_SetsTov1AtOcr1cAndNotTheTimer0Bit()
     {
         var tiny = new ATtiny85Simulation();
         tiny.WithAsm(@"
             ldi  r16, 99
             out  0x2D, r16       ; OCR1C = 99
-            ldi  r16, 0x81
-            out  0x30, r16       ; TCCR1 = CTC1 | CS10
+            ldi  r16, 0x41
+            out  0x30, r16       ; TCCR1 = PWM1A | CS10
             done: rjmp done
         ");
 

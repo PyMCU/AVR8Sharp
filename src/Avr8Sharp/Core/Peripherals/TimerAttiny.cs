@@ -27,7 +27,13 @@ public class AttinyTimer1Config(
     ushort comparatorPort = 0x38,
     byte comparatorPinA = 1,
     byte comparatorPinB = 4,
-    int[]? dividers = null)
+    int[]? dividers = null,
+    ushort pllcsr = 0x47,
+    byte comparatorPinAInverted = 0,
+    byte comparatorPinBInverted = 3,
+    ushort dtps1 = 0x43,
+    ushort dt1a = 0x45,
+    ushort dt1b = 0x44)
 {
     public readonly ushort TCCR1 = tccr1;
     public readonly ushort GTCCR = gtccr;
@@ -37,6 +43,14 @@ public class AttinyTimer1Config(
     public readonly ushort OCR1C = ocr1c;
     public readonly ushort TIFR = tifr;
     public readonly ushort TIMSK = timsk;
+
+    /// <summary>PLLCSR, whose PCKE bit clocks TC1 from the 64 MHz PLL; 0 leaves the register alone.</summary>
+    public readonly ushort PLLCSR = pllcsr;
+
+    /// <summary>Dead time prescaler and values (DTPS1, DT1A, DT1B); 0 means no dead time.</summary>
+    public readonly ushort DTPS1 = dtps1;
+    public readonly ushort DT1A = dt1a;
+    public readonly ushort DT1B = dt1b;
 
     public readonly byte OverflowInterrupt = overflowInterrupt;
     public readonly byte ComparatorAInterrupt = comparatorAInterrupt;
@@ -56,6 +70,10 @@ public class AttinyTimer1Config(
     public readonly ushort ComparatorPort = comparatorPort;
     public readonly byte ComparatorPinA = comparatorPinA;
     public readonly byte ComparatorPinB = comparatorPinB;
+
+    /// <summary>Pins of the inverted outputs that PWM mode with COM1x = 01 drives (PB0 and PB3 on the ATtiny85).</summary>
+    public readonly byte ComparatorPinAInverted = comparatorPinAInverted;
+    public readonly byte ComparatorPinBInverted = comparatorPinBInverted;
 
     /// <summary>CS13:CS10 to prescaler: 0 stops the timer, n selects 2^(n-1).</summary>
     public readonly int[] Dividers = dividers ?? DefaultDividers;
@@ -79,8 +97,14 @@ public class AttinyTimer1Config(
 /// <item>OCR1C resets to 0xFF.</item>
 /// <item>A TCNT1 above TOP counts up to 0xFF before wrapping, like the hardware does.</item>
 /// <item>TIFR writes only touch the TC1 flags, so the register can be shared with Timer0.</item>
+/// <item>In PWM mode OCR1A/B writes are latched when the counter reaches OCR1C, and
+/// OCR1x = OCR1C holds the output (Table 12-2).</item>
+/// <item>PLLCSR is modelled here: PLOCK 100 us after PLLE, and PCKE clocks the timer from the
+/// 64 (or 32) MHz PCK, several counts per CPU cycle if need be.</item>
+/// <item>COM1x = 01 in PWM mode drives the inverted outputs, through the dead time generator.</item>
+/// <item>The count event is scheduled only for clocks that set a flag or move a pin.</item>
 /// </list>
-/// The complementary outputs of COM1x = 01 in PWM mode (PB0 and PB3) are not driven.
+/// The synchronisation delays of the flags and of TCNT1 are not modelled.
 /// </para>
 /// </summary>
 public class AttinyTimer1Peripheral
@@ -96,30 +120,60 @@ public class AttinyTimer1Peripheral
     private const int FOC1A = 1 << 2;
     private const int PSR1 = 1 << 1;
     private const int PSR0 = 1 << 0;
+    private const int TSM = 1 << 7;
+
+    // PLLCSR bits
+    private const int LSM = 1 << 7;
+    private const int PCKE = 1 << 2;
+    private const int PLLE = 1 << 1;
+    private const int PLOCK = 1 << 0;
 
     private readonly Cpu _cpu;
     private readonly AttinyTimer1Config _config;
     private readonly Action _countAction;
     private ClockEventHandle _countEvent;
 
-    private ulong _lastCycle;
+    // Time is counted in units that divide both a CPU cycle and a timer clock evenly.
+    private ulong _lastUnit;
+    private ulong _cycleUnits = 1;
+    private ulong _clockUnits;
     private int _tcnt;
     private int _tcntNext;
     private bool _tcntUpdated;
     private byte _ocrA;
     private byte _ocrB;
+    // In PWM mode OCR1A and OCR1B writes wait here until the counter reaches OCR1C
+    private byte _ocrANext;
+    private byte _ocrBNext;
     private byte _ocrC = 0xff;
-    private int _divider;
     private bool _updateDivider;
+    private ulong _tckUnits = 1;
+    private uint _clockFrequency;
+    private ulong _pllLockCycle;
+
+    /// <summary>Schedules the count event on every timer clock, as it was before lazy scheduling.</summary>
+    internal bool EagerScheduling;
+
+    // Per channel (0 = A, 1 = B): the PWM generator output ahead of the dead time generator, and
+    // the rising edge it holds back (of OC1x, or of the inverted output) until the dead time is over.
+    private readonly bool[] _wave = new bool[2];
+    private readonly ulong[] _riseUnit = [ulong.MaxValue, ulong.MaxValue];
+    private readonly bool[] _riseInverted = new bool[2];
+    // OC1A, OC1B, inverted OC1A, inverted OC1B: whether the timer holds the pin
+    private readonly bool[] _connected = new bool[4];
 
     private readonly InterruptConfig _ovf;
     private readonly InterruptConfig _ocfa;
     private readonly InterruptConfig _ocfb;
 
-    public AttinyTimer1Peripheral(Cpu cpu, AttinyTimer1Config? config = null)
+    /// <param name="cpu">The CPU</param>
+    /// <param name="config">The register map, the ATtiny85 one by default</param>
+    /// <param name="clockFrequency">The CPU clock in Hz, which sets how many PLL clocks a CPU cycle lasts</param>
+    public AttinyTimer1Peripheral(Cpu cpu, AttinyTimer1Config? config = null, uint clockFrequency = 8_000_000)
     {
         _cpu = cpu;
         _config = config ?? new AttinyTimer1Config();
+        _clockFrequency = clockFrequency;
         _countAction = () => Count(true);
 
         _ovf = new InterruptConfig(
@@ -156,26 +210,33 @@ public class AttinyTimer1Peripheral
             _tcntUpdated = true;
             _cpu.CancelClockEvent(_countEvent);
             _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
-            if (_divider != 0)
-            {
-                TimerUpdated(_tcntNext, _tcntNext, false);
-            }
-
             return false;
         });
 
-        cpu.Mmio.RegisterWrite(_config.OCR1A, (value, _, _, _) => { _ocrA = value; return false; });
-        cpu.Mmio.RegisterWrite(_config.OCR1B, (value, _, _, _) => { _ocrB = value; return false; });
-        cpu.Mmio.RegisterWrite(_config.OCR1C, (value, _, _, _) => { _ocrC = value; return false; });
+        cpu.Mmio.RegisterWrite(_config.OCR1A, (value, _, _, _) =>
+        {
+            Count(false);
+            _ocrANext = value;
+            if (!PwmA) _ocrA = value;
+            Reschedule();
+            return false;
+        });
+        cpu.Mmio.RegisterWrite(_config.OCR1B, (value, _, _, _) =>
+        {
+            Count(false);
+            _ocrBNext = value;
+            if (!PwmB) _ocrB = value;
+            Reschedule();
+            return false;
+        });
+        cpu.Mmio.RegisterWrite(_config.OCR1C, (value, _, _, _) => { Count(false); _ocrC = value; Reschedule(); return false; });
 
         cpu.Mmio.RegisterWrite(_config.TCCR1, (value, _, _, _) =>
         {
             // Bring the counter up to date with the old mode before the new one applies.
             Count(false);
             _cpu.Mmio.Data[_config.TCCR1] = value;
-            _updateDivider = true;
-            _cpu.CancelClockEvent(_countEvent);
-            _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+            UpdateDivider();
             UpdateCompConfig();
             return true;
         });
@@ -185,17 +246,47 @@ public class AttinyTimer1Peripheral
             Count(false);
             if ((value & PSR1) != 0)
             {
-                _lastCycle = _cpu.Cycles;
+                _lastUnit = _cpu.Cycles * _cycleUnits;
             }
 
-            // FOC1x and PSRx are strobes and always read as zero.
-            _cpu.Mmio.Data[_config.GTCCR] = (byte)(value & ~(FOC1A | FOC1B | PSR1 | PSR0));
+            // FOC1x and PSRx are strobes and always read as zero, but TSM keeps PSR0 set for Timer0.
+            var strobes = FOC1A | FOC1B | PSR1 | ((value & TSM) != 0 ? 0 : PSR0);
+            _cpu.Mmio.Data[_config.GTCCR] = (byte)(value & ~strobes);
             UpdateCompConfig();
 
             if ((value & FOC1A) != 0) ForceCompare(true);
             if ((value & FOC1B) != 0) ForceCompare(false);
+            Reschedule();
             return true;
         });
+
+        if (_config.PLLCSR != 0)
+        {
+            cpu.Mmio.RegisterWrite(_config.PLLCSR, (value, oldValue, _, _) =>
+            {
+                var plle = (value & PLLE) != 0;
+                if (plle && (oldValue & PLLE) == 0)
+                {
+                    // "The steady state is obtained within 100 us" (PLLCSR, PLOCK)
+                    _pllLockCycle = _cpu.Cycles + _clockFrequency / 10_000;
+                }
+
+                // PCKE "can only be set, if the PLL has been enabled earlier"
+                var pcke = plle && (value & PCKE) != 0 && (oldValue & PLLE) != 0;
+                var newValue = (byte)((value & LSM) | (pcke ? PCKE : 0) | (plle ? PLLE : 0));
+                var clockChanged = (newValue & (PCKE | LSM)) != (oldValue & (PCKE | LSM)) && (pcke || (oldValue & PCKE) != 0);
+                if (clockChanged) Count(false);
+                _cpu.Mmio.Data[_config.PLLCSR] = newValue;
+                if (clockChanged) UpdateDivider();
+                return true;
+            });
+
+            cpu.Mmio.RegisterRead(_config.PLLCSR, _ =>
+            {
+                var value = (byte)(_cpu.Mmio.Data[_config.PLLCSR] & ~PLOCK);
+                return (value & PLLE) != 0 && _cpu.Cycles >= _pllLockCycle ? (byte)(value | PLOCK) : value;
+            });
+        }
 
         // TIFR and TIMSK are shared with Timer0: only touch the TC1 bits.
         cpu.Mmio.RegisterWrite(_config.TIFR, (value, oldValue, _, _) =>
@@ -220,6 +311,7 @@ public class AttinyTimer1Peripheral
 
     private byte Tccr1 => _cpu.Mmio.Data[_config.TCCR1];
     private byte Gtccr => _cpu.Mmio.Data[_config.GTCCR];
+    private int Pllcsr => _config.PLLCSR != 0 ? _cpu.Mmio.Data[_config.PLLCSR] : 0;
     private int CS => Tccr1 & CS_MASK;
     private bool CtcMode => (Tccr1 & CTC1) != 0;
     private bool PwmA => (Tccr1 & PWM1A) != 0;
@@ -230,70 +322,70 @@ public class AttinyTimer1Peripheral
     /// <summary>TOP is OCR1C in CTC and PWM modes, 0xFF otherwise.</summary>
     private int Top => CtcMode || PwmA || PwmB ? _ocrC : 0xff;
 
-    public int DebugTCNT => _tcnt;
+    /// <summary>
+    /// The CPU clock in Hz (8 MHz by default). The PLL runs from the 8 MHz RC oscillator whatever
+    /// the system clock is, so with PCKE set this sets how many timer clocks a CPU cycle lasts.
+    /// </summary>
+    public uint ClockFrequency
+    {
+        get => _clockFrequency;
+        set
+        {
+            if (value == _clockFrequency) return;
+            Count(false);
+            _clockFrequency = value;
+            if ((Pllcsr & PCKE) != 0) UpdateDivider();
+        }
+    }
+
+    public int DebugTCNT
+    {
+        get
+        {
+            Count(false);
+            return _tcnt;
+        }
+    }
 
     public void Reset()
     {
-        _divider = 0;
-        _lastCycle = 0;
+        _clockUnits = 0;
+        _lastUnit = 0;
         _tcnt = 0;
         _tcntNext = 0;
         _tcntUpdated = false;
         _updateDivider = true;
         _ocrA = 0;
         _ocrB = 0;
+        _ocrANext = 0;
+        _ocrBNext = 0;
         _ocrC = 0xff;
+        Array.Clear(_wave);
+        Array.Clear(_connected);
+        _riseUnit[0] = _riseUnit[1] = ulong.MaxValue;
         _cpu.Mmio.Data[_config.TCCR1] = 0;
         _cpu.Mmio.Data[_config.GTCCR] = 0;
         _cpu.Mmio.Data[_config.TCNT1] = 0;
         _cpu.Mmio.Data[_config.OCR1A] = 0;
         _cpu.Mmio.Data[_config.OCR1B] = 0;
         _cpu.Mmio.Data[_config.OCR1C] = 0xff;
+        if (_config.PLLCSR != 0) _cpu.Mmio.Data[_config.PLLCSR] = 0;
     }
 
     public void Count(bool reschedule)
     {
-        var delta = _cpu.Cycles - _lastCycle;
+        var now = _cpu.Cycles * _cycleUnits;
 
-        if (_divider != 0 && delta >= (ulong)_divider)
+        if (_clockUnits != 0 && now >= _lastUnit + _clockUnits)
         {
-            var counterDelta = delta / (ulong)_divider;
-            _lastCycle += counterDelta * (ulong)_divider;
-            var prev = _tcnt;
-            var top = Top;
-            var overflow = false;
-            int newVal;
+            var clocks = (now - _lastUnit) / _clockUnits;
+            var from = _lastUnit;
+            _lastUnit += clocks * _clockUnits;
 
-            if (prev > top && counterDelta < (ulong)(0x100 - prev))
-            {
-                // Past TOP (TCNT1 written above OCR1C): the counter only wraps at 0xFF.
-                newVal = prev + (int)counterDelta;
-            }
-            else
-            {
-                var start = (ulong)prev;
-                var steps = counterDelta;
-                if (prev > top)
-                {
-                    steps -= (ulong)(0x100 - prev);
-                    start = 0;
-                    overflow = true;
-                }
-
-                var total = start + steps;
-                if (total > (ulong)top) overflow = true;
-                newVal = (int)(total % (ulong)(top + 1));
-            }
-
+            // A CPU write to TCNT1 has priority over the counts that go by until it lands
             if (!_tcntUpdated)
             {
-                _tcnt = newVal;
-                TimerUpdated(newVal, prev, overflow);
-            }
-
-            if (overflow)
-            {
-                _cpu.SetInterruptFlag(_ovf);
+                Advance(clocks, from);
             }
         }
 
@@ -305,71 +397,181 @@ public class AttinyTimer1Peripheral
 
         if (_updateDivider)
         {
-            var newDivider = _config.Dividers.Length > CS ? _config.Dividers[CS] : 0;
-            _lastCycle = newDivider != 0 ? _cpu.Cycles : 0;
-            _updateDivider = false;
-            _divider = newDivider;
-            // The TCCR1 write that asked for the new divider queued a count of its own: keep one
-            _cpu.CancelClockEvent(_countEvent);
-            if (newDivider != 0)
+            var divider = _config.Dividers.Length > CS ? _config.Dividers[CS] : 0;
+            ulong clockUnits = 1;
+            _cycleUnits = 1;
+            if ((Pllcsr & PCKE) != 0 && _clockFrequency != 0)
             {
-                _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)(_lastCycle + (ulong)newDivider - _cpu.Cycles));
+                // "fast 64 MHz (or 32 MHz in Low Speed Mode) PCK clock is used as Timer/Counter1 clock source"
+                var pck = (Pllcsr & LSM) != 0 ? 32_000_000UL : 64_000_000UL;
+                var gcd = Gcd(pck, _clockFrequency);
+                _cycleUnits = pck / gcd;
+                clockUnits = _clockFrequency / gcd;
             }
 
+            _tckUnits = clockUnits;
+            _clockUnits = clockUnits * (ulong)divider;
+            // shortcut: an edge still held back by the dead time lands at once when the clock changes
+            ApplyRise(0, ulong.MaxValue - 1);
+            ApplyRise(1, ulong.MaxValue - 1);
+            _lastUnit = divider != 0 ? _cpu.Cycles * _cycleUnits : 0;
+            _updateDivider = false;
+            // The TCCR1 write that asked for the new divider queued a count of its own: keep one
+            _cpu.CancelClockEvent(_countEvent);
+            Schedule();
             return;
         }
 
-        if (reschedule && _divider != 0)
+        ApplyRise(0, now);
+        ApplyRise(1, now);
+        if (reschedule)
         {
-            _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)(_lastCycle + (ulong)_divider - _cpu.Cycles));
+            Schedule();
         }
     }
 
-    private void TimerUpdated(int value, int prev, bool wrapped)
+    /// <summary>
+    /// Moves the counter over <paramref name="clocks"/> timer clocks, the first of which follows
+    /// the clock at <paramref name="unit"/>, with every compare match and wrap on the way.
+    /// </summary>
+    private void Advance(ulong clocks, ulong unit)
     {
         var top = Top;
-        UpdateChannel(true, value, prev, wrapped, top);
-        UpdateChannel(false, value, prev, wrapped, top);
+        var period = (ulong)(top + 1);
+        while (clocks > 0)
+        {
+            var t = _tcnt;
+            // Past TOP (TCNT1 written above OCR1C) the counter only wraps at 0xFF.
+            var wrapAt = t > top ? 0xff : top;
+            var toWrap = (ulong)(wrapAt - t);
+            if (clocks <= toWrap)
+            {
+                _tcnt = t + (int)clocks;
+                Up(t, _tcnt, top, unit);
+                return;
+            }
+
+            _tcnt = wrapAt;
+            Up(t, wrapAt, top, unit);
+            clocks -= toWrap + 1;
+            unit += (toWrap + 1) * _clockUnits;
+            _tcnt = 0;
+            Wrap(unit, wrapAt == 0xff);
+
+            // Two whole periods from BOTTOM change nothing: skip pairs, but walk the last two
+            var periods = clocks / period;
+            if (periods >= 4)
+            {
+                var skip = ((periods - 2) & ~1UL) * period;
+                clocks -= skip;
+                unit += skip * _clockUnits;
+            }
+        }
     }
 
-    private void UpdateChannel(bool channelA, int value, int prev, bool wrapped, int top)
+    /// <summary>The counts from <paramref name="from"/> (at <paramref name="unit"/>) up to <paramref name="to"/>, without a wrap.</summary>
+    private void Up(int from, int to, int top, ulong unit)
     {
-        var ocr = channelA ? _ocrA : _ocrB;
-        var com = channelA ? ComA : ComB;
-        var pwm = channelA ? PwmA : PwmB;
-        var reached = ocr <= top && CompareReached(value, prev, ocr);
+        // "A compare match does only occur if Timer/Counter1 counts to the OCR1A value"
+        if (from < _ocrA && _ocrA <= to) Match(true, unit + (ulong)(_ocrA - from) * _clockUnits);
+        if (from < _ocrB && _ocrB <= to) Match(false, unit + (ulong)(_ocrB - from) * _clockUnits);
 
-        if (reached)
+        // "The value is latched into OCR1A or OCR1B when the Timer/Counter reaches OCR1C"
+        if (from < top && top <= to)
         {
-            _cpu.SetInterruptFlag(channelA ? _ocfa : _ocfb);
+            if (PwmA) _ocrA = _ocrANext;
+            if (PwmB) _ocrB = _ocrBNext;
         }
+    }
 
-        if (com == 0) return;
+    /// <summary>The clock on which the counter goes back to BOTTOM.</summary>
+    private void Wrap(ulong unit, bool overflow)
+    {
+        // TOV1 is set "when Timer/Counter1 counts from $FF to $00" in normal mode, and at the compare
+        // match with OCR1C in PWM mode: the clear of CTC1 below 0xFF is not an overflow
+        if (overflow || PwmA || PwmB) _cpu.SetInterruptFlag(_ovf);
 
-        if (!pwm)
+        Bottom(true, unit);
+        Bottom(false, unit);
+    }
+
+    private void Bottom(bool channelA, ulong unit)
+    {
+        if ((channelA ? _ocrA : _ocrB) == 0)
         {
-            if (reached) DriveCompareMatch(channelA, com);
+            Match(channelA, unit);
             return;
         }
 
-        // Single slope PWM: the output takes its "bottom" level when the counter restarts and
-        // flips to the "match" level at OCR1x. COM1x1:0 = 11 is the inverting mode.
-        var inverting = com == 3;
-        if (wrapped)
+        var com = channelA ? ComA : ComB;
+        if (com != 0 && (channelA ? PwmA : PwmB))
         {
-            var matchedAfterWrap = ocr <= top && value >= ocr;
-            SetPin(channelA, matchedAfterWrap != inverting ? PinOverrideMode.Clear : PinOverrideMode.Set);
-        }
-        else if (reached)
-        {
-            SetPin(channelA, inverting ? PinOverrideMode.Set : PinOverrideMode.Clear);
+            // Single slope PWM: the output takes its "bottom" level when the counter restarts
+            SetWave(channelA, com != 3, unit);
         }
     }
 
-    private static bool CompareReached(int value, int prev, int ocr)
+    private void Match(bool channelA, ulong unit)
     {
-        var overflow = prev > value;
-        return (prev < ocr || overflow) && value >= ocr || prev < ocr && overflow;
+        _cpu.SetInterruptFlag(channelA ? _ocfa : _ocfb);
+        var com = channelA ? ComA : ComB;
+        if (com == 0) return;
+
+        if (channelA ? PwmA : PwmB)
+        {
+            // OCR1x = OCR1C holds the output at its BOTTOM level (Table 12-2)
+            var ocr = channelA ? _ocrA : _ocrB;
+            if (ocr == Top && ocr != 0) return;
+            // COM1x1:0 = 11 is the inverting mode
+            SetWave(channelA, com == 3, unit);
+        }
+        else
+        {
+            DriveCompareMatch(channelA, com);
+        }
+    }
+
+    /// <summary>Schedules the count event for the next timer clock that sets a flag or moves a pin.</summary>
+    private void Schedule()
+    {
+        var unit = Math.Min(_riseUnit[0], _riseUnit[1]);
+        if (_clockUnits != 0)
+        {
+            var t = _tcnt;
+            var top = Top;
+            var wrapAt = t > top ? 0xff : top;
+            var next = EagerScheduling ? t + 1 : wrapAt + 1;
+            if (_ocrA > t && _ocrA < next) next = _ocrA;
+            if (_ocrB > t && _ocrB < next) next = _ocrB;
+            unit = Math.Min(unit, _lastUnit + (ulong)(next - t) * _clockUnits);
+        }
+
+        if (unit == ulong.MaxValue) return;
+        var cycles = (long)((unit + _cycleUnits - 1) / _cycleUnits) - (long)_cpu.Cycles;
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)Math.Min(cycles, int.MaxValue));
+    }
+
+    /// <summary>Applies a new clock source or prescaler on the next cycle, restarting the prescaler.</summary>
+    private void UpdateDivider()
+    {
+        _updateDivider = true;
+        _cpu.CancelClockEvent(_countEvent);
+        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0);
+    }
+
+    private static ulong Gcd(ulong a, ulong b)
+    {
+        while (b != 0) (a, b) = (b, a % b);
+        return a;
+    }
+
+    /// <summary>Moves the count event after a write changed which clock comes next.</summary>
+    private void Reschedule()
+    {
+        // A TCNT1 or TCCR1 write already queued a count for the next cycle, which schedules the rest
+        if (_updateDivider || _tcntUpdated) return;
+        _cpu.CancelClockEvent(_countEvent);
+        Schedule();
     }
 
     private void ForceCompare(bool channelA)
@@ -402,22 +604,93 @@ public class AttinyTimer1Peripheral
         }
     }
 
-    private void UpdateCompConfig()
+    private void SetOutput(int channel, bool inverted, bool high)
     {
         if (!_cpu.GpioByPort.TryGetValue(_config.ComparatorPort, out var port)) return;
-        port.TimerOverridePin(_config.ComparatorPinA, ComA != 0 ? PinOverrideMode.Enable : PinOverrideMode.None);
-        port.TimerOverridePin(_config.ComparatorPinB, ComB != 0 ? PinOverrideMode.Enable : PinOverrideMode.None);
+        var pin = inverted
+            ? channel == 0 ? _config.ComparatorPinAInverted : _config.ComparatorPinBInverted
+            : channel == 0 ? _config.ComparatorPinA : _config.ComparatorPinB;
+        port.TimerOverridePin(pin, high ? PinOverrideMode.Set : PinOverrideMode.Clear);
+    }
+
+    /// <summary>
+    /// A new level of the PWM generator output at <paramref name="unit"/>. The dead time generator
+    /// passes falling edges at once and holds back the rising edge of OC1x by DT1xH, and that of
+    /// the inverted output by DT1xL, prescaled TC1 clocks.
+    /// </summary>
+    private void SetWave(bool channelA, bool high, ulong unit)
+    {
+        var ch = channelA ? 0 : 1;
+        ApplyRise(ch, unit);
+        if (_wave[ch] == high) return;
+        _wave[ch] = high;
+        _riseUnit[ch] = ulong.MaxValue;
+        var inverted = _connected[2 + ch];
+        if (high)
+        {
+            if (inverted) SetOutput(ch, true, false);
+        }
+        else
+        {
+            SetOutput(ch, false, false);
+            if (!inverted) return;
+        }
+
+        var deadTimeRegister = channelA ? _config.DT1A : _config.DT1B;
+        var deadTime = deadTimeRegister != 0 ? _cpu.Mmio.Data[deadTimeRegister] : 0;
+        var ticks = high ? deadTime >> 4 : deadTime & 0xf;
+        if (ticks == 0)
+        {
+            SetOutput(ch, !high, true);
+            return;
+        }
+
+        var prescaler = _config.DTPS1 != 0 ? 1 << (_cpu.Mmio.Data[_config.DTPS1] & 0x3) : 1;
+        _riseUnit[ch] = unit + (ulong)(ticks * prescaler) * _tckUnits;
+        _riseInverted[ch] = !high;
+    }
+
+    private void ApplyRise(int channel, ulong unit)
+    {
+        if (_riseUnit[channel] > unit) return;
+        _riseUnit[channel] = ulong.MaxValue;
+        SetOutput(channel, _riseInverted[channel], true);
+    }
+
+    private void UpdateCompConfig()
+    {
+        // A channel that leaves PWM mode takes the value written last
+        if (!PwmA) _ocrA = _ocrANext;
+        if (!PwmB) _ocrB = _ocrBNext;
+        if (!_cpu.GpioByPort.TryGetValue(_config.ComparatorPort, out var port)) return;
+        Connect(port, 0, _config.ComparatorPinA, ComA != 0);
+        Connect(port, 1, _config.ComparatorPinB, ComB != 0);
+        Connect(port, 2, _config.ComparatorPinAInverted, PwmA && ComA == 1);
+        Connect(port, 3, _config.ComparatorPinBInverted, PwmB && ComB == 1);
         ApplyPwmLevel(true);
         ApplyPwmLevel(false);
+    }
+
+    /// <summary>Hands a pin to the timer or back to PORTB, only when that changes, so the output level survives other writes.</summary>
+    private void Connect(GpioPort port, int output, byte pin, bool connected)
+    {
+        if (_connected[output] == connected) return;
+        _connected[output] = connected;
+        port.TimerOverridePin(pin, connected ? PinOverrideMode.Enable : PinOverrideMode.None);
     }
 
     /// <summary>Puts a freshly enabled PWM output at the level the waveform has at the current count.</summary>
     private void ApplyPwmLevel(bool channelA)
     {
+        var ch = channelA ? 0 : 1;
+        _riseUnit[ch] = ulong.MaxValue;
         var com = channelA ? ComA : ComB;
         if (com == 0 || !(channelA ? PwmA : PwmB)) return;
         var ocr = channelA ? _ocrA : _ocrB;
-        var matched = ocr <= Top && _tcnt >= ocr;
-        SetPin(channelA, matched != (com == 3) ? PinOverrideMode.Clear : PinOverrideMode.Set);
+        var matched = ocr == 0 || ocr < Top && _tcnt >= ocr;
+        var high = matched == (com == 3);
+        _wave[ch] = high;
+        SetOutput(ch, false, high);
+        if (_connected[2 + ch]) SetOutput(ch, true, !high);
     }
 }
