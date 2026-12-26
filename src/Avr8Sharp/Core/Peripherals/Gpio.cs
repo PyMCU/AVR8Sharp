@@ -973,7 +973,9 @@ public class GpioPort
 	private void WritePins (byte[] data, byte port, byte ddr, ulong from)
 	{
 		DriveOutputs (port, ddr);
-		UpdatePins (data, ddr, from);
+		// The direction again: a listener of the outputs may have moved an override (a chip select that makes MISO
+		// an output), and what PINx reads goes by the direction as it is now
+		UpdatePins (data, EffectiveDdr (data[_ddrAddress]), from);
 	}
 
 	// ddr is the effective direction (EffectiveDdr), data the data memory
