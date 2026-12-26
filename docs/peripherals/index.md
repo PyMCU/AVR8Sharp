@@ -162,8 +162,9 @@ counts in: the pin reads low and reports no edge, and the frequency on it is
 `ClockPeripheral.Frequency`, the system clock after CLKPR. A RESET pin, and TDI, TMS
 and TCK with JTAGEN programmed, report an input with pull-up to `GetPinState` and to
 listeners, as their override tables say, while PINx reads 0. On the ATtinies the pin of the
-external reference (PA0 on the ATtiny24/44/84, PB0 on the ATtiny85) loses its driver and its
-pull-up while ADMUX selects it. A host that changes a fuse
+external reference loses its driver and its pull-up: PA0 on the ATtiny24/44/84 while ADMUX
+selects it, PB0 on the ATtiny85 while ADMUX selects it and ADEN is set ("Voltage reference
+and input channel selections will not go into effect until ADEN is set"). A host that changes a fuse
 (`LowFuse`, `HighFuse`) gives the pins back or takes them at once, and a level set with
 `SetPinValue` on a taken pin, or on one the chip does not have, is not seen.
 

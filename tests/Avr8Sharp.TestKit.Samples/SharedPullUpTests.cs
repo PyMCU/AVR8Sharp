@@ -20,6 +20,7 @@ public class SharedPullUpTests
     public void ReviewArefPullUp_SurvivesUsiLeavingTwoWire()
     {
         var tiny = new ATtiny85Simulation();
+        tiny.Cpu.WriteData(0x26, 0x80);     // ADCSRA: ADEN; "Voltage reference and input channel selections will not go into effect until ADEN is set" (17.3)
         tiny.Cpu.WriteData(PORTB85, 0x01);
         tiny.Cpu.WriteData(ADMUX85, 0x40);   // REFS2:0 = 001, external reference at PB0 (AREF)
         tiny.Cpu.WriteData(USICR85, 0x20);   // two-wire mode
@@ -32,6 +33,7 @@ public class SharedPullUpTests
     public void ReviewTwoWirePullUp_SurvivesArefRelease()
     {
         var tiny = new ATtiny85Simulation();
+        tiny.Cpu.WriteData(0x26, 0x80);     // ADCSRA: ADEN; "Voltage reference and input channel selections will not go into effect until ADEN is set" (17.3)
         tiny.Cpu.WriteData(PORTB85, 0x01);
         tiny.Cpu.WriteData(USICR85, 0x20);
         tiny.Cpu.WriteData(ADMUX85, 0x40);
@@ -43,6 +45,7 @@ public class SharedPullUpTests
     public void Both_Released_Gives_The_Pull_Up_Back()
     {
         var tiny = new ATtiny85Simulation();
+        tiny.Cpu.WriteData(0x26, 0x80);     // ADCSRA: ADEN; "Voltage reference and input channel selections will not go into effect until ADEN is set" (17.3)
         tiny.Cpu.WriteData(PORTB85, 0x05);
         tiny.Cpu.WriteData(USICR85, 0x20);
         tiny.Cpu.WriteData(ADMUX85, 0x40);

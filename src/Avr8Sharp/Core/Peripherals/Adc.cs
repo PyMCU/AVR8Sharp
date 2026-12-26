@@ -185,6 +185,8 @@ public class AdcPeripheral
         // REFS2:0 = X01, the AREF pin, and 111, 2.56 V "with external bypass capacitor at PB0 (AREF) pin"
         ArefPort = 0x38,
         ArefReferences = 0b1010_0010,
+        // 17.3: "Voltage reference and input channel selections will not go into effect until ADEN is set"
+        ArefNeedsAden = true,
         Didr0Mask = 0x3f,
     };
 
@@ -548,6 +550,7 @@ public class AdcPeripheral
             // read as one as long as a conversion is in progress" (ADC Prescaling, ADCSRA)
             if ((value & ADEN) == 0) value &= ~ADSC & 0xff;
             cpu.Mmio.Data[config.ADCSRA] = value;
+            if (_config.ArefNeedsAden && ((value ^ oldValue) & ADEN) != 0) TakeArefPin();
             UpdateCaches();
             cpu.UpdateInterruptEnable(_adc, value);
             cpu.ClearInterruptByFlag(_adc, written);
@@ -642,7 +645,8 @@ public class AdcPeripheral
 
     private void TakeArefPin()
     {
-        var take = ((_config.ArefReferences >> ReferenceIndex()) & 1) != 0;
+        var take = ((_config.ArefReferences >> ReferenceIndex()) & 1) != 0 &&
+            (!_config.ArefNeedsAden || (_cpu.Mmio.Data[_config.ADCSRA] & ADEN) != 0);
         if (take == _arefTaken || !_cpu.GpioByPort.TryGetValue(_config.ArefPort, out var port)) return;
         _arefTaken = take;
         var pin = (byte)(1 << _config.ArefPin);
@@ -1068,6 +1072,13 @@ public class AdcConfig(
 
     /// <summary>The reference selections (bit n for reference index n, see <see cref="AdcReferences"/>) that take the AREF pin from the port.</summary>
     public byte ArefReferences { get; init; }
+
+    /// <summary>
+    /// The selection takes the AREF pin only while ADEN is set (ATtiny25/45/85: "Voltage reference and input channel
+    /// selections will not go into effect until ADEN is set"); the ATtiny24/44/84's Table 10-6 gives PA0's override from
+    /// REFS0 alone.
+    /// </summary>
+    public bool ArefNeedsAden { get; init; }
 }
 
 /// <summary>Where the interrupt flag of an auto trigger source is; a zero mask means the source has none.</summary>

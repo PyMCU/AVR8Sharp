@@ -48,6 +48,7 @@ public class AdcArefPinTests
     public void Attiny85_The_Selections_That_Take_Pb0(int admux, bool taken)
     {
         var tiny = new ATtiny85Simulation();
+        tiny.Cpu.WriteData(0x26, 0x80);     // ADCSRA: ADEN; "Voltage reference and input channel selections will not go into effect until ADEN is set" (17.3)
         tiny.Cpu.WriteData(Ddrb, 0x01);
         tiny.Cpu.WriteData(Portb, 0x01);
         tiny.Cpu.WriteData(Admux, (byte)admux);
@@ -58,6 +59,7 @@ public class AdcArefPinTests
     public void Attiny85_The_Pull_Up_Goes_And_Comes_Back()
     {
         var tiny = new ATtiny85Simulation();
+        tiny.Cpu.WriteData(0x26, 0x80);     // ADCSRA: ADEN; "Voltage reference and input channel selections will not go into effect until ADEN is set" (17.3)
         tiny.Cpu.WriteData(Portb, 0x01);   // input with pull-up
         Assert.That(tiny.PortB.GetPinState(0), Is.EqualTo(PinState.InputPullup));
         tiny.Cpu.WriteData(Admux, 0x40);
@@ -90,6 +92,7 @@ public class AdcArefPinTests
     public void Attiny85_Usi_Leaves_The_Aref_Pull_Up_Alone()
     {
         var tiny = new ATtiny85Simulation();
+        tiny.Cpu.WriteData(0x26, 0x80);     // ADCSRA: ADEN; "Voltage reference and input channel selections will not go into effect until ADEN is set" (17.3)
         tiny.Cpu.WriteData(Portb, 0x01);
         tiny.Cpu.WriteData(Admux, 0x40);
         tiny.Cpu.WriteData(0x2d, 0x10);   // USICR: three-wire mode
