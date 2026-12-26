@@ -125,6 +125,12 @@ and the other API changes are in `CHANGELOG.md`.
   clears the status. TWAR resets to 0xFE and TWDR to 0xFF, TWCR no longer starts with TWINT
   set, and `SlaveAddress` reads 0x7F after reset, not 0. A TWDR write while TWINT is low is
   ignored and sets TWWC.
+- **USART.** TXCn is no longer cleared by a write to UDRn: only its interrupt vector or a one
+  written to it clears it, so code that polls TXCn clears it before each transmission, as on
+  the chip. UPEn reads zero unless parity checking is on, also for
+  `WriteByte(value, parityError: true)`.
+- **TWI.** TWSR reads 0xF8 while TWINT is clear, and TWDR holds the address byte after the
+  slave is addressed (firmware that loaded TWDR before the address arrived loads it on 0xA8).
 - **USART.** The receiver keeps two frames in its buffer and a third in the shift register
   before an overrun; `UsartPeripheral.WriteByte` returns true for a frame lost to an overrun,
   since the frame was taken. A UDR write with the transmitter disabled waits for TXEN instead of

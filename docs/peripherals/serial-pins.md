@@ -243,7 +243,10 @@ SCL is pulled low by another starts its low period at once and counts its high p
 the moment the line really rises, so the clock on the bus has the shorter high period and the
 longer low period. Two masters whose STARTs fall on the same cycle both go ahead, and
 arbitration decides between them. The datasheet forbids arbitration between a repeated START
-or a STOP and a data bit and does not say what happens; nor does the emulator. The 50 ns spike
+or a STOP and a data bit and does not say what happens; nor does the emulator. A START or a
+STOP in the middle of an address byte, a data byte or an acknowledge bit is a bus error (0x00
+with TWINT) for a TWI with TWEA set, and TWSTO written with TWINT recovers from it without a
+STOP on the bus. The 50 ns spike
 filter and the slew-rate limiter of the pins have nothing to act on here: a level lasts at
 least one CPU clock, which is never shorter than 50 ns.
 

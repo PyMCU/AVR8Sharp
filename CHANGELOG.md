@@ -628,6 +628,24 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   shared register only the stopped peripheral's bits are frozen. What reaches a stopped
   peripheral on its pins waits for its clock too. PRTIM2 does not stop Timer/Counter2 on its
   crystal: it "shuts down the Timer/Counter2 module in synchronous mode (AS2 is 0)".
+- **A write to UDRn cleared TXCn.** "The TXCn Flag bit is automatically cleared when a transmit
+  complete interrupt is executed, or it can be cleared by writing a one to its bit location",
+  and "the TXCn Flag must be cleared before each transmission (before UDRn is written) if it is
+  used for this purpose": the flag stays set across a write to UDRn, which is why the Arduino
+  core clears it by hand before each byte.
+- **UPE could be set with parity checking off.** "If Parity Check is not enabled the UPEn bit
+  will always be read zero."
+- **TWSR kept its last status after TWINT was cleared.** "The TWSR only contains relevant status
+  information when the TWI Interrupt Flag is asserted": it reads 0xF8 from the write of a one to
+  TWINT until the next status, and `TwiPeripheral.Status` with it.
+- **TWDR did not hold the slave's own address.** "TWDR always contains the last byte present on
+  the bus": after 0x60, 0x70 and 0xA8 it holds SLA+W, SLA+R or the general call byte, and after
+  arbitration lost in the address the winner's.
+- **TWI on the pins:** a START or STOP inside an address byte or its acknowledge is a bus error,
+  as inside a data byte; TWSTO written in slave mode leaves the slave unaddressed with both
+  lines released; a master receiver's 0x50 or 0x58 reports the acknowledge it sent; and on the
+  ATmega2560 "if another interrupt occurs during TWI Power-down address match and wakes up the
+  CPU, the TWI aborts operation".
 - **XCK stood still between frames.** In synchronous master mode XCK is the baud rate generator
   and runs for as long as the mode is on (the clock generation figure has no gate on it), so a
   master now receives without transmitting, and a frame starts on the next leading edge.
