@@ -1,0 +1,92 @@
+using AVR8Sharp.Core.Peripherals;
+using Avr8Sharp.Tests.Utils;
+
+namespace Avr8Sharp.Tests;
+
+[TestFixture]
+public class ClockFidelity : AvrTestBase
+{
+	const int CLKPR = 0x61;
+	const int TINY_CLKPR = 0x46;
+	const int CLKPCE = 128;
+
+	readonly List<uint> _changes = [];
+
+	protected override void SetupPeripherals ()
+	{
+		_changes.Clear ();
+		Clock.FrequencyChanged += _changes.Add;
+	}
+
+	[Test (Description = "A CLKPR change raises FrequencyChanged with the new CPU frequency")]
+	public void ClkprRaisesFrequencyChanged ()
+	{
+		Cpu.WriteData (CLKPR, CLKPCE);
+		Cpu.WriteData (CLKPR, 3);
+		Cpu.WriteData (CLKPR, CLKPCE);
+		Cpu.WriteData (CLKPR, 3); // same factor: no change
+		Assert.That (_changes, Is.EqualTo (new uint[] { 2_000_000 }));
+	}
+
+	[Test (Description = "A reset returns CLKPR to division factor 1 and raises FrequencyChanged")]
+	public void ResetRaisesFrequencyChanged ()
+	{
+		Cpu.WriteData (CLKPR, CLKPCE);
+		Cpu.WriteData (CLKPR, 1);
+		Cpu.Reset ();
+		Assert.Multiple (() => {
+			Assert.That (Clock.Frequency, Is.EqualTo (16_000_000));
+			Assert.That (_changes, Is.EqualTo (new uint[] { 8_000_000, 16_000_000 }));
+		});
+	}
+
+	[Test (Description = "The base frequency can change after the peripherals exist; the prescaler still applies")]
+	public void BaseFrequencyIsSettable ()
+	{
+		Cpu.WriteData (CLKPR, CLKPCE);
+		Cpu.WriteData (CLKPR, 1);
+		Cpu.Cycles = 8_000_000; // 1 s at 8 MHz
+		Clock.BaseFrequency = 8_000_000;
+		Assert.Multiple (() => {
+			Assert.That (Clock.BaseFrequency, Is.EqualTo (8_000_000));
+			Assert.That (Clock.Frequency, Is.EqualTo (4_000_000));
+			Assert.That (_changes, Is.EqualTo (new uint[] { 8_000_000, 4_000_000 }));
+			Assert.That (Clock.TimeMillis, Is.EqualTo (1000), "the time elapsed so far is kept");
+		});
+		Assert.Throws<ArgumentOutOfRangeException> (() => Clock.BaseFrequency = 0);
+	}
+
+	[Test (Description = "CKDIV8 programmed: CLKPR resets to 0011, division factor 8")]
+	public void Ckdiv8ResetsToDivideByEight ()
+	{
+		Assert.That (Clock.Ckdiv8, Is.False, "unprogrammed by default");
+		Clock.Ckdiv8 = true;
+		Assert.Multiple (() => {
+			Assert.That (Clock.Frequency, Is.EqualTo (2_000_000));
+			Assert.That (Cpu.ReadData (CLKPR), Is.EqualTo (3));
+		});
+
+		Cpu.WriteData (CLKPR, CLKPCE);
+		Cpu.WriteData (CLKPR, 0);
+		Assert.That (Clock.Frequency, Is.EqualTo (16_000_000), "any factor can be written");
+
+		Cpu.Reset ();
+		Assert.Multiple (() => {
+			Assert.That (Clock.Frequency, Is.EqualTo (2_000_000));
+			Assert.That (Cpu.ReadData (CLKPR), Is.EqualTo (3));
+		});
+	}
+
+	[Test (Description = "ATtiny CLKPR is at data address 0x46")]
+	public void AttinyClkpr ()
+	{
+		Assert.That (ClockPeripheral.AttinyClockConfig.CLKPR, Is.EqualTo (TINY_CLKPR));
+		var clock = new ClockPeripheral (Cpu, 8_000_000, ClockPeripheral.AttinyClockConfig);
+		Cpu.WriteData (TINY_CLKPR, CLKPCE);
+		Cpu.WriteData (TINY_CLKPR, 3);
+		Assert.Multiple (() => {
+			Assert.That (clock.Frequency, Is.EqualTo (1_000_000));
+			Assert.That (Cpu.ReadData (TINY_CLKPR), Is.EqualTo (3));
+		});
+	}
+}
