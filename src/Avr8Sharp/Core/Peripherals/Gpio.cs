@@ -433,6 +433,10 @@ public class GpioPort
 	internal void TakePins (byte disconnected, byte clockOut, byte pullUp = 0, byte noPullUp = 0)
 	{
 		var changed = (byte)(_disconnected | _clockOut | disconnected | clockOut);
+		// What a listener sees before, under the old pull-up overrides
+		var value = _lastValue;
+		var ddr = _lastDdr;
+		var before = WithPullUpOverrides (value, ddr);
 		_pullUpKeep = (byte)~(pullUp | noPullUp);
 		_pullUpForce = pullUp;
 		_disconnected = disconnected;
@@ -440,6 +444,10 @@ public class GpioPort
 		_altValue &= (byte)~clockOut;
 		_pinMask = (byte)(_cpu.Mmio.ImplementedBits (_portConfig.PIN) & ~disconnected);
 		OverridePins (changed, (byte)(disconnected | clockOut), clockOut, clockOut);
+		// DriveOutputs told the listeners if the outputs or the direction changed; a pull-up override alone it does not see
+		if (OnGpioChange == null || _lastValue != value || _lastDdr != ddr) return;
+		var after = WithPullUpOverrides (value, ddr);
+		if (after != before) OnGpioChange (after, before);
 	}
 
 	/// <summary>

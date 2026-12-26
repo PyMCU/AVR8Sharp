@@ -93,3 +93,63 @@ public class TakenPinPullUpTests
         });
     }
 }
+
+/// <summary>A port listener hears a taken pin's pull-up come and go, as GetPinState reports it.</summary>
+[TestFixture]
+public class TakenPinPullUpListenerTests
+{
+    [Test(Description = "A listener hears the RESET pin's pull-up go when the host programs RSTDISBL, as GetPinState does")]
+    public void ReviewResetPullUp_ListenerToldOfFuseChange()
+    {
+        var tiny = new ATtiny85Simulation();
+        byte level = 0;
+        tiny.PortB.AddListener((value, _) => level = value);
+        tiny.Cpu.WriteData(0x37, 0x01);   // DDRB: the listener now holds PB5 high (reset pull-up)
+        Assume.That(level & 0x20, Is.EqualTo(0x20));
+        tiny.SelfProgramming.HighFuse = 0x5F;   // RSTDISBL programmed: PB5 an I/O pin, PORTB5 = 0
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.PortB.GetPinState(5), Is.EqualTo(PinState.Input), "GetPinState");
+            Assert.That(level & 0x20, Is.Zero, "listener");
+        });
+    }
+
+    [Test(Description = "A listener is not called when a fuse write changes nothing it sees")]
+    public void ListenerNotCalledWithoutAChange()
+    {
+        var tiny = new ATtiny85Simulation();
+        var calls = 0;
+        tiny.PortB.AddListener((_, _) => calls++);
+        tiny.SelfProgramming.HighFuse = tiny.SelfProgramming.HighFuse;
+        tiny.SelfProgramming.LowFuse = 0xE4;   // the 128 kHz oscillator: no pin changes hands
+        Assert.That(calls, Is.Zero);
+    }
+
+    [Test(Description = "ATmega2560: setting AS2 turns the pull-ups of PG4 and PG3 off, and a listener hears it")]
+    public void Mega_As2PullUpsToldToTheListener()
+    {
+        var mega = new ArduinoMegaSimulation();
+        byte level = 0;
+        mega.PortG.AddListener((value, _) => level = value);
+        mega.Cpu.WriteData(0x34, 0x18);   // PORTG4 and PORTG3: pull-ups
+        Assume.That(level & 0x18, Is.EqualTo(0x18));
+        mega.Cpu.WriteData(0xB6, 0x20);   // AS2
+        Assert.That(level & 0x18, Is.Zero, "AS2 set");
+        mega.Cpu.WriteData(0xB6, 0x00);
+        Assert.That(level & 0x18, Is.EqualTo(0x18), "AS2 cleared");
+    }
+
+    [Test(Description = "ATmega2560 with JTAGEN programmed: JTD written twice takes the JTAG pull-ups away, and a listener hears it")]
+    public void Mega_JtdPullUpsToldToTheListener()
+    {
+        var mega = new ArduinoMegaSimulation();
+        mega.SelfProgramming.HighFuse = 0x98;
+        byte level = 0;
+        mega.PortF.AddListener((value, _) => level = value);
+        mega.Cpu.WriteData(0x30, 0x01);   // DDRF: PF0 an output, so the listener is told the port
+        Assume.That(level & 0xF0, Is.EqualTo(0xB0));
+        mega.Cpu.WriteData(0x55, 0x80);
+        mega.Cpu.WriteData(0x55, 0x80);   // JTD twice within four cycles
+        Assert.That(level & 0xF0, Is.Zero);
+    }
+}
