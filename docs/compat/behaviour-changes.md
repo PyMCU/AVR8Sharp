@@ -60,6 +60,11 @@ and the other API changes are in `CHANGELOG.md`.
   in master mode; MOSI, SCK and SS are inputs in slave mode. A low drive on SS while it is an
   input of a master is a mode fault, which clears MSTR. In slave mode SS high resets the shift
   logic.
+- **PINx is read through the input synchroniser.** A value written to PORTx or DDRx reaches
+  PINx one clock after the next instruction starts: `out` followed at once by `in` reads the
+  old level, as the datasheet's figure shows, and a pin change flag rises three clocks after
+  the pin. A test that wrote a port and read PINx or PCIFR in the same step waits a cycle or
+  reads `Data[PINx]`, which is the pin itself.
 - **An enabled TWI takes SDA and SCL** as open-drain pins. A master with no byte-level handler
   runs the bus on them, where it used to get a NACK at once: the lines have to be pulled up,
   which `Wire.begin()` does. The presets attach a handler, so they are not affected.

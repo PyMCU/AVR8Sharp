@@ -9,7 +9,7 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 
 | Peripheral | Status | Modelled | Not modelled |
 |---|---|---|---|
-| GPIO (I/O ports) | ✅ | Pin-change and external interrupts (an INTn edge sets INTFn while EIMSK masks it); PUD; DIDR; open-drain lines; input listeners; the host drives and releases input pins; the USART, SPI, USI and timer outputs take their pins over through the port | |
+| GPIO (I/O ports) | ✅ | Pin-change and external interrupts (an INTn edge sets INTFn while EIMSK masks it); PUD; DIDR; open-drain lines; input listeners; the host drives and releases input pins, at once or on a given cycle; the serial peripherals and the timer outputs take their pins over through the port; the input synchroniser in front of PINx and the pin change flags | The delay of the INTn edge flags (the megas detect most of them without a clock), and the synchronisers of the timers' own Tn and ICPn inputs |
 | USART | ✅ | Asynchronous, synchronous (master and slave) and master SPI mode; a two-level receive FIFO plus the shift register; MPCM; 9-bit frames; TXD, RXD and XCK on the port, bit by bit | XCK between frames in synchronous master mode |
 | Timer 0/2 (8-bit) | ✅ | Normal, CTC, fast PWM, phase-correct PWM; compare outputs drive their pins; one free-running prescaler shared by the timers, GTCCR (PSRSYNC, PSRASY, TSM); Timer/Counter2 on a watch crystal (ASSR) | Asynchronous Timer2: the compare function being disabled while a write is in transfer, the crystal start-up time, and a write while its busy flag is set (the newer value is latched) |
 | Timer 1/3/4/5 (16-bit) | ✅ | As above, plus input capture from the ICPn pin (Uno and Mega) or from the analog comparator (ACIC), the noise canceller (ICNCn), and ICRn as TOP | |
@@ -80,10 +80,17 @@ uno.PortB.AddListener((value, oldValue) =>
 A pin set with `SetPinValue` stays driven until `ReleasePin` is called, even across a CPU
 reset.
 
+**Reading a pin back.** PINx is behind a synchroniser, as on the chip: a value the firmware
+writes to PORTx or DDRx is read from PINx one clock after the next instruction starts, so
+`out PORTB, r16` followed at once by `in r17, PINB` reads the old level, and the datasheet's
+`nop` between them the new one. A level from outside reads from the next cycle, and the pin
+change flag rises three clocks after the pin moves. What a host observes is the pin itself:
+`GetPinState`, the listeners and `Data[PINx]` change at once.
+
 ### Input listeners
 
 `AddListener` reports what the port drives. `AddPinInputListener` reports what one pin reads
-as an input, its PINx bit, each time that level changes, whatever the cause: the host driving
+as an input, the level its PINx bit takes, each time that level changes, whatever the cause: the host driving
 it, the pull-up, PUD, DIDR, or the chip's own output on that pin. Any number of listeners can
 watch one pin, and a change allocates nothing. This is what a host uses to follow a line that
 both sides can drive, such as the input of a second chip:

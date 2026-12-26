@@ -1035,8 +1035,9 @@ public class GpioPort
 /// <param name="edgeNeedsIoClock">
 /// The edge modes are detected with the I/O clock, so an edge does nothing in the sleep modes that stop it
 /// and only the low level wakes the chip there: INT7:4 of the ATmega2560 and INT0 of the ATtinies. False,
-/// the default, for edges detected asynchronously: INT3:0 of the ATmega2560 and INT0 and INT1 of the
-/// ATmega328P (whose datasheet says they need the clock; the chip wakes on them all the same).
+/// the default, for edges detected asynchronously: INT3:0 of the ATmega2560, and INT0 and INT1 of the
+/// ATmega328P. For that chip the datasheets up to 2015 say the edges need the clock; Atmel's support called
+/// it "a datasheet bug" (2015), and the 2020 edition says "the edge interrupt ... detected asynchronously".
 /// </param>
 public class ExternalInterrupt (byte eicr, byte eimsk, byte eifr, byte iscOffset, byte index, byte interrupt, bool edgeNeedsIoClock = false)
 {

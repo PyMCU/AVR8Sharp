@@ -415,6 +415,13 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **An open-drain output read its own latch.** A line that a two-wire peripheral has released
   reads what the bus holds, so a USI I2C slave sees the clock its master pulls low.
 
+- **PINx followed the pin in the same instruction.** It is read through the input synchroniser:
+  a value written to PORTx or DDRx reaches PINx one clock after the next instruction starts
+  ("when reading back a software assigned pin value, a nop instruction must be inserted"), a
+  level from outside one clock later, and the pin change flag three clocks after the pin.
+  Listeners, `GetPinState` and `Data[PINx]` still show the pin at once. It costs nothing unless
+  the next instruction reads that PINx.
+
 **Timers**
 
 - **ICRn lost its high byte in the 8, 9 and 10-bit modes.** ICRnH was masked like OCRnxH, so
