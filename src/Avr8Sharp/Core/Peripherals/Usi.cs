@@ -163,7 +163,7 @@ public class UsiPeripheral
         _latch = false;
         _startHold = false;
         _doTaken = _twoWireTaken = false;
-        _port.OpenCollector &= (byte)~(_dataMask | _clockMask);
+        _port.UsiOpenDrain = 0;
         _port.UsiNoPullUp = 0;
         _pullUpsTaken = false;
     }
@@ -423,7 +423,7 @@ public class UsiPeripheral
         {
             _twoWireTaken = twoWire;
             _port.OverrideValue(pins, twoWire ? pins : (byte)0);
-            _port.OpenCollector = (byte)(twoWire ? _port.OpenCollector | pins : _port.OpenCollector & ~pins);
+            _port.UsiOpenDrain = twoWire ? pins : (byte)0;
         }
     }
 }

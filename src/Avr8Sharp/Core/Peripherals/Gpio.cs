@@ -297,16 +297,29 @@ public class GpioPort
 
 	private byte _openCollector;
 
-	/// <summary>
-	/// Output pins with an open-drain driver: a high output releases the line, and the pin reads what the bus holds. On
-	/// these pins the alternate value is the function's own pull (0 pulls low, as the USI's SDA and SCL in two-wire mode),
-	/// which decides with PORTxn whether the pin is driven, "(SDA low + PORTxn low) • DDxn" (DDOV), while the timers'
-	/// outputs give the level it is driven to (PVOV), so that a high one releases the line.
-	/// </summary>
+	/// <summary>Output pins with an open-drain driver: a high output releases the line, and the pin reads what the bus holds.</summary>
 	public byte OpenCollector {
 		get => _openCollector;
 		set {
 			_openCollector = value;
+			_openDrain = (byte)(value | _usiOpenDrain);
+			UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
+		}
+	}
+
+	// The USI's SDA and SCL in two-wire mode: open drain too, and their alternate value is the USI's own pull (0 pulls
+	// low), which decides with PORTxn whether the pin is driven, "(SDA low + PORTxn low) • DDxn" (DDOV), while the timers'
+	// outputs give the level it is driven to (PVOV), so that a high one releases the line
+	private byte _usiOpenDrain;
+	// Every open-drain pin, the host's and the USI's, as UpdatePins and GetPinState read them
+	private byte _openDrain;
+
+	/// <summary>The USI's open-drain pins, SDA and SCL in two-wire mode.</summary>
+	internal byte UsiOpenDrain {
+		get => _usiOpenDrain;
+		set {
+			_usiOpenDrain = value;
+			_openDrain = (byte)(_openCollector | value);
 			CombineOverrides ();
 			var ddr = _cpu.Mmio.Data[_portConfig.DDR];
 			WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
@@ -329,8 +342,9 @@ public class GpioPort
 		var wins = (_alternateWins | _clockOut) & altEnabled;
 		var pass = timerPass & ~altEnabled & ~wins;
 		var forced = ((timerValue | altValue) & ~wins) | (altValue & wins);
-		// Open drain: PORTxn and the function's pull decide the drive, the timers (not where the function wins) the level
-		var openDrain = _openCollector;
+		// The USI's open drain: PORTxn and its pull decide the drive, the timers (not where the function wins) the level.
+		// A host's open-drain pin keeps the combination above: UpdatePins makes a high output a release.
+		var openDrain = _usiOpenDrain;
 		if (openDrain != 0) {
 			var release = (byte)(~altEnabled | altValue);
 			var level = timerValue & ~(_alternateWins & altEnabled);
@@ -804,16 +818,16 @@ public class GpioPort
 	private byte _adcNoPullUp;
 	private int _pullUpMask = 0xff;
 
-	/// <summary>Pins whose pull-up the USI disables whatever PORTx says: SDA and SCL in two-wire mode.</summary>
-	internal byte UsiNoPullUp {
-		get => _usiNoPullUp;
-		set { _usiNoPullUp = value; CombineNoPullUp (); }
-	}
-
 	/// <summary>Pins whose pull-up the ADC disables whatever PORTx says: AREF while it is the reference.</summary>
 	internal byte AdcNoPullUp {
 		get => _adcNoPullUp;
 		set { _adcNoPullUp = value; CombineNoPullUp (); }
+	}
+
+	/// <summary>Pins whose pull-up the USI disables whatever PORTx says: SDA and SCL in two-wire mode.</summary>
+	internal byte UsiNoPullUp {
+		get => _usiNoPullUp;
+		set { _usiNoPullUp = value; CombineNoPullUp (); }
 	}
 
 	private void CombineNoPullUp ()
@@ -889,7 +903,7 @@ public class GpioPort
 			(port & _pullUpMask & _pullUpKeep & bitMask) != 0 && (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) == 0;
 		var openState = pullUp ? PinState.InputPullup : PinState.Input;
 		// A released open-drain output does not pull up: the bus does
-		var highValue = (OpenCollector & bitMask) != 0 ? PinState.Input : PinState.High;
+		var highValue = (_openDrain & bitMask) != 0 ? PinState.Input : PinState.High;
 		if ((ddr & bitMask) != 0) {
 			return (_lastValue & bitMask) != 0 ? highValue : PinState.Low;
 		}
@@ -1113,7 +1127,7 @@ public class GpioPort
 		var pullUps = (data[Mcucr] & _pullUpDisable) != 0 ? 0 : data[_portAddress] & _pullUpMask;
 		var pulled = (pullUps | (_lastPin & _keeper)) & ~_driven;
 		// An open-drain output that is not pulling low reads the line: the outside drive, or high from the bus pull-up
-		var released = OpenCollector & ddr & _lastValue;
+		var released = _openDrain & ddr & _lastValue;
 		var outside = (_pinValue & _driven) | ~_driven;
 		var newPin = (byte)(((((_pinValue & _driven) | pulled) & ~ddr) | (_lastValue & ddr & ~released) | (outside & released)) & ~DisabledInputs ());
 		newPin &= _pinMask;
