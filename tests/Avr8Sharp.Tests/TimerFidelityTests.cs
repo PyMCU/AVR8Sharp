@@ -661,4 +661,61 @@ public class TimerFidelity : AvrTestBase
 		Run (164);
 		Assert.That (Tcnt5 (), Is.EqualTo (2));
 	}
+
+	// TOP = 0 from the reset state in every mode with a variable TOP but CTC: OCR1A (buffered) or ICR1 (not buffered)
+	[TestCase (WGM10, WGM13, false, TestName = "TopZeroMode9PfcOcr1a")]
+	[TestCase (0, WGM13, true, TestName = "TopZeroMode8PfcIcr1")]
+	[TestCase (WGM11 | WGM10, WGM13, false, TestName = "TopZeroMode11PcOcr1a")]
+	[TestCase (WGM11, WGM13, true, TestName = "TopZeroMode10PcIcr1")]
+	[TestCase (WGM11 | WGM10, WGM13 | WGM12, false, TestName = "TopZeroMode15FastPwmOcr1a")]
+	[TestCase (WGM11, WGM13 | WGM12, true, TestName = "TopZeroMode14FastPwmIcr1")]
+	[Description ("With TOP = 0 the counter stays at BOTTOM, which is TOP too: each timer clock sets TOV1 and the flag of " +
+	              "TOP (OCF1A, or ICF1 with ICR1 as TOP), and a buffered OCR1A is loaded at once (\"TOV1 is set at the same " +
+	              "timer clock cycle as the OCR1x Registers are updated with the double buffer value (at BOTTOM)\"), so the " +
+	              "counter then runs up to the TOP written")]
+	public void TopZeroHoldsAtBottomAndTakesTheTopWritten (int wgmA, int wgmB, bool icrTop)
+	{
+		Cpu.WriteData (TCCR1A, (byte)wgmA);
+		Cpu.WriteData (TCCR1B, (byte)(wgmB | CS10));
+		RunTo (Cpu.Cycles + 5);
+		Assert.Multiple (() => {
+			Assert.That (ReadTcnt1 (), Is.Zero, "held at BOTTOM");
+			Assert.That (Cpu.Mmio.Data[TIFR1] & 1, Is.EqualTo (1), "TOV1");
+			Assert.That (Cpu.Mmio.Data[TIFR1] & 2, Is.EqualTo (2), "OCF1A, OCR1A = 0");
+			Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.EqualTo (icrTop ? ICF1 : 0), "ICF1");
+		});
+
+		Cpu.WriteData (TIFR1, 0xff);
+		if (icrTop) WriteIcr1 (10);
+		else { Cpu.WriteData (OCR1AH, 0); Cpu.WriteData (OCR1AL, 10); }
+		var max = 0;
+		for (var i = 0; i < 100; i++) {
+			RunTo (Cpu.Cycles + 1);
+			max = Math.Max (max, ReadTcnt1 ());
+		}
+		Assert.That (max, Is.EqualTo (10));
+	}
+
+	[TestCase (WGM00, TestName = "TopZeroMode5PcOcr0a")]
+	[TestCase (WGM01 | WGM00, TestName = "TopZeroMode7FastPwmOcr0a")]
+	[Description ("Timer/Counter0 with OCR0A as TOP at 0: held at BOTTOM with TOV0 and OCF0A on each clock, then running " +
+	              "up to the buffered OCR0A written")]
+	public void TopZeroOnTimer0 (int wgmA)
+	{
+		Cpu.WriteData (TCCR0A, (byte)wgmA);
+		Cpu.WriteData (TCCR0B, (1 << 3) | CS00);   // WGM02
+		RunTo (Cpu.Cycles + 5);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (TCNT0), Is.Zero, "held at BOTTOM");
+			Assert.That (Cpu.Mmio.Data[TIFR0] & 3, Is.EqualTo (3), "TOV0 and OCF0A");
+		});
+		Cpu.WriteData (TIFR0, 0xff);
+		Cpu.WriteData (OCR0A, 10);
+		var max = 0;
+		for (var i = 0; i < 100; i++) {
+			RunTo (Cpu.Cycles + 1);
+			max = Math.Max (max, Cpu.ReadData (TCNT0));
+		}
+		Assert.That (max, Is.EqualTo (10));
+	}
 }

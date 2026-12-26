@@ -71,6 +71,77 @@ public class ATtinyX4TimerTests
         tiny.Cpu.WriteData(ICR1L, 0xE7);
         Assert.That(Read16(tiny, ICR1L), Is.EqualTo(999), "mode 12");
     }
+
+    [Test(Description = "ATtiny84 12.8.5, Table 12-5 mode 9 (PWM, Phase & Freq. Correct, TOP = OCR1A, Update of OCR1x at " +
+                        "BOTTOM): \"The Timer/Counter Overflow Flag (TOV1) is set at the same timer clock cycle as the OCR1x " +
+                        "Registers are updated with the double buffer value (at BOTTOM).\" The counter sits at BOTTOM, so the " +
+                        "buffered OCR1A = 10 is loaded on the next timer clock and the counter then counts up to it.")]
+    public void BufferedTopIsLoadedAtBottomFromTheResetState()
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        var cpu = tiny.Cpu;
+        cpu.WriteData(0x4F, 0x01);          // WGM11:10 = 01
+        cpu.WriteData(0x4E, 0x10 | 0x01);   // WGM13 = 1, WGM12 = 0: mode 9; clk/1
+        cpu.WriteData(0x4B, 0);
+        cpu.WriteData(0x4A, 10);            // into the buffer: the update is at BOTTOM
+
+        var max = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            tiny.RunCycles(1);
+            var low = cpu.ReadData(0x4C);
+            max = Math.Max(max, low | (cpu.ReadData(0x4D) << 8));
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(max, Is.EqualTo(10), "the counter runs between BOTTOM and the new TOP");
+            Assert.That(cpu.ReadData(0x2B) & 0x01, Is.EqualTo(0x01), "TOV1 with the update at BOTTOM");
+        });
+    }
+
+    // Every mode with a variable TOP but CTC, from the reset state: Timer/Counter1 with OCR1A or ICR1 as TOP, and
+    // Timer/Counter0 with OCR0A
+    [TestCase(1, 0x01, 0x10, false, TestName = "TopZeroMode9")]
+    [TestCase(1, 0x00, 0x10, true, TestName = "TopZeroMode8")]
+    [TestCase(1, 0x03, 0x10, false, TestName = "TopZeroMode11")]
+    [TestCase(1, 0x02, 0x10, true, TestName = "TopZeroMode10")]
+    [TestCase(1, 0x03, 0x18, false, TestName = "TopZeroMode15")]
+    [TestCase(1, 0x02, 0x18, true, TestName = "TopZeroMode14")]
+    [TestCase(0, 0x01, 0x08, false, TestName = "TopZeroTimer0Mode5")]
+    [TestCase(0, 0x03, 0x08, false, TestName = "TopZeroTimer0Mode7")]
+    [Description("ATtiny84: with TOP = 0 the counter stays at BOTTOM with TOVn and the flag of TOP on each timer clock, " +
+                 "and runs up to the TOP written")]
+    public void TopZeroHoldsAtBottomAndTakesTheTopWritten(int timer, int wgmA, int wgmB, bool icrTop)
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        var cpu = tiny.Cpu;
+        ushort tccra = timer == 1 ? (ushort)0x4F : (ushort)0x50, tccrb = timer == 1 ? (ushort)0x4E : (ushort)0x53;
+        ushort tifr = timer == 1 ? (ushort)0x2B : (ushort)0x58, tcnt = timer == 1 ? (ushort)0x4C : (ushort)0x52;
+        int Tcnt() { var l = cpu.ReadData(tcnt); return timer == 1 ? l | cpu.ReadData((ushort)(tcnt + 1)) << 8 : l; }
+
+        cpu.WriteData(tccra, (byte)wgmA);
+        cpu.WriteData(tccrb, (byte)(wgmB | 1));
+        tiny.RunCycles(5);
+        Assert.Multiple(() =>
+        {
+            Assert.That(Tcnt(), Is.Zero, "held at BOTTOM");
+            Assert.That(cpu.Mmio.Data[tifr] & 3, Is.EqualTo(3), "TOV and the compare flag of channel A at 0");
+            if (timer == 1) Assert.That(cpu.Mmio.Data[tifr] & 0x20, Is.EqualTo(icrTop ? 0x20 : 0), "ICF1");
+        });
+
+        cpu.WriteData(tifr, 0xff);
+        var top = timer == 0 ? (ushort)0x56 : icrTop ? (ushort)0x44 : (ushort)0x4A;
+        if (timer == 1) cpu.WriteData((ushort)(top + 1), 0);
+        cpu.WriteData(top, 10);
+        var max = 0;
+        for (var i = 0; i < 100; i++)
+        {
+            tiny.RunCycles(1);
+            max = Math.Max(max, Tcnt());
+        }
+        Assert.That(max, Is.EqualTo(10));
+    }
 }
 
 /// <summary>

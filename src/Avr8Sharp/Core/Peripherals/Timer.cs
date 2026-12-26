@@ -1918,8 +1918,24 @@ public class TimerPeripheral
             var prev = value;
             if (prev == 0 && _cachedTop == 0)
             {
-                // TOP = 0 holds the counter at BOTTOM
-                if (_ocrUpdateMode == OcrUpdateMode.Top) UpdateOcrs();
+                // TOP = 0 holds the counter at BOTTOM, which is TOP as well: each timer clock is the one on which it is
+                // at both turns. So "The Timer/Counter Overflow Flag (TOVn) is set at the same timer clock cycle as
+                // the OCRnx Registers are updated with the double buffer value (at BOTTOM)" in phase and frequency
+                // correct PWM, the update at TOP of phase correct PWM comes too, and so do the compare flags of the
+                // channels at 0 and ICFn with ICRn as TOP. A buffered OCRnA written meanwhile is loaded here and the
+                // counter leaves BOTTOM on the next clock, as an ATmega328P in mode 9 with OCR1A still 0 does (the
+                // program then written to OCR1A blinks its LED). The outputs keep their level: with OCRnx at both
+                // BOTTOM ("continuously low") and TOP ("continuously high") the chapters leave it open
+                _countingUp = true;
+                if (prev != blocked)
+                {
+                    if (_ocrA == 0) SetFlag(_ocfa, TimerEvent.CompareA);
+                    if (_ocrB == 0) SetFlag(_ocfb, TimerEvent.CompareB);
+                    if (_hasOcrC && _ocrC == 0) SetFlag(_ocfc, TimerEvent.CompareC);
+                }
+                SetFlag(_ovf, TimerEvent.Overflow);
+                if (_topValue == TOP_ICR && _capt != null) SetFlag(_capt, TimerEvent.Capture);
+                UpdateOcrs();
                 blocked = -1;
                 continue;
             }
