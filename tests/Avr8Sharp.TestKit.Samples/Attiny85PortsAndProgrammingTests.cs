@@ -33,7 +33,8 @@ public class Attiny85PortsAndProgrammingTests
     [Test]
     [Description("10.3.1 PB3 XTAL1/CLKI: \"Used for all chip clock sources except internal calibrateble RC oscillator\"; PB4 XTAL2: \"When " +
                  "using internal calibratable RC Oscillator or External clock as a Chip clock sources, PB4 serves as an ordinary I/O pin\": " +
-                 "with CKSEL = 0000 PB3 is taken and PB4 is a port pin")]
+                 "with CKSEL = 0000 PB3 is taken and PB4 is a port pin. Table 10-4 gives PB3 no override for CLKI: its driver is " +
+                 "taken by the text, its digital input and its pull-up (PORTB3) stay, so PINB3 reads the pulled-up pin")]
     public void External_Clock_Takes_Pb3_Only()
     {
         var sim = new ATtiny85Simulation();
@@ -41,7 +42,8 @@ public class Attiny85PortsAndProgrammingTests
         sim.Cpu.WriteData(DDRB, 0x18);
         sim.Cpu.WriteData(PORTB, 0x18);
         sim.RunCycles(4);
-        Assert.That(sim.Cpu.ReadData(PINB) & 0x18, Is.EqualTo(0x10));
+        Assert.That(sim.Cpu.ReadData(PINB) & 0x18, Is.EqualTo(0x18));
+        Assert.That(sim.PortB.GetPinState(3), Is.EqualTo(AVR8Sharp.Core.Peripherals.PinState.InputPullup), "PB3 is not driven");
     }
 
     [Test]

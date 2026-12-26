@@ -185,8 +185,12 @@ public class SelfProgrammingPeripheral
     /// </summary>
     public static FusePinSet[] Atmega328PStatePins(int fuses, Func<ushort, byte> read)
     {
-        // An entry whatever AS2 says, so that clearing it gives the pins back
-        return [new(0x25, (byte)(!As2(read) ? 0 : Exclk(read) ? 0x40 : 0xc0), 0, 0)];
+        // An entry whatever AS2 says, so that clearing it gives the pins back. Table 14-4 overrides PB7 with AS2 alone
+        // (PUOE = DDOE = "INTRC • EXTCK + AS2" barred as printed, PUOV = DDOV = 0, DIEOV = "(INTRC + EXTCK) • AS2" with AS2
+        // barred: 0): with EXCLK set it is no clock pin, so its registers keep what is written, but its driver, pull-up and
+        // input are off all the same
+        if (!As2(read)) return [new(0x25, 0, 0, 0)];
+        return Exclk(read) ? [new(0x25, 0x40, 0x80, 0, NoPullUp: 0x80)] : [new(0x25, 0xc0, 0, 0)];
     }
 
     /// <summary>
@@ -205,8 +209,12 @@ public class SelfProgrammingPeripheral
         var jtag = !Unprogrammed(fuses, 14) && (read(0x55) & 0x80) == 0;
         // Tables 13-22 and 13-23 give PG4 and PG3 PUOV 0; Table 13-19 gives PF7, PF5 and PF4 PUOV 1 ("the pull-up resistors
         // on pins PF7(TDI), PF5(TMS), and PF4(TCK) will be activated even if a Reset occurs") and PF6 PUOV 0
-        var oscillator = (byte)(!As2(read) ? 0 : Exclk(read) ? 0x10 : 0x18);
-        return [new(0x34, 0, oscillator, 0, NoPullUp: oscillator),
+        // With EXCLK, PG4 keeps its digital input (DIEOE = AS2, DIEOV = EXCLK) and loses its driver and pull-up, and PG3
+        // is a port pin (AS2 • EXCLK barred)
+        var as2 = As2(read);
+        var exclk = Exclk(read);
+        byte oscillator = !as2 ? (byte)0 : exclk ? (byte)0x10 : (byte)0x18;
+        return [new(0x34, 0, (byte)(as2 && !exclk ? 0x18 : 0), 0, NoPullUp: oscillator, Undriven: (byte)(as2 && exclk ? 0x10 : 0)),
             new(0x31, 0, (byte)(jtag ? 0xf0 : 0), 0, PullUp: (byte)(jtag ? 0xb0 : 0), NoPullUp: (byte)(jtag ? 0x40 : 0))];
     }
 
@@ -222,7 +230,7 @@ public class SelfProgrammingPeripheral
     // The RESET pin's pull-up is forced whenever the pin is RESET. The tables put it under PUOE = RSTDISBL • DWEN (and
     // "+ DEBUGWIRE_ENABLE" on the ATtiny24/44/84), which describes the port's pull-up under debugWIRE; the reset circuit
     // has its own, drawn always in the Reset Logic figure and stated in the text above. Not an error in the table.
-    private static FusePinSet[] AttinyFusePins(int fuses, byte xtal1, byte xtal2, byte reset, byte clockOut, bool clockPinsNoPullUp)
+    private static FusePinSet[] AttinyFusePins(int fuses, byte xtal1, byte xtal2, byte reset, byte clockOut, bool clockPinsInTable)
     {
         var cksel = fuses & 0x0f;
         var crystal = cksel >= 8 || cksel == 6;
@@ -230,8 +238,15 @@ public class SelfProgrammingPeripheral
         var resetPin = Unprogrammed(fuses, 15) ? reset : 0;
         // ATtiny85: "Crystal oscillators (XTAL1, XTAL2) can not be used for clock output on CLKO"
         var output = Unprogrammed(fuses, 6) || (clockPins & clockOut) != 0 ? 0 : clockOut;
-        return [new(0x38, 0, (byte)(clockPins | resetPin), (byte)output, PullUp: (byte)resetPin,
-            NoPullUp: (byte)(clockPinsNoPullUp ? clockPins : 0))];
+        // ATtiny25/45/85 Table 10-4: no override for XTAL1 and XTAL2 at all; the text takes their driver ("can not be used
+        // as an I/O pin"), and their digital input and pull-up follow the rest of the row
+        if (!clockPinsInTable)
+            return [new(0x38, 0, (byte)resetPin, (byte)output, PullUp: (byte)resetPin, Undriven: (byte)clockPins)];
+        // ATtiny24/44/84 Table 10-9: EXT_OSC takes driver, pull-up and input (DIEOV "EXT_OSC • PCINT9 • PCIE1", EXT_OSC
+        // barred); EXT_CLOCK on XTAL1 takes driver and pull-up and keeps the input (DIEOV "EXT_CLOCK • PWR_DOWN", PWR_DOWN
+        // barred: on but in power-down)
+        return [new(0x38, 0, (byte)((crystal ? clockPins : 0) | resetPin), (byte)output, PullUp: (byte)resetPin,
+            NoPullUp: (byte)clockPins, Undriven: (byte)(crystal ? 0 : clockPins))];
     }
 
     /// <summary>ATtiny25/45/85: RESET on PB5, XTAL1/CLKI on PB3, XTAL2 on PB4, CLKO on PB4.</summary>
@@ -852,7 +867,7 @@ public class SelfProgrammingPeripheral
             mmio.SetTakenBits((ushort)(set.Port - 1), set.ReadZero);
             mmio.SetTakenBits(set.Port, set.ReadZero);
             if (_cpu.GpioByPort.TryGetValue(set.Port, out var port))
-                port.TakePins(set.Disconnected, set.ClockOut, set.PullUp, set.NoPullUp);
+                port.TakePins(set.Disconnected, set.ClockOut, set.PullUp, set.NoPullUp, set.Undriven);
         }
     }
 
@@ -862,7 +877,8 @@ public class SelfProgrammingPeripheral
         {
             if (sets[i].Port != set.Port) continue;
             sets[i] = new(set.Port, (byte)(sets[i].ReadZero | set.ReadZero), (byte)(sets[i].Disconnected | set.Disconnected),
-                (byte)(sets[i].ClockOut | set.ClockOut), (byte)(sets[i].PullUp | set.PullUp), (byte)(sets[i].NoPullUp | set.NoPullUp));
+                (byte)(sets[i].ClockOut | set.ClockOut), (byte)(sets[i].PullUp | set.PullUp), (byte)(sets[i].NoPullUp | set.NoPullUp),
+                (byte)(sets[i].Undriven | set.Undriven));
             return;
         }
         sets[count++] = set;
@@ -1276,4 +1292,6 @@ public class SelfProgrammingConfig
 /// <param name="Port">Data address of PORTx.</param>
 /// <param name="PullUp">Pins whose pull-up the override turns on whatever PORTx and PUD say (PUOE 1, PUOV 1): the RESET pins.</param>
 /// <param name="NoPullUp">Pins whose pull-up the override turns off (PUOE 1, PUOV 0).</param>
-public readonly record struct FusePinSet(ushort Port, byte ReadZero, byte Disconnected, byte ClockOut, byte PullUp = 0, byte NoPullUp = 0);
+/// <param name="Undriven">Pins whose driver is taken (DDOE 1, DDOV 0) while their digital input stays on: an external clock input.</param>
+public readonly record struct FusePinSet(ushort Port, byte ReadZero, byte Disconnected, byte ClockOut, byte PullUp = 0, byte NoPullUp = 0,
+    byte Undriven = 0);

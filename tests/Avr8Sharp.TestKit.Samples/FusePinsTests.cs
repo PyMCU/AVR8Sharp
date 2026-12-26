@@ -76,8 +76,9 @@ public class FusePinsTests
 
     [TestCase(0xE2, 0xDF, 0x1F, TestName = "ATtiny85 default fuses: PB5 is RESET")]
     [TestCase(0xE2, 0x5F, 0x3F, TestName = "ATtiny85 with RSTDISBL programmed: every pin")]
-    [TestCase(0xE0, 0xDF, 0x17, TestName = "ATtiny85 external clock: PB3 is CLKI")]
-    [TestCase(0xFF, 0xDF, 0x07, TestName = "ATtiny85 crystal: PB3 and PB4 are XTAL1 and XTAL2")]
+    // Table 10-4 has no override for XTAL1, CLKI or XTAL2: the text takes the driver, the input and the pull-up (PORTBn) stay
+    [TestCase(0xE0, 0xDF, 0x1F, TestName = "ATtiny85 external clock: PB3 is CLKI")]
+    [TestCase(0xFF, 0xDF, 0x1F, TestName = "ATtiny85 crystal: PB3 and PB4 are XTAL1 and XTAL2")]
     [TestCase(0xE1, 0xDF, 0x1F, TestName = "ATtiny85 PLL clock, from the RC oscillator: PB3 and PB4 are I/O pins")]
     public void Attiny85_TakenPinsAreNotDrivenAndReadZero(int lowFuse, int highFuse, int pin)
     {
@@ -146,7 +147,7 @@ public class FusePinsTests
         Assert.That(tiny.PortB.GetPinState(4), Is.EqualTo(PinState.Low), "PB4 is CLKO");
         var crystal = new ATtiny85Simulation();
         crystal.SelfProgramming.LowFuse = 0xBF;
-        Assert.That(WriteAndRead(crystal, TinyPinB), Is.EqualTo((0x3F, 0x3F, 0x07)));
+        Assert.That(WriteAndRead(crystal, TinyPinB), Is.EqualTo((0x3F, 0x3F, 0x1F)));
         Assert.That(crystal.PortB.GetPinState(4), Is.Not.EqualTo(PinState.Low).And.Not.EqualTo(PinState.High), "PB4 is XTAL2");
     }
 

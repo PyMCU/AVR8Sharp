@@ -274,6 +274,9 @@ public class GpioPort
 	// Pins the fuses take from the port without clearing DDRxn and PORTxn (an ATtiny's RESET and clock pins):
 	// not driven, and PINxn reads 0. And the pin of the clock output, an output the port does not drive.
 	private byte _disconnected;
+	// Pins the fuses or a register take the driver of while their digital input stays on (an external clock input)
+	private byte _undriven;
+	private byte _takenNoPullUp;
 	private byte _clockOut;
 	// Pull-up overrides of the pins the fuses take (PUOE): kept where the override is off, forced on where PUOV is 1
 	private byte _pullUpKeep = 0xff;
@@ -325,7 +328,7 @@ public class GpioPort
 		_usiOpenDrain = (byte)((_usiOpenDrain & ~pins) | (openDrain & pins));
 		_openDrain = (byte)(_openCollector | _usiOpenDrain);
 		_usiNoPullUp = (byte)((_usiNoPullUp & ~pins) | (noPullUp & pins));
-		_pullUpMask = ~(_usiNoPullUp | _adcNoPullUp) & 0xff;
+		_pullUpMask = ~(_usiNoPullUp | _adcNoPullUp | _takenNoPullUp) & 0xff;
 		CombineOverrides ();
 		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
 		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
@@ -502,20 +505,25 @@ public class GpioPort
 	/// are not driven and read 0 in PINx; <paramref name="clockOut"/> is the clock output, an output whose level the
 	/// port does not set (see <see cref="SelfProgrammingPeripheral"/>).
 	/// </summary>
-	internal void TakePins (byte disconnected, byte clockOut, byte pullUp = 0, byte noPullUp = 0)
+	internal void TakePins (byte disconnected, byte clockOut, byte pullUp = 0, byte noPullUp = 0, byte undriven = 0)
 	{
-		var changed = (byte)(_disconnected | _clockOut | disconnected | clockOut);
+		// Undriven pins lose their driver (DDOE 1, DDOV 0) and keep their digital input
+		var changed = (byte)(_disconnected | _clockOut | _undriven | disconnected | clockOut | undriven);
+		_undriven = undriven;
 		// What a listener sees before, under the old pull-up overrides
 		var value = _lastValue;
 		var ddr = _lastDdr;
 		var before = WithPullUpOverrides (value, ddr);
 		_pullUpKeep = (byte)~(pullUp | noPullUp);
 		_pullUpForce = pullUp;
+		// PINx of a taken pin whose input stays on reads no pull-up where the override turns it off
+		_takenNoPullUp = noPullUp;
+		_pullUpMask = ~(_usiNoPullUp | _adcNoPullUp | _takenNoPullUp) & 0xff;
 		_disconnected = disconnected;
 		_clockOut = clockOut;
 		_altValue &= (byte)~clockOut;
 		_pinMask = (byte)(_cpu.Mmio.ImplementedBits (_portConfig.PIN) & ~disconnected);
-		OverridePins (changed, (byte)(disconnected | clockOut), clockOut, clockOut);
+		OverridePins (changed, (byte)(disconnected | undriven | clockOut), clockOut, clockOut);
 		// DriveOutputs told the listeners if the outputs or the direction changed; a pull-up override alone it does not see
 		if (OnGpioChange == null || _lastValue != value || _lastDdr != ddr) return;
 		var after = WithPullUpOverrides (value, ddr);
@@ -537,7 +545,7 @@ public class GpioPort
 		_modulatorOc = _modulatorEnabled = 0;
 		_altDdrMask = _altDdrValue = _altValueMask = _altValue = 0;
 		// The fuses keep their pins through a reset: "It will also be output during reset"
-		_altDdrMask = (byte)(_disconnected | _clockOut);
+		_altDdrMask = (byte)(_disconnected | _undriven | _clockOut);
 		_altDdrValue = _altValueMask = _clockOut;
 		CombineOverrides ();
 		foreach (var external in _externalInts) {
@@ -831,7 +839,7 @@ public class GpioPort
 
 	private void CombineNoPullUp ()
 	{
-		_pullUpMask = ~(_usiNoPullUp | _adcNoPullUp) & 0xff;
+		_pullUpMask = ~(_usiNoPullUp | _adcNoPullUp | _takenNoPullUp) & 0xff;
 		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
 	}
 

@@ -313,10 +313,10 @@ public class Audit3M2560C_PortOverrideTests
         Check('G', 4, "0x33=10 0x34=10 0xB6=00", -1, "High", 1);
     }
 
-    [Test(Description = "Table 13-22 PG4 with AS2 and EXCLK: DIEOV = EXCLK enables the digital input; 13.3.7 says PG4 is disconnected from the port. The emulator reads PING4 as 0 (a choice)")]
-    public void PortG4_As2Exclk_ReadsZero()
+    [Test(Description = "Table 13-22 PG4 with AS2 and EXCLK: PUOE = DDOE = AS2 with PUOV = DDOV = 0, DIEOE = AS2 with DIEOV = EXCLK: the driver and the pull-up are off and the digital input reads the pin (13.3.7's \"disconnected from the port\" words the crystal case)")]
+    public void PortG4_As2Exclk_ReadsThePin()
     {
-        Check('G', 4, "0x33=00 0x34=10 0xB6=40 0xB6=60", 1, "Input", 0);
+        Check('G', 4, "0x33=00 0x34=10 0xB6=40 0xB6=60", 1, "Input", 1);
     }
 
     [Test(Description = "Table 13-23 PG3 (TOSC2): PUOE = DDOE = DIEOE = AS2 • !EXCLK, PUOV = DDOV = DIEOV = 0, PVOE 0")]

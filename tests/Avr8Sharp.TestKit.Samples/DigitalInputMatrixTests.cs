@@ -21,7 +21,13 @@ public class DigitalInputMatrixTests
     private sealed record Pin(
         string Name, Func<AvrTestSimulation> Board, Func<AvrTestSimulation, GpioPort> Port, byte Index, ushort PinRegister,
         ushort Pcmsk, byte PcmskBit, ushort Pcicr, byte PcieBit, ushort Pcifr, byte PcifBit,
-        ushort Eimsk, byte EimskBit, ushort Usicr, ushort Didr, byte DidrBit);
+        ushort Eimsk, byte EimskBit, ushort Usicr, ushort Didr, byte DidrBit)
+    {
+        /// <summary>Fuses or registers that give the pin to the chip, set on the fresh board.</summary>
+        public Action<AvrTestSimulation>? Fuses { get; init; }
+        /// <summary>The pin's row turns its digital input off whatever the other terms say (DIEOE 1, DIEOV 0).</summary>
+        public bool InputOff { get; init; }
+    }
 
     private sealed record Mode(string Name, ushort Register, byte Value, bool Clamps);
 
@@ -48,8 +54,8 @@ public class DigitalInputMatrixTests
     // The reference: whether the row's terms keep the input (DIEOV), and whether DIDR asks to disable it
     private static bool Kept(int c) => (c & 0b00011) == 0b00011 || (c & 0b00100) != 0 || (c & 0b01000) != 0;
     private static bool Disabled(int c) => (c & 0b10000) != 0;
-    private static bool OnAwake(int c) => !Disabled(c) || Kept(c);
-    private static bool OnAsleep(int c, Mode mode) => mode.Clamps ? Kept(c) : OnAwake(c);
+    private static bool OnAwake(Pin pin, int c) => !pin.InputOff && (!Disabled(c) || Kept(c));
+    private static bool OnAsleep(Pin pin, int c, Mode mode) => !pin.InputOff && (mode.Clamps ? Kept(c) : OnAwake(pin, c));
 
     // Flash: word 0 SLEEP, word 1 RJMP to itself
     private static readonly ushort[] Program = [0x9588, 0xCFFF];
@@ -57,6 +63,7 @@ public class DigitalInputMatrixTests
     private static AvrTestSimulation Set(Pin pin, int c, bool level)
     {
         var sim = pin.Board();
+        pin.Fuses?.Invoke(sim);
         sim.Cpu.LoadProgram(Program);
         sim.Cpu.Pc = 1;
         pin.Port(sim).SetPinValue(pin.Index, level);
@@ -90,7 +97,7 @@ public class DigitalInputMatrixTests
             // Awake: PINx reads a high pin through the enabled input only
             var awake = Set(pin, c, true);
             var reads = (awake.Data[pin.PinRegister] & (1 << pin.Index)) != 0;
-            if (reads != OnAwake(c)) failures.Add($"{pin.Name} awake, {Describe(c)}: PINx {(reads ? 1 : 0)}");
+            if (reads != OnAwake(pin, c)) failures.Add($"{pin.Name} awake, {Describe(c)}: PINx {(reads ? 1 : 0)}");
             if (pin.Pcmsk == 0) continue;
 
             foreach (var mode in modes)
@@ -104,7 +111,7 @@ public class DigitalInputMatrixTests
                 pin.Port(pulse).SetPinValue(pin.Index, false);
                 pulse.RunCycles(10);
                 var flag = (pulse.Data[pin.Pcifr] & pin.PcifBit) != 0;
-                var expected = (c & 1) != 0 && OnAsleep(c, mode);
+                var expected = (c & 1) != 0 && OnAsleep(pin, c, mode);
                 if (flag != expected) failures.Add($"{pin.Name} {mode.Name}, pulse, {Describe(c)}: PCIF {(flag ? 1 : 0)}");
 
                 // A pin high throughout: the clamp, where there is one, falls on it and rises under it again
@@ -113,7 +120,7 @@ public class DigitalInputMatrixTests
                 high.Cpu.Pc = 1;
                 high.RunCycles(10);
                 var released = (high.Data[pin.Pcifr] & pin.PcifBit) != 0;
-                var change = (c & 1) != 0 && OnAwake(c) && !OnAsleep(c, mode);
+                var change = (c & 1) != 0 && OnAwake(pin, c) && !OnAsleep(pin, c, mode);
                 if (released != change) failures.Add($"{pin.Name} {mode.Name}, held high, {Describe(c)}: PCIF {(released ? 1 : 0)}");
             }
         }
@@ -197,6 +204,44 @@ public class DigitalInputMatrixTests
             new("PB2", tiny, b, 2, 0x36, 0x35, 0x04, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0x34, 0x04),
         ];
         var failures = pins.SelectMany(p => Walk(p, Tiny85Modes)).ToList();
+        Assert.That(failures, Is.Empty, string.Join("\n", failures));
+    }
+
+    // The pins the fuses and ASSR take. ATmega328P Table 14-4: PB6 with a crystal ("INTRC" barred: DIEOE 1, DIEOV
+    // "INTRC • AS2" = 0) and with AS2 on the RC oscillator, PB7 with AS2 and EXCLK (DIEOV "(INTRC + EXTCK) • AS2", AS2
+    // barred); Table 14-7 and 14.3.2: PC6 as RESET ("PINC6 will all read 0"). ATtiny84 Table 10-9: PB1 with a crystal
+    // (DIEOV "EXT_OSC • PCINT9 • PCIE1", EXT_OSC barred); Table 10-8: PB3 as RESET (DIEOV "DEBUGWIRE_ENABLE + (RSTDISBL •
+    // PCINT11 • PCIE1)"). ATtiny85 Table 10-4: PB3 and PB4 with a crystal have no override, so their input follows the
+    // other terms; PB5 as RESET ("digital input ... deactivated").
+    [Test(Description = "The taken pins: their rows' input enables against every combination of the other terms")]
+    public void TakenPins()
+    {
+        Func<AvrTestSimulation> uno = () => new ArduinoUnoSimulation();
+        Func<AvrTestSimulation> t84 = () => ATtinyX4Simulation.ATtiny84();
+        Func<AvrTestSimulation> t85 = () => new ATtiny85Simulation();
+        Func<AvrTestSimulation, GpioPort> unoB = s => ((ArduinoUnoSimulation)s).PortB;
+        Func<AvrTestSimulation, GpioPort> unoC = s => ((ArduinoUnoSimulation)s).PortC;
+        Func<AvrTestSimulation, GpioPort> b84 = s => ((ATtinyX4Simulation)s).PortB;
+        Func<AvrTestSimulation, GpioPort> b85 = s => ((ATtiny85Simulation)s).PortB;
+        Action<AvrTestSimulation> rc = s => ((ArduinoUnoSimulation)s).SelfProgramming.LowFuse = 0xE2;
+        (Pin Pin, Mode[] Modes)[] pins =
+        [
+            (new("Uno PB6, crystal", uno, unoB, 6, 0x23, 0x6B, 0x40, 0x68, 0x01, 0x3B, 0x01, 0, 0, 0, 0, 0) { InputOff = true }, MegaModes),
+            (new("Uno PB6, AS2", uno, unoB, 6, 0x23, 0x6B, 0x40, 0x68, 0x01, 0x3B, 0x01, 0, 0, 0, 0, 0)
+                { Fuses = s => { rc(s); s.Cpu.WriteData(0xB6, 0x20); }, InputOff = true }, MegaModes),
+            (new("Uno PB7, AS2 and EXCLK", uno, unoB, 7, 0x23, 0x6B, 0x80, 0x68, 0x01, 0x3B, 0x01, 0, 0, 0, 0, 0)
+                { Fuses = s => { rc(s); s.Cpu.WriteData(0xB6, 0x40); s.Cpu.WriteData(0xB6, 0x60); }, InputOff = true }, MegaModes),
+            (new("Uno PC6, RESET", uno, unoC, 6, 0x26, 0x6C, 0x40, 0x68, 0x02, 0x3B, 0x02, 0, 0, 0, 0, 0) { InputOff = true }, MegaModes),
+            (new("ATtiny84 PB1, crystal", t84, b84, 1, 0x36, 0x40, 0x02, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0, 0)
+                { Fuses = s => ((ATtinyX4Simulation)s).SelfProgramming.LowFuse = 0xFF, InputOff = true }, Tiny84Modes),
+            (new("ATtiny84 PB3, RESET", t84, b84, 3, 0x36, 0x40, 0x08, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0, 0) { InputOff = true }, Tiny84Modes),
+            (new("ATtiny85 PB3, crystal", t85, b85, 3, 0x36, 0x35, 0x08, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0x34, 0x08)
+                { Fuses = s => ((ATtiny85Simulation)s).SelfProgramming.LowFuse = 0xFF }, Tiny85Modes),
+            (new("ATtiny85 PB4, crystal", t85, b85, 4, 0x36, 0x35, 0x10, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0x34, 0x10)
+                { Fuses = s => ((ATtiny85Simulation)s).SelfProgramming.LowFuse = 0xFF }, Tiny85Modes),
+            (new("ATtiny85 PB5, RESET", t85, b85, 5, 0x36, 0x35, 0x20, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0x34, 0x20) { InputOff = true }, Tiny85Modes),
+        ];
+        var failures = pins.SelectMany(p => Walk(p.Pin, p.Modes)).ToList();
         Assert.That(failures, Is.Empty, string.Join("\n", failures));
     }
 }

@@ -42,7 +42,9 @@ public class TimerOscillatorPinsTests
         uno.PortB.SetPinValue(6, true);
         uno.RunCycles(4);
         Assert.That(uno.Data[0x23] & 0x40, Is.Zero, "a level on TOSC1 is not seen");
-        Assert.That(Run(uno, 0x60, 0x03), Is.EqualTo((0xBF, 0xBF, 0xBF)), "AS2 and EXCLK");
+        // Table 14-4 overrides PB7 with AS2 alone (DIEOV "(INTRC + EXTCK) • AS2", AS2 barred): with EXCLK it is no clock pin
+        // and keeps its registers, but its driver, pull-up and input are off
+        Assert.That(Run(uno, 0x60, 0x03), Is.EqualTo((0xBF, 0xBF, 0x3F)), "AS2 and EXCLK");
         Assert.That(Run(uno, 0x00, 0x03), Is.EqualTo((0xFF, 0xFF, 0xFF)), "AS2 cleared");
     }
 
@@ -64,7 +66,9 @@ public class TimerOscillatorPinsTests
         mega.PortG.SetPinValue(4, true);
         mega.RunCycles(4);
         Assert.That(mega.Data[0x32] & 0x10, Is.Zero, "a level on TOSC1 is not seen");
-        Assert.That(Run(mega, 0x60, 0x12), Is.EqualTo((0x3F, 0x3F, 0x2F)), "AS2 and EXCLK");
+        // Table 13-22: with EXCLK, DIEOV = EXCLK keeps PG4's input on: it reads the level the host holds on it (the external
+        // clock), and PG3 is a port pin again
+        Assert.That(Run(mega, 0x60, 0x12), Is.EqualTo((0x3F, 0x3F, 0x3F)), "AS2 and EXCLK");
         Assert.That(Run(mega, 0x00, 0x12), Is.EqualTo((0x3F, 0x3F, 0x3F)), "AS2 cleared");
     }
 }
