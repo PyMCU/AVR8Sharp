@@ -176,7 +176,9 @@ public class WatchdogPeripheral
             // WDTCSR was zeroed by Cpu.Reset; a clock reset handler may have rescheduled the check already
             _cpu.CancelClockEvent(_checkWatchdogEvent);
             _wdieFollowsWdif = false;
-            _cpu.Mmio.Data[config.MCUSR] |= (byte)(_watchdogReset ? MCUSR_WDRF : _brownOutReset ? MCUSR_BORF : MCUSR_EXTRF);
+            // At the release of a held reset the cause is already in MCUSR
+            if (!_cpu.ReleasingReset)
+                _cpu.Mmio.Data[config.MCUSR] |= (byte)(_watchdogReset ? MCUSR_WDRF : _brownOutReset ? MCUSR_BORF : MCUSR_EXTRF);
             // The bootloader ran before the sketch: it cleared MCUSR, which lets it turn the watchdog off
             if (BootloaderClearsReset) _cpu.Mmio.Data[config.MCUSR] = 0;
             // WDE is always set while WDRF is set (datasheet, WDTCSR), with the prescaler at its reset value

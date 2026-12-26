@@ -155,6 +155,12 @@ public class ClockPeripheral
         }
     }
 
+    /// <summary>
+    /// The CPU clock right after a reset: CLKPR back at its reset value (division factor 8 with CKDIV8 programmed,
+    /// else 1) and OSCCAL back at the calibration byte.
+    /// </summary>
+    public uint ResetFrequency => FrequencyOf(_baseFreqHz, Prescalers[_ckdiv8 ? Ckdiv8Index : 0], 1);
+
     public int Prescaler
     {
         get { return _prescalerValue; }

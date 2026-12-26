@@ -314,16 +314,19 @@ public class ATtinyX4FirmwareTests
     [TestCase("ATtiny24")]
     [TestCase("ATtiny44")]
     [TestCase("ATtiny84")]
-    public void Watchdog_ResetsTheChipEvery16Ms(string chip)
+    // A 16 ms time-out, then the reset holds the chip: the default fuses select the calibrated oscillator with SUT = 10,
+    // "6 CK" and "14CK + 64 ms" (Start-up Times for the Internal Calibrated RC Oscillator), 8K watchdog oscillator cycles
+    public void Watchdog_ResetsTheChipEvery80Ms(string chip)
     {
         var tiny = Create(chip);
         tiny.WithHex(Wdt[chip]);
         var boot = new PinEdges(tiny, tiny.PortA, 0);
 
-        tiny.RunMilliseconds(100);
+        // Boots at 0, 80, ..., 400 ms; at 410 ms the last one is running, before its time-out at 416 ms
+        tiny.RunMilliseconds(410);
 
-        Assert.That(boot.Rises, Has.Count.EqualTo(7));
-        Assert.That(boot.Periods().Select(c => c / 8_000.0), Has.All.InRange(16.0, 16.1), "ms between boots");
+        Assert.That(boot.Rises, Has.Count.EqualTo(6));
+        Assert.That(boot.Periods().Select(c => c / 8_000.0), Has.All.InRange(80.0, 80.1), "ms between boots");
         Assert.That(tiny.PortA.GetPinState(1), Is.EqualTo(PinState.High), "WDRF seen after a watchdog reset");
     }
 

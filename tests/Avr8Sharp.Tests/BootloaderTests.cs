@@ -152,9 +152,10 @@ public class Bootloader
 		Assert.That (cpu.ProgBytes[..sketch.Length].ToArray (), Is.EqualTo (sketch), "flash holds the sketch");
 		Assert.That (cpu.ProgBytes[0x7e00..0x7ff2].ToArray (), Is.EqualTo (image[0x7e00..0x7ff2]), "Optiboot is intact");
 
-		// The 16 ms watchdog resets the chip; without EXTRF Optiboot jumps to the sketch at 0
-		_runner.Run (16_000_000 / 1000 * 20);
-		Assert.That (resets, Is.EqualTo (1), "one watchdog reset");
+		// The 16 ms watchdog resets the chip; without EXTRF Optiboot jumps to the sketch at 0. Low fuse 0xFF holds the
+		// reset for "16K CK" and "14CK + 65ms" (Table 9-4): 1,040,398 cycles, after which the reset sequence runs again
+		_runner.Run (16_000_000 / 1000 * 20 + 1_040_398);
+		Assert.That (resets, Is.EqualTo (2), "one watchdog reset, and its release");
 		var toggles = 0;
 		portB.AddListener ((value, oldValue) => { if (((value ^ oldValue) & 0x20) != 0) toggles++; });
 		_runner.Run (16_000_000 / 1000 * 10);

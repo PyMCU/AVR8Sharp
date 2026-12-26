@@ -160,11 +160,22 @@ public class AvrTestSimulation
     /// <summary>
     /// Resets the CPU as the RESET pin would: PC=0, SP=RAMEND, SREG=0, pending interrupts cleared.
     /// Does not clear the loaded program. With a watchdog mounted, MCUSR keeps its flags and EXTRF is set.
+    /// On a preset the reset then holds the chip for the time-out its clock fuses select (14 CK + 65 ms and
+    /// the 16K CK of the crystal on an Arduino Uno or Mega, 14 CK + 64 ms on the ATtinies' internal oscillator):
+    /// that time passes before this returns, so the cycle counter and the clock show it, and a run that follows
+    /// starts at the first instruction. A watchdog reset during a run is held inside the run; a run that ends
+    /// in the hold leaves the rest of it to the next run.
     /// Returns <c>this</c> for chaining.
     /// </summary>
     public AvrTestSimulation Reset()
     {
         Runner.Cpu.Reset();
+        if (Runner.Cpu.InReset)
+        {
+            // No limit: the setter passes the whole hold
+            Runner.Cpu.SleepLimit = NoSleepLimit;
+            Runner.Cpu.SleepLimit = 0;
+        }
         return this;
     }
 

@@ -146,8 +146,48 @@ public unsafe partial class Cpu
 		get => _sleepLimit;
 		set {
 			_sleepLimit = value;
-			if (_sleeping || _haltedUntil != 0) LeaveStopIfMoved ();
+			if (_resetHoldUntil != 0) PassResetHold ();
+			else if (_sleeping || _haltedUntil != 0) LeaveStopIfMoved ();
 		}
+	}
+
+	/// <summary>
+	/// CPU cycles a reset holds the chip after it is released, before the first instruction: "the device issues an
+	/// internal reset with a time-out delay (tTOUT) after the device reset is released by all other reset sources",
+	/// and "The start-up sequence for the clock includes both the time-out delay and the start-up time when the device
+	/// starts up from reset" (System Clock and Clock Options). <see cref="SelfProgrammingPeripheral"/> sets it from
+	/// the clock fuses. Default 0: a reset restarts the CPU at once. The power-on at construction has no hold.
+	/// </summary>
+	public int ResetDelayCycles { get; set; }
+
+	// The cycle at which the reset in progress is released, 0 when none is held
+	private ulong _resetHoldUntil;
+
+	/// <summary>
+	/// True while a reset holds the chip (see <see cref="ResetDelayCycles"/>): no instruction runs and no peripheral
+	/// counts. A loop that sets <see cref="SleepLimit"/> to the end of its slice passes the hold up to there and no
+	/// further, as it passes a sleep; with the limit at 0 or <see cref="ulong.MaxValue"/> the whole hold passes in
+	/// <see cref="Reset"/>, and <see cref="Cycles"/> jumps by it.
+	/// </summary>
+	public bool InReset => _resetHoldUntil != 0;
+
+	/// <summary>True while the reset sequence runs a second time, at the release of a held reset.</summary>
+	internal bool ReleasingReset { get; private set; }
+
+	// Passes the hold up to the limit of the run, and releases the reset at its end
+	internal void PassResetHold ()
+	{
+		var until = _sleepLimit is 0 or ulong.MaxValue ? _resetHoldUntil : Math.Min (_resetHoldUntil, _sleepLimit);
+		if (until > Cycles) Cycles = until;
+		if (Cycles < _resetHoldUntil) return;
+		_resetHoldUntil = 0;
+		// The state went to its reset values when the reset was asserted; the time bases (the prescalers, the watchdog,
+		// the clock events) start now, so the reset sequence runs again. The peripherals' handlers are idempotent,
+		// and the watchdog does not add the reset cause a second time.
+		_eventCycle = ulong.MaxValue;
+		ReleasingReset = true;
+		try { ResetState (); }
+		finally { ReleasingReset = false; }
 	}
 	/// <summary>The mode of the current sleep, or of the last one.</summary>
 	public SleepMode SleepMode { get; private set; }
@@ -440,8 +480,33 @@ public unsafe partial class Cpu
 	/// <see cref="OnPeripheralReset"/> resets its internal state and writes its non-zero
 	/// reset values. SRAM and the general registers r0-r31 are kept, as on silicon. The
 	/// zeroing writes the data array directly, so no MMIO write hook runs.
+	/// With <see cref="ResetDelayCycles"/> set, the chip is then held in reset for that many cycles (see
+	/// <see cref="InReset"/>); a reset during the hold starts it again.
 	/// </summary>
 	public void Reset ()
+	{
+		ResetState ();
+		var delay = ResetDelayCycles;
+		if (delay <= 0) {
+			_resetHoldUntil = 0;
+			return;
+		}
+		_resetHoldUntil = Cycles + (ulong)delay;
+		// Nothing runs while the reset is held: what the reset handlers scheduled is scheduled again at the release
+		DropClockEvents ();
+		PassResetHold ();
+	}
+
+	private void DropClockEvents ()
+	{
+		_suspendedEvents.Clear ();
+		_clockHead = 0;
+		_clockEventCount = 0;
+		_nextEventCycle = ulong.MaxValue;
+		Array.Clear (_clockEvents, 0, _clockEvents.Length);
+	}
+
+	private void ResetState ()
 	{
 		var ioEnd = RamStart;
 		if (ioEnd > 0x20) {
@@ -464,10 +529,7 @@ public unsafe partial class Cpu
 		_wakeAt = 0;
 		_haltedUntil = 0;
 		ResetClocks ();
-		_clockHead = 0;
-		_clockEventCount = 0;
-		_nextEventCycle = ulong.MaxValue;
-		Array.Clear(_clockEvents, 0, _clockEvents.Length);
+		DropClockEvents ();
 		OnPeripheralReset?.Invoke();
 	}
 	

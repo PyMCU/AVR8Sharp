@@ -82,6 +82,72 @@ public class SelfProgrammingPeripheral
         };
     }
 
+    // The time-out delay tTOUT, in watchdog oscillator cycles ("Number of Watchdog Oscillator Cycles": 0, 512 and
+    // 8K (8,192), the 4.1 ms and 65 ms of the tables), of the rows "14CK", "14CK + 4.1ms" and "14CK + 65ms" by SUT1:0.
+    // SUT1:0 = 11 is "Reserved" in those tables: the longest delay stands for it.
+    private static readonly int[] TimeOutBySut = [0, 512, 8192, 8192];
+
+    // "Start-up Times for the Low Power Crystal Oscillator Clock Selection" (and the full swing one), by CKSEL0 and SUT1:0:
+    // 14CK + 4.1ms, + 65ms, 14CK, + 4.1ms, + 65ms, 14CK, + 4.1ms, + 65ms
+    private static readonly int[] CrystalTimeOut = [512, 8192, 0, 512, 8192, 0, 512, 8192];
+
+    // "If the RSTDISBL fuse is programmed, this start-up time will be increased to 14CK + 4.1ms to ensure programming
+    // mode can be entered": the 14CK row (SUT1:0 = 00) of the internal oscillators
+    private static int RcTimeOut(int sut, bool rstdisbl) => sut == 0 && rstdisbl ? 512 : TimeOutBySut[sut];
+
+    private static (int Ck, int Wdt) MegaResetTimeOut(byte low, bool rstdisbl, int lowFrequencyCrystalCk)
+    {
+        var sut = low >> 4 & 3;
+        return (low & 0x0f) switch
+        {
+            >= 6 => (CrystalStartUp(low) + 14, CrystalTimeOut[(low & 1) * 4 + sut]),
+            // "Low Frequency Crystal Oscillator": 1K CK (CKSEL 0100) or 32K CK (0101), then the additional delay
+            5 => (32768 + lowFrequencyCrystalCk, TimeOutBySut[sut]),
+            4 => (1024 + lowFrequencyCrystalCk, TimeOutBySut[sut]),
+            // The calibrated RC oscillator (0010) and the 128 kHz oscillator (0011) have the RSTDISBL note; the external clock does not
+            var cksel => (6 + 14, cksel is 2 or 3 ? RcTimeOut(sut, rstdisbl) : TimeOutBySut[sut]),
+        };
+    }
+
+    /// <summary>
+    /// The delay of a reset on the ATmega48/88/168/328, in clock source cycles and watchdog oscillator cycles: the start-up
+    /// time and the "Additional Delay from Reset" of Tables 9-4, 9-6, 9-9/9-10, 9-12, 9-14 and 9-16. The low frequency
+    /// crystal adds 4 CK there, not 14.
+    /// </summary>
+    public static (int Ck, int Wdt) Atmega328PResetTimeOut(byte lowFuse, bool rstdisbl) => MegaResetTimeOut(lowFuse, rstdisbl, 4);
+
+    /// <summary>The same for the ATmega640/1280/2560 (Tables 10-4 to 10-14), whose low frequency crystal adds 14 CK and which has no RSTDISBL.</summary>
+    public static (int Ck, int Wdt) Atmega2560ResetTimeOut(byte lowFuse, bool rstdisbl) => MegaResetTimeOut(lowFuse, false, 14);
+
+    /// <summary>
+    /// The same for the ATtiny25/45/85 (Tables 6-3 to 6-13) and ATtiny24/44/84 (Tables 6-3 to 6-10): the PLL clock (0001)
+    /// "14CK + 1K (1024) CK + 4 ms" or with 16K CK and 64 ms from power-down, and 4 ms more from reset; the calibrated
+    /// oscillator in ATtiny15 mode (0011) 64 ms, 64 ms, 4 ms or 14CK by SUT; the low frequency crystal (0110) 1K, 1K or
+    /// 32K CK with 4 ms, 64 ms, 64 ms and no 14CK.
+    /// </summary>
+    public static (int Ck, int Wdt) AttinyResetTimeOut(byte lowFuse, bool rstdisbl)
+    {
+        var sut = lowFuse >> 4 & 3;
+        return (lowFuse & 0x0f) switch
+        {
+            >= 8 => (CrystalStartUp(lowFuse) + 14, CrystalTimeOut[(lowFuse & 1) * 4 + sut]),
+            6 => (sut == 2 ? 32768 : 1024, sut == 0 ? 512 : 8192),
+            1 => (14 + ((sut & 1) != 0 ? 16384 : 1024), ((sut & 2) != 0 ? 8192 : 512) + 512),
+            3 => ((sut == 3 ? 1 : 6) + 14, sut switch { 0 or 1 => 8192, 2 => 512, _ => rstdisbl ? 512 : 0 }),
+            var cksel => (6 + 14, cksel is 2 or 4 ? RcTimeOut(sut, rstdisbl) : TimeOutBySut[sut]),
+        };
+    }
+
+    /// <summary>
+    /// The same for the ATtiny13A (Tables 6-3, 6-5 and 6-6), CKSEL1:0 in low fuse bits 1:0 and SUT1:0 in bits 3:2: 6 CK, then
+    /// 14CK and the delay of SUT; the RSTDISBL note on the internal oscillators.
+    /// </summary>
+    public static (int Ck, int Wdt) Attiny13ResetTimeOut(byte lowFuse, bool rstdisbl)
+    {
+        var sut = lowFuse >> 2 & 3;
+        return (6 + 14, (lowFuse & 3) != 0 ? RcTimeOut(sut, rstdisbl) : TimeOutBySut[sut]);
+    }
+
     public static readonly SelfProgrammingConfig Atmega328PConfig = new SelfProgrammingConfig
     {
         SpmReadyInterrupt = 0x32,
@@ -96,6 +162,8 @@ public class SelfProgrammingPeripheral
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x95, 0xff, 0x0f],
         StartUpCycles = MegaStartUpCycles,
+        ResetTimeOut = Atmega328PResetTimeOut,
+        RstdisblBit = 8 + 7,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
@@ -119,6 +187,7 @@ public class SelfProgrammingPeripheral
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x98, 0xff, 0x01],
         StartUpCycles = MegaStartUpCycles,
+        ResetTimeOut = Atmega2560ResetTimeOut,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
@@ -142,6 +211,8 @@ public class SelfProgrammingPeripheral
         LockBits = 0xff,
         SignatureRow = [0x1e, 0x80, 0x93, 0x80, 0x0b],
         StartUpCycles = AttinyStartUpCycles,
+        ResetTimeOut = AttinyResetTimeOut,
+        RstdisblBit = 8 + 7,
         // The PLL clock (0001) multiplies the RC oscillator; 0011 is the same oscillator in ATtiny15 mode
         CalibratedOscillator = low => (low & 0x0f) is 1 or 2 or 3,
         Osccal = 0x51,
@@ -172,6 +243,8 @@ public class SelfProgrammingPeripheral
         SignatureRow = [0x1e, 0x58, 0x90, 0x58, 0x07],
         // An external clock and the three internal oscillators: "6 CK" from power-down for every one
         StartUpCycles = (_, _) => 6,
+        ResetTimeOut = Attiny13ResetTimeOut,
+        RstdisblBit = 8 + 0,
         // CKSEL1:0 = 01 and 10: the 4.8 MHz and 9.6 MHz calibrated oscillators
         CalibratedOscillator = low => (low & 0x03) is 1 or 2,
         Osccal = 0x51,
@@ -214,6 +287,8 @@ public class SelfProgrammingPeripheral
         // Address 0x03 is "Reserved for internal use" (Device Signature Imprint Table)
         SignatureRow = [0x1e, 0x80, signature1, 0xff, signature2],
         StartUpCycles = AttinyStartUpCycles,
+        ResetTimeOut = AttinyResetTimeOut,
+        RstdisblBit = 8 + 7,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x51,
     };
@@ -293,6 +368,7 @@ public class SelfProgrammingPeripheral
         {
             _frequencyHz = value;
             if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(_lowFuse, value);
+            UpdateResetDelay();
         }
     }
     private uint _frequencyHz;
@@ -560,6 +636,20 @@ public class SelfProgrammingPeripheral
         return pc >= BootStart ? !vectorsInBoot && (LockBits & 0x20) == 0 : vectorsInBoot && (LockBits & 0x08) == 0;
     }
 
+    // The watchdog oscillator the delay is timed from, at the frequency the watchdog model uses
+    const uint WatchdogOscillatorHz = 128_000;
+
+    // CPU cycles of the hold: the clock source cycles divided as CLKPR is after a reset, and tTOUT on the watchdog oscillator
+    private void UpdateResetDelay()
+    {
+        if (_config.ResetTimeOut == null) return;
+        var (ck, wdt) = _config.ResetTimeOut(_lowFuse, _config.RstdisblBit >= 0 && Programmed(_config.RstdisblBit));
+        var clock = _cpu._clock;
+        var divider = clock is { Ckdiv8: true } ? 8 : 1;
+        var hz = clock?.ResetFrequency ?? FrequencyHz;
+        _cpu.ResetDelayCycles = (ck + divider - 1) / divider + (int)((ulong)wdt * hz / WatchdogOscillatorHz);
+    }
+
     // Hands CKDIV8 and WDTON to the clock and the watchdog when their fuse bit differs from old
     private void ApplyFuses(int old)
     {
@@ -568,6 +658,7 @@ public class SelfProgrammingPeripheral
             _cpu._clock.Ckdiv8 = Programmed(_config.Ckdiv8Bit);
         if (_cpu._watchdog != null && (changed >> _config.WdtonBit & 1) != 0)
             _cpu._watchdog.AlwaysOn = Programmed(_config.WdtonBit);
+        UpdateResetDelay();
     }
 
     // What CKSEL and SUT in the low fuse decide beyond the frequency, which the board gives
@@ -575,6 +666,7 @@ public class SelfProgrammingPeripheral
     {
         // "The start-up time is defined by the SUT and CKSEL Fuses" (Sleep Modes, Power-down)
         if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(_lowFuse, FrequencyHz);
+        UpdateResetDelay();
         // OSCCAL moves the clock only where the calibrated RC oscillator is the clock source
         if (_config.CalibratedOscillator != null && _cpu._clock != null)
             _cpu._clock.InternalOscillator = _config.CalibratedOscillator(_lowFuse);
@@ -719,6 +811,8 @@ public class SelfProgrammingPeripheral
         _cpu._vectorBase = 0;
         if (BootReset) _cpu.Pc = BootStart;
         LoadCalibration();
+        // Read by Cpu.Reset once the handlers have run: the fuses and the clock as they are at this reset
+        UpdateResetDelay();
     }
 }
 
@@ -752,6 +846,14 @@ public class SelfProgrammingConfig
     /// set. Null leaves that value to the board.
     /// </summary>
     public Func<byte, uint, int>? StartUpCycles { get; set; }
+    /// <summary>
+    /// The delay of a reset that the low fuse selects, with RSTDISBL programmed or not: clock source cycles (the
+    /// start-up time and the 14 CK) and watchdog oscillator cycles (tTOUT). It sets <see cref="Cpu.ResetDelayCycles"/>.
+    /// Null leaves that value to the board.
+    /// </summary>
+    public Func<byte, bool, (int Ck, int Wdt)>? ResetTimeOut { get; set; }
+    /// <summary>Position of RSTDISBL in the fuse word, -1 on a part without it.</summary>
+    public int RstdisblBit { get; set; } = -1;
     /// <summary>
     /// Whether the low fuse selects the calibrated RC oscillator (or a clock derived from it) as the clock
     /// source, which is where OSCCAL moves the CPU clock. It sets <see cref="ClockPeripheral.InternalOscillator"/>
