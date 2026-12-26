@@ -61,6 +61,32 @@ public class ATtiny85PeripheralTests
         Assert.DoesNotThrow(() => tiny.RunToBreak());
     }
 
+    [Test(Description = "\"Writing the TSM bit to one activates the Timer/Counter Synchronization Mode. In this mode, the value that is written to the PSR0 bit is kept ... This ensures that the Timer/Counter0 is halted\"")]
+    public void Timer0_TsmWithPsr0_HoldsTheCounter_AndTimer1KeepsItsGtccrBits()
+    {
+        const int GTCCR = 0x4C, TCCR0B = 0x53, TCNT0 = 0x52;
+        const int TSM = 0x80, PWM1B = 0x40, COM1B1 = 0x20, PSR0 = 0x01;
+        var tiny = new ATtiny85Simulation();
+        tiny.WithAsm("loop: rjmp loop");
+        tiny.Cpu.WriteData(GTCCR, TSM | PSR0 | PWM1B | COM1B1);
+        tiny.Cpu.WriteData(TCCR0B, 0x02);   // clk/8
+
+        tiny.RunCycles(400);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Cpu.ReadData(TCNT0), Is.Zero, "halted while TSM keeps the prescaler in reset");
+            Assert.That(tiny.Cpu.ReadData(GTCCR), Is.EqualTo(TSM | PSR0 | PWM1B | COM1B1));
+        });
+
+        tiny.Cpu.WriteData(GTCCR, PWM1B | COM1B1);   // TSM cleared: PSR0 clears with it and the timer starts
+        tiny.RunCycles(400);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tiny.Cpu.ReadData(TCNT0), Is.EqualTo(50));
+            Assert.That(tiny.Cpu.ReadData(GTCCR), Is.EqualTo(PWM1B | COM1B1), "Timer/Counter1's bits are as written");
+        });
+    }
+
     [Test]
     public void Timer1_TccrWrite_DoesNotFreezePb1High()
     {

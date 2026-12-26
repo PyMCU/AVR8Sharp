@@ -55,6 +55,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     // ── ATtiny85 Timer 0 config ───────────────────────────────────────────────
     // 8-bit, registers at 0x48–0x53 area; one word per vector, so the vector number is the word address.
     // TIFR 0x58, TIMSK 0x59; OVF vector 5, COMPA 10, COMPB 11 (iotnx5.h:383, 412, 419)
+    // GTCCR 0x4C: TSM bit 7 and PSR0 bit 0 are this timer's, the rest Timer/Counter1's (iotnx5.h:261-269)
     private static readonly TimerConfig Tiny85Timer0Config = new(
         bits: 8,
         dividers: TimerPeripheral.Timer01Dividers,
@@ -71,7 +72,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         comparatorPortC: 0, comparatorPinC: 0,
         externalClockPort: Tiny85PortBConfig.PORT, externalClockPin: 2,
         tov: 2, ocfa: 16, ocfb: 8, ocfc: 0,
-        toie: 2, ociea: 16, ocieb: 8, ociec: 0);
+        toie: 2, ociea: 16, ocieb: 8, ociec: 0) { Gtccr = 0x4C, GtccrShared = true };
 
     // ── ATtiny85 Timer 1 ──────────────────────────────────────────────────────
     // TC1 is not the ATmega timer, so it has its own model (AttinyTimer1Peripheral): TCCR1 (I/O 0x30),
@@ -133,6 +134,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
     {
         WithFrequency(Frequency);
         Cpu.RamStart = 0x60;
+        Cpu.StackLowLimit = 0x60;   // SRAM starts at 0x60 on ATtiny parts
         Cpu.SleepConfig = SleepConfig.McucrTiny;
         Cpu.OscillatorStartUpCycles = 6;    // internal RC oscillator, default start-up fuses
 

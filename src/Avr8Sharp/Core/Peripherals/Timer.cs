@@ -921,6 +921,8 @@ public class TimerPeripheral
             else if (reset || timer._prescalerHeld) timer.ResetPrescaler(reset && tsm);
         }
 
+        // The register's other owner stores it, with the same rule for TSM and the prescaler reset bit
+        if (timers[0]._config.GtccrShared) return;
         // PSRASY and PSRSYNC clear at once unless TSM keeps them
         cpu.Mmio.Data[address] = (byte)(tsm ? value & (TSM | PSRASY | PSRSYNC) : keep);
     }
@@ -1962,6 +1964,12 @@ public class TimerConfig
     /// <summary>GTCCR address (TSM, PSRASY, PSRSYNC). Optional: 0 if not modelled.</summary>
     public ushort Gtccr { get; init; }
 
+    /// <summary>
+    /// Another peripheral keeps the value of GTCCR: on the ATtiny85 the register also holds PWM1B, COM1B, FOC1x
+    /// and PSR1 of Timer/Counter1, whose model stores it. This timer then only acts on TSM and PSR0.
+    /// </summary>
+    public bool GtccrShared { get; init; }
+
     /// <summary>The timer is clocked by the Timer/Counter2 prescaler, reset by PSRASY, instead of the synchronous one reset by PSRSYNC.</summary>
     public bool AsyncPrescaler { get; init; }
 
@@ -2128,7 +2136,7 @@ public class TimerConfig
             externalClockPin: externalClockPin ?? ExternalClockPin,
             icpPort: icpPort ?? IcpPort,
             icpPin: icpPin ?? IcpPin
-        ) { Gtccr = Gtccr, AsyncPrescaler = AsyncPrescaler, Assr = Assr };
+        ) { Gtccr = Gtccr, GtccrShared = GtccrShared, AsyncPrescaler = AsyncPrescaler, Assr = Assr };
     }
 }
 
