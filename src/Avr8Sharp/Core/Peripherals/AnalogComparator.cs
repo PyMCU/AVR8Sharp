@@ -167,7 +167,10 @@ public class AnalogComparatorPeripheral
         _output = output;
         // A change that is undone before it is synchronised never reaches ACO
         _cpu.CancelClockEvent(_syncEvent);
-        if (output != _aco) _syncEvent = _cpu.ScheduleClockEvent(_syncAction, SyncCycles, _clock);
+        // Two cycles from the change of the inputs: from the landing of the register write that chose them (the end of
+        // its cycle), from the clock event or the host's call that moved a voltage (Cpu.EventCycle)
+        if (output != _aco)
+            _syncEvent = _cpu.ScheduleClockEvent(_syncAction, (int)Math.Max(1, (long)(_cpu.EventCycle + SyncCycles) - (long)_cpu.Cycles), _clock);
     }
 
     // ACO has no reset value ("N/A"): it is the comparison of the inputs, without an event
