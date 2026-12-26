@@ -1183,10 +1183,17 @@ public class TwiPeripheral
     // A frame that a START or STOP may not interrupt: "Examples of such illegal positions are during the serial
     // transfer of an address byte, a data byte, or an acknowledge bit" (datasheet, Miscellaneous States). The
     // first SCL high of a byte is where a repeated START or a STOP belongs, so a receiver has shifted one bit.
-    private bool InsideFrame => _slaveRole != SlaveRole.None
-        && (_slavePins is SlavePins.AddressAck or SlavePins.ReceiveAck or SlavePins.TransmitAck
-            || (_slavePins == SlavePins.Receive && _slaveBits > 1)
-            || (_slavePins == SlavePins.Transmit && _slaveBits > 0));
+    // The address byte and its acknowledge count before anyone is addressed: the TWI follows them to recognise its
+    // address, unless TWEA is clear ("the device can be virtually disconnected from the 2-wire Serial Bus", TWCR) and
+    // it is not a master shifting in the address that beat its own.
+    private bool InsideFrame
+        => (_slavePins == SlavePins.Address && _slaveBits > 1
+               && (_wonByOther || (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEA) != 0))
+           || _slavePins == SlavePins.AddressAck
+           || (_slaveRole != SlaveRole.None
+               && (_slavePins is SlavePins.ReceiveAck or SlavePins.TransmitAck
+                   || (_slavePins == SlavePins.Receive && _slaveBits > 1)
+                   || (_slavePins == SlavePins.Transmit && _slaveBits > 0)));
 
     // The address match needs no clock: "the interface can still acknowledge its own slave address or the general
     // call address by using the 2-wire Serial Bus clock as a clock source. The part will then wake up from sleep
