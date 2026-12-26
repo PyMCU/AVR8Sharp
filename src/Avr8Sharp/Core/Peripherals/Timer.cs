@@ -496,6 +496,8 @@ public class TimerPeripheral
     private ushort _tcnt = 0;
     private ushort _tcntNext = 0;
     private byte _compA = 0;
+    // OCnx has its pin (COMnx not 0, but for the rows that disconnect it in words)
+    private bool _connA, _connB, _connC;
     private byte _compB = 0;
     private byte _compC = 0;
     private bool _tcntUpdated = false;
@@ -1055,6 +1057,7 @@ public class TimerPeripheral
         _compA = 0;
         _compB = 0;
         _compC = 0;
+        _connA = _connB = _connC = false;
         _tnRecent0 = _tnRecent1 = default;
 
         UpdateWgmConfig();
@@ -1374,41 +1377,56 @@ public class TimerPeripheral
         if (_config.Wgm13TogglesOcaInDualSlopeModes && _timerMode is TimerMode.PWMPhaseCorrect or TimerMode.PWMPhaseFrequencyCorrect &&
             (WGM & 8) != 0) flags |= OC_TOGGLE;
 
-        var prevCompA = _compA;
+        // COMnx picks the action of the waveform generator; whether OCnx has the pin is a separate matter. "If one or both
+        // of the COM0B1:0 bits are set, the OC0B output overrides the normal port functionality of the I/O pin it is
+        // connected to", and "The port override function is independent of the Waveform Generation mode" (8-bit timers,
+        // Compare Match Output Unit). A PWM row that reads "Reserved" gives the generator no action and says nothing of
+        // the pin: the pin shows the OCnx register, which keeps its level. A row that says "Normal port operation, OCnx
+        // disconnected" in words takes the pin away: the 8-bit timers' COM0A = 01 with WGM02 = 0 (but on the ATtiny85, whose
+        // table calls it "Reserved"), and the 16-bit timers' COMnx = 01 rows, which the chapter lists among the exceptions
+        // to that independence (ATtiny84 Table 12-4: "WGM13=0 ... OC1A/OC1B disconnected. WGM13=1: Toggle OC1A on Compare
+        // Match, OC1B reserved")
+        var connA = (TCCRA & 0xc0) != 0;
         _compA = (byte)((TCCRA >> 6) & 0x3);
         if (_compA == 1 && pwmMode && (flags & OC_TOGGLE) == 0)
         {
             _compA = 0;
+            connA = _config.Bits == 8 && _config.PwmCom01OnChannelAReserved;
         }
 
-        if (prevCompA != _compA)
+        if (connA != _connA)
         {
-            UpdateCompA(_compA != 0 ? PinOverrideMode.Enable : PinOverrideMode.None);
+            _connA = connA;
+            UpdateCompA(connA ? PinOverrideMode.Enable : PinOverrideMode.None);
         }
 
-        var prevCompB = _compB;
+        var connB = (TCCRA & 0x30) != 0;
         _compB = (byte)((TCCRA >> 4) & 0x3);
         if (_compB == 1 && pwmMode)
         {
-            _compB = 0; // Reserved, according to the datasheet
+            _compB = 0;
+            connB = _config.Bits == 8 || _config.Wgm13TogglesOcaInDualSlopeModes && (WGM & 8) != 0;
         }
 
-        if (prevCompB != _compB)
+        if (connB != _connB)
         {
-            UpdateCompB(_compB != 0 ? PinOverrideMode.Enable : PinOverrideMode.None);
+            _connB = connB;
+            UpdateCompB(connB ? PinOverrideMode.Enable : PinOverrideMode.None);
         }
 
         if (!_hasOcrC) return;
-        var prevCompC = _compC;
+        var connC = (TCCRA & 0x0c) != 0;
         _compC = (byte)((TCCRA >> 2) & 0x3);
         if (_compC == 1 && pwmMode)
         {
-            _compC = 0; // Reserved, according to the datasheet
+            _compC = 0;
+            connC = false;   // ATmega2560 Tables 17-4 and 17-5: "OC1B and OC1C disconnected (normal port operation)"
         }
 
-        if (prevCompC != _compC)
+        if (connC != _connC)
         {
-            UpdateCompC(_compC != 0 ? PinOverrideMode.Enable : PinOverrideMode.None);
+            _connC = connC;
+            UpdateCompC(connC ? PinOverrideMode.Enable : PinOverrideMode.None);
         }
         
         UpdateCachedTop();
@@ -2448,6 +2466,14 @@ public class TimerConfig
     /// </summary>
     public bool Wgm13TogglesOcaInDualSlopeModes { get; init; }
 
+    /// <summary>
+    /// COM0A1:0 = 01 with WGM02 = 0 in the PWM modes is "Reserved" (ATtiny85 Tables 11-3 and 11-4): no compare action, and
+    /// OC0A keeps the pin, as "If any of the COM0A[1:0] bits are set, the OC0A output overrides the normal port
+    /// functionality" (11.9.2). Clear, as on the ATmega328P, ATmega2560, ATtiny13A and ATtiny84, where the row reads "WGM02 =
+    /// 0: Normal Port Operation, OC0A Disconnected".
+    /// </summary>
+    public bool PwmCom01OnChannelAReserved { get; init; }
+
     /// <summary>The timer is clocked by the Timer/Counter2 prescaler, reset by PSRASY, instead of the synchronous one reset by PSRSYNC.</summary>
     public bool AsyncPrescaler { get; init; }
 
@@ -2626,7 +2652,8 @@ public class TimerConfig
         ) { Gtccr = Gtccr, GtccrShared = GtccrShared, AsyncPrescaler = AsyncPrescaler, Assr = Assr,
             ModulatorChannel = modulatorChannel ?? ModulatorChannel,
             SleepWithinTosc1CycleLosesInterrupt = sleepWithinTosc1CycleLosesInterrupt ?? SleepWithinTosc1CycleLosesInterrupt,
-            Wgm13TogglesOcaInDualSlopeModes = wgm13TogglesOcaInDualSlopeModes ?? Wgm13TogglesOcaInDualSlopeModes };
+            Wgm13TogglesOcaInDualSlopeModes = wgm13TogglesOcaInDualSlopeModes ?? Wgm13TogglesOcaInDualSlopeModes,
+            PwmCom01OnChannelAReserved = PwmCom01OnChannelAReserved };
     }
 }
 

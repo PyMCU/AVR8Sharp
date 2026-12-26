@@ -77,7 +77,7 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         comparatorPortC: 0, comparatorPinC: 0,
         externalClockPort: Tiny85PortBConfig.PORT, externalClockPin: 2,
         tov: 2, ocfa: 16, ocfb: 8, ocfc: 0,
-        toie: 2, ociea: 16, ocieb: 8, ociec: 0) { Gtccr = 0x4C, GtccrShared = true };
+        toie: 2, ociea: 16, ocieb: 8, ociec: 0) { Gtccr = 0x4C, GtccrShared = true, PwmCom01OnChannelAReserved = true };
 
     // ── ATtiny85 Timer 1 ──────────────────────────────────────────────────────
     // TC1 is not the ATmega timer, so it has its own model (AttinyTimer1Peripheral): TCCR1 (I/O 0x30),

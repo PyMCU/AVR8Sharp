@@ -247,7 +247,7 @@ public abstract class ATtinyTimer0OnThePresets
     [TestCase(3, 0x40, false)]
     [TestCase(5, 0x40, true)]
     [TestCase(5, 0x10, false)]
-    [Description("11.7.3 / 11.7.4: \"Setting the COM0A[1:0] bits to one allows the OC0A pin to toggle on Compare Matches if the WGM02 bit is set. This option is not available for the OC0B pin\"; ATtiny13A Tables 11-3/11-4 COM0A = 01: \"WGM02 = 0: Normal Port Operation, OC0A Disconnected. WGM02 = 1: Toggle OC0A\"; Tables 11-6/11-7 (and the ATtiny85's 11-3/11-4) COM0B = 01: \"Reserved\", taken as disconnected. Mode 1 and 3: WGM02 = 0; modes 5 and 7: WGM02 = 1")]
+    [Description("11.7.3 / 11.7.4: \"Setting the COM0A[1:0] bits to one allows the OC0A pin to toggle on Compare Matches if the WGM02 bit is set. This option is not available for the OC0B pin\"; ATtiny13A Tables 11-3/11-4 COM0A = 01: \"WGM02 = 0: Normal Port Operation, OC0A Disconnected. WGM02 = 1: Toggle OC0A\"; Tables 11-6/11-7 (and the ATtiny85's 11-3/11-4) COM0B = 01, and the ATtiny85's COM0A = 01: \"Reserved\", no compare action, and OC0x keeps the pin (\"If one or both [any] of the COM0x[1:0] bits are set, the OC0x output overrides the normal port functionality\") at its register's level, zero from the reset. Mode 1 and 3: WGM02 = 0; modes 5 and 7: WGM02 = 1")]
     public void Com01InThePwmModes(int mode, int com, bool toggles)
     {
         var s = New();
@@ -265,7 +265,9 @@ public abstract class ATtinyTimer0OnThePresets
             var runs = Runs(levels, true).Concat(Runs(levels, false)).ToList();
             Assert.That(runs, Has.Count.GreaterThan(4).And.All.EqualTo(period));
         }
-        else Assert.That(levels, Is.All.True, "the pin is the port's");
+        // The ATtiny13A's COM0A = 01 with WGM02 = 0 is "Normal Port Operation, OC0A Disconnected" in words: the port's level
+        else if (bit == 0 && s is not ATtiny85Simulation) Assert.That(levels, Is.All.True, "the pin is the port's");
+        else Assert.That(levels, Is.All.False, "the pin shows the OC0x register");
     }
 
     [TestCase(0, 0x80, 1)]

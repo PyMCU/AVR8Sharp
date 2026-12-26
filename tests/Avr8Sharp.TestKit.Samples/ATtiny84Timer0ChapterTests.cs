@@ -424,7 +424,9 @@ public class ATtiny84Timer0ChapterTests
                         "WGM02 bit is set. This option is not available for the OC0B pin\"; \"The waveform generated will have " +
                         "a maximum frequency of fOC0 = fclk_I/O/2 when OCR0A is set to zero ... except the double buffer feature " +
                         "of the Output Compare unit is enabled\"; Table 11-3: COM0A1:0 = 1, WGM02 = 0: OC0A disconnected; " +
-                        "Table 11-6: COM0B1:0 = 1 \"Reserved\" (left to the port)")]
+                        "Table 11-6: COM0B1:0 = 1 \"Reserved\": no compare action, and OC0B keeps the pin (11.9.1: \"If one or " +
+                        "both of the COM0B1:0 bits are set, the OC0B output overrides the normal port functionality\") at the " +
+                        "level of its register, zero from the reset")]
     public void FastPwmToggle()
     {
         var t = Pwm(0x50 | 3, WGM02 | 1, 0);
@@ -432,7 +434,7 @@ public class ATtiny84Timer0ChapterTests
         var s = Trace(t, 20);
         Assert.That(Edges(s.Select(x => x.a).ToList()).Zip(Edges(s.Select(x => x.a).ToList()).Skip(1), (a, b) => b - a),
             Is.All.EqualTo(1), "fclk/2");
-        Assert.That(s.Select(x => x.b).Distinct(), Is.EqualTo(new[] { true }), "OC0B: PORTA7");
+        Assert.That(s.Select(x => x.b).Distinct(), Is.EqualTo(new[] { false }), "OC0B: its register, not PORTA7");
         W(t, OCR0A, 3); // buffered: taken at the next BOTTOM
         Trace(t, 10);
         var e = Edges(Trace(t, 100).Select(x => x.a).ToList());
@@ -502,7 +504,7 @@ public class ATtiny84Timer0ChapterTests
 
     [Test(Description = "Table 11-8 mode 5: phase correct, TOP = OCRA, Update of OCRx at TOP, TOV Flag Set on BOTTOM; " +
                         "Table 11-4: COM0A1:0 = 1 with WGM02 = 1 \"Toggle OC0A on Compare Match\", with WGM02 = 0 (mode 1) " +
-                        "OC0A disconnected; Table 11-7: COM0B1:0 = 1 \"Reserved\"")]
+                        "OC0A disconnected; Table 11-7: COM0B1:0 = 1 \"Reserved\": OC0B keeps the pin at its register's level")]
     public void PhaseCorrectMode5()
     {
         var t = Pwm(0x50 | 1, WGM02 | 1, 10);
@@ -512,7 +514,7 @@ public class ATtiny84Timer0ChapterTests
         var e = Edges(s.Select(x => x.a).ToList());
         Assert.That(e.Zip(e.Skip(1), (a, b) => b - a), Is.All.EqualTo(20), "a toggle at each TOP");
         Assert.That(e.All(i => s[i].n == 9 && s[i - 1].n == 10));
-        Assert.That(s.Select(x => x.b).Distinct(), Is.EqualTo(new[] { true }), "OC0B left to PORTA7");
+        Assert.That(s.Select(x => x.b).Distinct(), Is.EqualTo(new[] { false }), "OC0B: its register, not PORTA7");
         // A new TOP written on the way up waits for TOP
         int prev = R(t, TCNT0);
         while (true) { t.RunCycles(1); var n = R(t, TCNT0); if (n == 2 && prev == 1) break; prev = n; }

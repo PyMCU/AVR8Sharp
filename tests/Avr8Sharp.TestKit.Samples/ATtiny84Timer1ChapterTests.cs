@@ -584,7 +584,9 @@ public class ATtiny84Timer1ChapterTests
             var s = Trace(t, 200);
             var e = Edges(s.Select(x => x.a).ToList());
             Assert.That(e.Zip(e.Skip(1), (a, b) => b - a), Is.All.EqualTo(mode == 14 ? 21 : 11), $"mode {mode}: OC1A toggles");
-            Assert.That(s.Select(x => x.b).Distinct(), Is.EqualTo(new[] { true }), $"mode {mode}: OC1B left to PORTA5");
+            // "OC1B reserved": no compare action, and 12.11.1: "If one or both of the COM1B1:0 bit are written to one, the OC1B
+            // output overrides the normal port functionality": the pin shows the OC1B register, zero from the reset
+            Assert.That(s.Select(x => x.b).Distinct(), Is.EqualTo(new[] { false }), $"mode {mode}: OC1B's register, not PORTA5");
         }
         foreach (var mode in new[] { 5, 6, 7 })
         {
@@ -720,7 +722,7 @@ public class ATtiny84Timer1ChapterTests
             var s = Trace(t, 100);
             var e = Edges(s.Select(x => x.a).ToList());
             Assert.That(e.Zip(e.Skip(1), (a, b) => b - a), Is.All.EqualTo(20), $"mode {mode}: a toggle at each TOP");
-            Assert.That(s.Select(x => x.b).Distinct(), Is.EqualTo(new[] { true }), $"mode {mode}: OC1B left to PORTA5");
+            Assert.That(s.Select(x => x.b).Distinct(), Is.EqualTo(new[] { false }), $"mode {mode}: OC1B's register, not PORTA5");
         }
     }
 

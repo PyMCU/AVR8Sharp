@@ -40,9 +40,11 @@ public class ATtiny84Com1a01DualSlopeTests
         Assert.That(high, Is.True, "OC1A toggled at least once");
     }
 
-    [Test(Description = "ATtiny84 Table 12-4, COM1A1:0 = 01, \"OC1B reserved\": the text gives nothing more, so OC1B stays " +
-                        "disconnected and PA5 follows PORTA5")]
-    public void Com1b01LeavesOc1bDisconnected()
+    [Test(Description = "ATtiny84 Table 12-4, COM1x1:0 = 01, \"WGM13=1: Toggle OC1A on Compare Match, OC1B reserved\": no compare " +
+                        "action for OC1B, and 12.11.1: \"If one or both of the COM1B1:0 bit are written to one, the OC1B output " +
+                        "overrides the normal port functionality of the I/O pin it is connected to\". PA5 shows the OC1B register, " +
+                        "zero from the reset, not PORTA5")]
+    public void Com1b01WithWgm13ShowsTheOc1bRegister()
     {
         var tiny = ATtinyX4Simulation.ATtiny84();
         var cpu = tiny.Cpu;
@@ -58,7 +60,7 @@ public class ATtiny84Com1a01DualSlopeTests
         for (var i = 0; i < 100; i++)
         {
             tiny.RunCycles(1);
-            Assert.That(tiny.PortA.GetPinState(5), Is.EqualTo(PinState.High));
+            Assert.That(tiny.PortA.GetPinState(5), Is.EqualTo(PinState.Low));
         }
     }
 }

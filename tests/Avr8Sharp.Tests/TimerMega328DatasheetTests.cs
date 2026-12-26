@@ -304,12 +304,17 @@ public class TimerMega328Datasheet : AvrTestBase
 	[TestCase (7)]
 	[TestCase (1)]
 	[TestCase (5)]
-	[Description ("Tables 15-6 and 15-7: COM0B1:0 = 01 is Reserved in fast PWM and phase correct PWM, and 15.7.3: \"This option is " +
-	              "not available for the OC0B pin\": PD5 keeps PORTD5 while the timer runs and matches OCR0B")]
-	public void Com0b01InThePwmModesLeavesThePort (int mode)
+	[Description ("Tables 15-6 and 15-7: COM0B1:0 = 01 is \"Reserved\" in fast PWM and phase correct PWM, which gives the waveform " +
+	              "generator no action and says nothing of the pin; 15.9.1: \"If one or both of the COM0B1:0 bits are set, the OC0B " +
+	              "output overrides the normal port functionality of the I/O pin it is connected to\", and 15.6: \"The port override " +
+	              "function is independent of the Waveform Generation mode\". PD5 shows the OC0B register, set by FOC0B in normal mode " +
+	              "(15.5.3: \"The OC0x Registers keep their values even when changing between Waveform Generation modes\"), and no " +
+	              "match moves it while PORTD5 is low")]
+	public void Com0b01InThePwmModesShowsTheOc0bRegister (int mode)
 	{
-		Cpu.WriteData (PORTD, 1 << 5);
 		Cpu.WriteData (DDRD, 1 << 5);
+		Cpu.WriteData (TCCR0A, COMB1 | COMB0);
+		Cpu.WriteData (TCCR0B, FOCB);                    // OC0B = 1
 		Cpu.WriteData (OCR0A, 100);
 		Cpu.WriteData (OCR0B, 10);
 		Cpu.WriteData (TCCR0A, (byte)(COMB0 | mode & 3));
