@@ -13,7 +13,7 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 | USART | ✅ | Asynchronous, synchronous (master and slave) and master SPI mode; a two-level receive FIFO plus the shift register; MPCM; 9-bit frames; TXD, RXD and XCK on the port, bit by bit; XCK free-running in synchronous master mode and delayed two clocks in slave mode | |
 | Timer 0/2 (8-bit) | ✅ | Normal, CTC, fast PWM, phase-correct PWM; compare outputs drive their pins; one free-running prescaler shared by the timers, GTCCR (PSRSYNC, PSRASY, TSM); Timer/Counter2 on a watch crystal (ASSR), with no compare while a write is in transfer and TCNT2 held after a wake-up | On the crystal, what the datasheet leaves open: the start-up time of the crystal ("might take as long as one second"), a write while its busy flag is set, a switch of AS2 ("might be corrupted") |
 | Timer 1/3/4/5 (16-bit) | ✅ | As above, plus input capture from the ICPn pin (Uno and Mega) or from the analog comparator (ACIC), the noise canceller (ICNCn), and ICRn as TOP | |
-| ATtiny85 TC1 (8-bit) | ✅ | Normal, CTC1, PWM1A/PWM1B with OCR1C as TOP, prescalers /1 to /16384 on a free-running prescaler; the PLL (PLLCSR, PCK at 64 or 32 MHz); the inverted outputs with dead time (`AttinyTimer1Peripheral`) | The synchronisation delays of the flags and of TCNT1 |
+| ATtiny85 TC1 (8-bit) | ✅ | Normal, CTC1, PWM1A/PWM1B with OCR1C as TOP, prescalers /1 to /16384 on a free-running prescaler; the PLL (PLLCSR, PCK at 64 or 32 MHz); the inverted outputs with dead time; the synchronisation registers between the I/O registers and the counter (`AttinyTimer1Peripheral`) | |
 | SPI | ✅ | Master and slave; SCK, MOSI, MISO and SS on the port; mode fault; the byte-level calls | The delay of the first SCK edge after the SPDR write and MOSI keeping its last bit when idle are not taken from the datasheet |
 | TWI (I²C) | ✅ | Master and slave, by bytes or on SDA and SCL: clock stretching, arbitration, the clock synchronisation of masters of different speeds, bus errors, the address match in every sleep mode; TWWC | |
 | ADC | ✅ | The ATmega328P, ATmega2560 (with the differential channels) and ATtiny layouts; single, free running and auto-triggered conversions on the grid of the ADC clock, which starts with ADEN; the sample-and-hold moment; CKADC2 for the differential channels of the ATmega2560; the ADCL/ADCH lock; inputs in volts | |
@@ -194,6 +194,18 @@ uno.Timer1.OnTimerEvent = e =>
     if (e == TimerEvent.Capture) Console.WriteLine($"ICR1 captured at cycle {uno.Cpu.Cycles}");
 };
 ```
+
+In phase correct PWM the 8-bit timers keep the output symmetric around BOTTOM: when OCRnx is
+changed from MAX, or the counter missed its up-counting match because it started above OCRnx,
+the output takes the level of the up-counting match at TOP without a compare match, as the
+datasheet's figure shows. The chapters of the 16-bit timers have no such rule.
+
+Timer/Counter1 of the ATtiny85 passes its register writes and its TCNT1 and flags through the
+synchronisation registers the datasheet draws. On the system clock a write is in the counter
+from the third cycle after the `OUT`, and TCNT1 and the flags read one cycle late: `OUT TCNT1`
+followed by `IN` sees the old count, three cycles between them see the written one, and an
+interrupt request comes two cycles after the counter clock. On the PLL clock a write takes
+effect a cycle later and reads have no whole-cycle delay.
 
 The synchronous timers count from one free-running prescaler that starts at CPU reset, so a
 timer enabled with a prescaler of N takes its first count 1 to N cycles after the write, as

@@ -114,6 +114,35 @@ loop stops at, or `ulong.MaxValue` to let a sleep pass to the next clock event w
 distance. At 0, the default, a sleeping CPU advances one cycle per `Decode`, which is always
 correct and slow.
 
+## Reset
+
+A reset puts every register and pin in its reset state at once and then holds the chip for
+the time-out its clock fuses select: the start-up time of the clock source and 14 clocks, plus
+0, 4.1 or 65 ms counted on the watchdog oscillator ("the start-up sequence for the clock
+includes both the time-out delay and the start-up time when the device starts up from
+reset"). An Uno or a Mega with its crystal waits 16,384 + 14 clocks and 65 ms, 1,040,398
+cycles at 16 MHz; the ATtiny presets wait 64 ms. No instruction runs and no peripheral counts
+meanwhile, and every time base starts at the release: the timers' prescaler, the watchdog,
+the ADC clock.
+
+`Cpu.InReset` is true while the chip is held and `Cpu.ResetDelayCycles` is the length of the
+hold (0 on a custom board without fuses, so a bare `Cpu` restarts at once). A loop that sets
+`Cpu.SleepLimit` passes the hold up to its limit and never overshoots; with no limit `Cycles`
+jumps by the delay. `AvrTestSimulation.Reset()` returns after the hold, so `Reset()` followed
+by `RunMilliseconds(50)` is still 50 ms of execution, and the clock shows the time-out that
+went by. A watchdog reset in the middle of a run is passed inside the run: firmware that
+resets itself every 16 ms restarts every 80 ms on an ATtiny preset, as the chip does.
+Building a simulation is the power-on, with time zero at the release.
+
+The reset cause is in MCUSR: a reset by the host is an external one (EXTRF), the watchdog's
+own sets WDRF, and `WatchdogPeripheral.BrownOutReset()` raises a brown-out reset (BORF) for a
+host that models the supply.
+
+BODS, the bit that switches the brown-out detector off for a sleep, can only be set by its
+timed sequence (BODS and BODSE together, then BODS alone within four cycles) and reads as one
+for three cycles after that. What the detector being off changes, the wake-up time, is not
+modelled: the datasheets give it as "approximately 60 µs".
+
 ## Clock gates and the power reduction register
 
 The power reduction register (PRR; PRR0 and PRR1 on the ATmega2560) stops the clock of single

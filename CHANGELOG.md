@@ -655,7 +655,22 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **REFS and ADLAR.** On the ATtiny85 and ATtiny24/44/84 "whenever these bits are changed, the
   next conversion will take 25 ADC clock cycles", and on every chip "changing the ADLAR bit will
   affect the ADC Data Register immediately".
-- **SBI and CBI on EIFR and PCIFR cleared other flags.** "The CBI and SBI instructions will
+- **A reset restarted the chip at once.** "The start-up sequence for the clock includes both the
+  time-out delay and the start-up time when the device starts up from reset": a reset now holds
+  the chip for the time its clock fuses select (16K CK + 14 CK + 65 ms on the Uno and Mega
+  presets), with every time base starting at the release. `Cpu.ResetDelayCycles`, `Cpu.InReset`;
+  `AvrTestSimulation.Reset()` returns after the hold.
+- **BODS was an ordinary bit.** It is set only by its timed sequence and "is automatically
+  cleared after three clock cycles".
+- **Timer/Counter1 of the ATtiny85 acted on a write at once.** Its registers, TCNT1 and its
+  flags pass through the synchronisation registers of the datasheet's figure (½ + 1 CK in,
+  1 + ½ CK out): a write is in the counter three cycles later, and "the read back values are
+  delayed for the Timer/Counter1 (TCNT1) register and flags".
+- **Phase correct PWM lost its symmetry when OCRnx left MAX.** "OCnx has a transition from high
+  to low even though there is no Compare Match. The point of this transition is to guarantee
+  symmetry around BOTTOM": the 8-bit timers take the up-counting level at TOP in the two cases
+  the datasheet names.
+- **SBI and CBI on EIFR, PCIFR and TIFRn cleared other flags.** "The CBI and SBI instructions will
   only operate on the specified bit, and can therefore be used on registers containing such
   Status Flags": SBI clears the addressed flag alone and CBI clears none.
 - **EEPROM during a write.** "While EEPE is set, any write to EEPMn will be ignored", and "it is

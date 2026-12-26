@@ -50,8 +50,8 @@ Known limitations:
   act on at that resolution: the 50 ns spike filter and the slew-rate limiter of the TWI, the
   delay on SDA in front of the USI's start detector, the set-up and hold times of the buses.
 - The fuses that act are BOOTRST, BOOTSZ, the boot lock bits, SELFPRGEN, CKDIV8, WDTON, and SUT
-  with CKSEL for the start-up time; the frequency of the clock is the board's
-  (`WithFrequency`), whatever CKSEL says.
+  with CKSEL for the start-up time after a sleep and the time-out after a reset; the frequency
+  of the clock is the board's (`WithFrequency`), whatever CKSEL says.
 - Each peripheral section of the [Peripherals](../peripherals/index.md) page lists what it
   does not model.
 - No ELF loading, and no state snapshot in C#. The EEPROM image of an `.eep` file loads through

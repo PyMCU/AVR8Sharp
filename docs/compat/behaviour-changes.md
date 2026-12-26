@@ -24,6 +24,11 @@ and the other API changes are in `CHANGELOG.md`.
   prescaler of N counts first on the next tick of that prescaler, 1 to N cycles after the
   write, not N cycles after it. Cycle stamps of timer events move by less than one prescaler
   period, and two timers enabled a few instructions apart now count in step.
+- **ATtiny85 Timer1 goes through its synchronisation registers**: a written TCNT1, OCR1x or
+  TCCR1 acts from the third cycle after the `OUT`, TCNT1 and the flags read one cycle late, and
+  the interrupt request comes two cycles after the counter clock.
+- **Phase correct PWM on the 8-bit timers** is symmetric around BOTTOM after OCRnx leaves MAX:
+  the first pulse is no longer a long one.
 - **ATtiny85 Timer1** uses the same rule: a write to TCCR1 no longer restarts its prescaler,
   only PSR1 and a CPU reset do. Its events move by the phase of the write.
 - **USART transmit buffer.** Back-to-back bytes leave exactly one frame time apart; Arduino
@@ -58,6 +63,10 @@ and the other API changes are in `CHANGELOG.md`.
   of an ATtiny or on INT7:4 of the Mega from idle only (the low level wakes it from any mode).
 - **The deeper sleep modes stop the peripheral clocks.** In power-down the timers stand still
   and the Timer0 overflow no longer wakes the chip.
+- **A reset takes the time-out of the clock fuses**: 65 ms and 16K clocks on the Uno and Mega
+  presets, 64 ms on the ATtinies. `AvrTestSimulation.Reset()` returns after it; a watchdog
+  reset during a run restarts the firmware that much later; a loop of your own sees
+  `Cpu.InReset` and no instruction until the hold is over. A bare `Cpu` has no delay.
 - **A peripheral stopped by PRR takes no register write** and a read of its registers changes
   nothing: set it up after `power_xxx_enable()`, not before.
 - **Timer/Counter2 on its crystal** does not compare while a write of TCNT2 or OCR2x is in
@@ -129,7 +138,7 @@ and the other API changes are in `CHANGELOG.md`.
 - **EEPROM.** A reset no longer ends a write in progress: EEPE reads 1 after the reset until
   the programming time is over, and a new write has to wait for it, as firmware that polls
   EEPE does. EEAR and the EEPM bits cannot be changed during a write.
-- **SBI and CBI on EIFR and PCIFR** act on the addressed flag only.
+- **SBI and CBI on EIFR, PCIFR and TIFRn** act on the addressed flag only.
 - **Watchdog.** With WDIE and WDE both set, WDIE stays set after the time-out on the megas and
   the ATtiny13A until the WDT vector runs.
 - **EEPROM.** EEMPE and EEPE written to EECR in one write start no write: EEMPE has to be set
