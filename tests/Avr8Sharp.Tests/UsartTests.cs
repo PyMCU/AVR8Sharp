@@ -681,22 +681,26 @@ public class Usart : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[UCSR0A] & UPE, Is.EqualTo(UPE), "UPE must be set");
 		}
 
-		[Test(Description = "Data OverRun (DOR): a byte arriving before UDR is read is lost and sets DOR")]
+		[Test(Description = "Data OverRun (DOR): with two frames in the buffer and one in the shift register, a new frame overwrites the shift register and DOR comes with the next frame read (datasheet, Receiver Error Flags)")]
 		public void DataOverRun()
 		{
 			Cpu.WriteData (UCSR0B, RXEN);
-			_usart.WriteByte(0x11, immediate: true); // first byte, RXC set
+			_usart.WriteByte(0x11, immediate: true);
+			_usart.WriteByte(0x22, immediate: true);
+			_usart.WriteByte(0x33, immediate: true); // waits in the shift register
 
-			var second = _usart.WriteByte(0x22, immediate: true); // overrun: not yet read
+			var fourth = _usart.WriteByte(0x44, immediate: true); // overrun: 0x33 is lost
 
 			Assert.Multiple(() =>
 			{
-				Assert.That (second, Is.False, "overrun byte must be rejected");
-				Assert.That (Cpu.Mmio.Data[UCSR0A] & DOR, Is.EqualTo(DOR), "DOR must be set");
+				Assert.That (fourth, Is.True, "the receiver takes the frame");
+				Assert.That (Cpu.Mmio.Data[UCSR0A] & DOR, Is.EqualTo(0), "the head frame came before the overrun");
 			});
 
-			// The first byte is preserved; the overrun byte was discarded.
-			Assert.That (Cpu.ReadData (UDR0), Is.EqualTo(0x11), "buffered byte must survive the overrun");
+			Assert.That (Cpu.ReadData (UDR0), Is.EqualTo(0x11));
+			Assert.That (Cpu.ReadData (UDR0), Is.EqualTo(0x22));
+			Assert.That (Cpu.Mmio.Data[UCSR0A] & DOR, Is.EqualTo(DOR), "DOR comes with the frame after the gap");
+			Assert.That (Cpu.ReadData (UDR0), Is.EqualTo(0x44));
 			Assert.That (Cpu.Mmio.Data[UCSR0A] & DOR, Is.EqualTo(0), "DOR clears after reading UDR");
 		}
 	}
@@ -894,8 +898,12 @@ public class Usart : AvrTestBase
 			// bad frame, TXC and UDRE come from a completed transmission, DOR from an overrun.
 			Cpu.WriteData (UCSR0B, RXEN | TXEN);
 			Cpu.Mmio.Data[UBRR0L] = 103; // 9600 @ 16 MHz
-			_usart.WriteByte (0x41, immediate: true, frameError: true, parityError: true);
-			_usart.WriteByte (0x42, immediate: true); // second frame with the first unread: DOR
+			_usart.WriteByte (0x40, immediate: true);
+			_usart.WriteByte (0x41, immediate: true);
+			_usart.WriteByte (0x42, immediate: true);
+			_usart.WriteByte (0x43, immediate: true, frameError: true, parityError: true); // overruns 0x42
+			Cpu.ReadData (UDR0);
+			Cpu.ReadData (UDR0); // 0x43 is at the head, with DOR
 			Cpu.Mmio.Data[UCSR0A] |= TXC | UDRE;
 
 			var before = Cpu.Mmio.Data[UCSR0A];

@@ -123,8 +123,19 @@ public class UsartPeripheral
     private readonly uint _freqHz;
 
     private bool _rxBusyValue = false;
-    private ushort _rxBuffer = 0;
     private readonly StringBuilder _lineBuffer = new StringBuilder();
+
+    // The two-level receive FIFO (entry 0 is the head) and the receive shift register (datasheet, UDRn)
+    private int _rxCount;
+    private ushort _rxData0;
+    private ushort _rxData1;
+    private byte _rxStatus0;
+    private byte _rxStatus1;
+    private bool _rxShiftFull;
+    private ushort _rxShiftData;
+    private byte _rxShiftStatus;
+    private bool _rxOverrun;
+    private ClockEventHandle _rxFrameEndEvent;
 
     private readonly InterruptConfig _rxc;
     private readonly InterruptConfig _udre;
@@ -138,7 +149,8 @@ public class UsartPeripheral
     private bool _txShiftBusy;
     private ulong _txFrameEnd;
     private bool _txBufferFull;
-    private byte _txBuffer;
+    private ushort _txBuffer; // the byte written to UDR, with TXB8 as it was at the write in bit 8
+    private byte _spiRxByte;
     private readonly Action _rxCompleteAction;
     private ushort _incomingRxBuffer;
     private bool _incomingFrameError;
@@ -149,6 +161,18 @@ public class UsartPeripheral
     public Action? OnRxComplete { get; set; } = null;
     public Action? OnConfigurationChange { get; set; } = null;
 
+    /// <summary>
+    /// Called when a frame starts, with its data bits: the bits of the character size and,
+    /// in 9-bit frames, TXB8 as bit 8.
+    /// </summary>
+    public Action<ushort>? OnFrameTransmit { get; set; } = null;
+
+    /// <summary>
+    /// Master SPI mode: called when a byte starts, with the byte sent; returns the byte the
+    /// slave sends back. With no callback the line reads high (0xFF).
+    /// </summary>
+    public Func<byte, byte>? OnSpiTransfer { get; set; } = null;
+
     public bool RxBusy
     {
         get { return _rxBusyValue; }
@@ -158,7 +182,8 @@ public class UsartPeripheral
     {
         get
         {
-            var symbolsPerChar = 1 + BitsPerChar + StopBits + (ParityEnabled ? 1 : 0);
+            // Master SPI mode: eight data bits, no start, parity or stop bits (datasheet, USART in SPI Mode)
+            var symbolsPerChar = MasterSpiMode ? 8 : 1 + BitsPerChar + StopBits + (ParityEnabled ? 1 : 0);
             return (UBRR + 1) * Multiplier * symbolsPerChar;
         }
     }
@@ -177,13 +202,35 @@ public class UsartPeripheral
         get { return (_cpu.Mmio.Data[_config.UCSRC] & UCSRC_UMSEL_MASK) == UCSRC_UMSEL0; }
     }
 
+    /// <summary>True when the USART is in master SPI mode (UMSEL1:0 = 11).</summary>
+    public bool MasterSpiMode
+    {
+        get { return (_cpu.Mmio.Data[_config.UCSRC] & UCSRC_UMSEL_MASK) == UCSRC_UMSEL_MASK; }
+    }
+
+    /// <summary>Master SPI mode: the data order on the wire, from UDORD.</summary>
+    public SpiDataOrder SpiDataOrder
+    {
+        get { return (_cpu.Mmio.Data[_config.UCSRC] & UCSRC_UCSZ1) != 0 ? SpiDataOrder.LsbFirst : SpiDataOrder.MsbFirst; }
+    }
+
+    /// <summary>Master SPI mode: the SPI mode 0 to 3, from UCPOL and UCPHA.</summary>
+    public int SpiMode
+    {
+        get
+        {
+            var ucsrc = _cpu.Mmio.Data[_config.UCSRC];
+            return ((ucsrc & UCSRC_UCPOL) != 0 ? 2 : 0) | ((ucsrc & UCSRC_UCSZ0) != 0 ? 1 : 0);
+        }
+    }
+
     public int Multiplier
     {
         get
         {
-            // Synchronous mode: fixed divisor of 2 (datasheet §19.3.1). Async normal = 16,
-            // async double-speed (U2X) = 8.
-            if (SyncMode) return 2;
+            // Synchronous and master SPI modes: fixed divisor of 2 (datasheet §19.3.1, USART in SPI Mode).
+            // Async normal = 16, async double-speed (U2X) = 8.
+            if (SyncMode || MasterSpiMode) return 2;
             return (_cpu.Mmio.Data[_config.UCSRA] & UCSRA_U2X) != 0 ? 8 : 16;
         }
     }
@@ -207,6 +254,7 @@ public class UsartPeripheral
     {
         get
         {
+            if (MasterSpiMode) return 8;
             var ucsz = ((_cpu.Mmio.Data[_config.UCSRC] & (UCSRC_UCSZ1 | UCSRC_UCSZ0)) >> 1) |
                        (_cpu.Mmio.Data[_config.UCSRB] & UCSRB_UCSZ2);
             switch (ucsz)
@@ -279,7 +327,7 @@ public class UsartPeripheral
         _rxCompleteAction = () =>
         {
             _rxBusyValue = false;
-            WriteByte(_incomingRxBuffer, true, _incomingFrameError, _incomingParityError);
+            RxFrameEnd(_incomingRxBuffer, _incomingFrameError, _incomingParityError);
         };
         
         Reset();
@@ -318,23 +366,26 @@ public class UsartPeripheral
             _cpu.UpdateInterruptEnable(_rxc, value);
             _cpu.UpdateInterruptEnable(_udre, value);
             _cpu.UpdateInterruptEnable(_txc, value);
-            // Disabling the receiver (RXEN 1->0) flushes the receive buffer and RXC
-            // (datasheet 19.7.3). Other UCSRB writes (e.g. toggling UDRIE) must keep a pending RXC.
-            if ((value & UCSRB_RXEN) == 0 && (oldValue & UCSRB_RXEN) != 0)
-            {
-                _rxBuffer = 0;
-                _cpu.ClearInterrupt(_rxc);
-            }
-
-            if ((value & UCSRB_TXEN) != 0 && (oldValue & UCSRB_TXEN) == 0)
-            {
-                _cpu.SetInterruptFlag(_udre);
-            }
-
             value = (byte)((value & ~UCSRB_RXB8) | (oldValue & UCSRB_RXB8));
 
             _cpu.Mmio.Data[_config.UCSRB] = value;
             UpdateCalculatedValues();
+
+            // Disabling the receiver (RXEN 1->0) is immediate: it flushes the receive buffer and RXC,
+            // and a frame on its way is lost (datasheet, Disabling the Receiver). Other UCSRB writes (e.g. toggling
+            // UDRIE) must keep a pending RXC.
+            if ((value & UCSRB_RXEN) == 0 && (oldValue & UCSRB_RXEN) != 0)
+            {
+                FlushReceiver();
+            }
+
+            if ((value & UCSRB_TXEN) != 0 && (oldValue & UCSRB_TXEN) == 0)
+            {
+                // A byte written while the transmitter was off goes out now (datasheet, UDRn)
+                if (_txBufferFull && !_txShiftBusy) StartShift(_cpu.Cycles);
+                if (!_txBufferFull) _cpu.SetInterruptFlag(_udre);
+            }
+
             if ((value & UCSRB_CFG_MASK) != (oldValue & UCSRB_CFG_MASK))
             {
                 OnConfigurationChange?.Invoke();
@@ -353,13 +404,13 @@ public class UsartPeripheral
 
         _cpu.Mmio.RegisterRead(_config.UDR, _ =>
         {
-            var result = _rxBuffer & _cachedRxMask & 0xFF;
-            _rxBuffer = 0;
-            // FE/DOR/UPE are tied to the word in the receive buffer; reading UDR consumes
-            // that word, so the error flags are cleared (in a deeper FIFO they would update
-            // to the next word's status — here the single buffered word is now empty).
-            _cpu.Mmio.Data[_config.UCSRA] &= unchecked((byte)~(UCSRA_FE | UCSRA_DOR | UCSRA_UPE));
-            _cpu.ClearInterrupt(_rxc);
+            if (_rxCount == 0) return 0;
+            var result = _rxData0 & _cachedRxMask & 0xFF;
+            _rxData0 = _rxData1;
+            _rxStatus0 = _rxStatus1;
+            _rxCount--;
+            RxShiftToBuffer();
+            UpdateRxStatus();
             return (byte)result;
         });
 
@@ -368,18 +419,17 @@ public class UsartPeripheral
             _cpu.ClearInterrupt(_txc);
             // Written while UDRE is clear: ignored by the transmitter (19.10.1)
             if (_txBufferFull) return false;
-            if (_txShiftBusy)
+            _txBuffer = (ushort)(value | (_cpu.Mmio.Data[_config.UCSRB] & UCSRB_TXB8) << 8);
+            _txBufferFull = true;
+            // The transmitter stays on until its frames are out, even with TXEN cleared (datasheet, Disabling the Transmitter);
+            // when it is off, the byte waits in the buffer (datasheet, UDRn)
+            if (_txShiftBusy || !TxEnable)
             {
-                _txBuffer = value;
-                _txBufferFull = true;
                 _cpu.ClearInterrupt(_udre);
                 return false;
             }
 
-            _txShiftBusy = true;
-            _txFrameEnd = _cpu.Cycles + (ulong)_cachedCyclesPerChar;
-            _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, _cachedCyclesPerChar);
-            StartFrame(value);
+            StartShift(_cpu.Cycles);
             return false;
         });
 
@@ -402,6 +452,9 @@ public class UsartPeripheral
     
     private void TxFrameEnd()
     {
+        // Master SPI mode: the byte clocked in from the slave is complete with the byte sent
+        if (MasterSpiMode && RxEnable) RxFrameEnd(_spiRxByte, false, false);
+
         if (!_txBufferFull)
         {
             _txShiftBusy = false;
@@ -410,16 +463,30 @@ public class UsartPeripheral
         }
 
         // The next frame starts when this one ended, which may be a few cycles before now
-        _txFrameEnd += (ulong)_cachedCyclesPerChar;
-        _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, (int)((long)_txFrameEnd - (long)_cpu.Cycles));
-        _txBufferFull = false;
-        StartFrame(_txBuffer);
+        StartShift(_txFrameEnd);
         _cpu.SetInterruptFlag(_udre);
     }
 
-    private void StartFrame(byte value)
+    private void StartShift(ulong start)
     {
+        _txShiftBusy = true;
+        _txBufferFull = false;
+        _txFrameEnd = start + (ulong)_cachedCyclesPerChar;
+        _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, (int)((long)_txFrameEnd - (long)_cpu.Cycles));
+        StartFrame(_txBuffer);
+    }
+
+    private void StartFrame(ushort frame)
+    {
+        var value = (byte)frame;
         OnByteTransmit?.Invoke(value);
+        OnFrameTransmit?.Invoke((ushort)(frame & _cachedRxMask));
+        if (MasterSpiMode)
+        {
+            RxStartBit();
+            _spiRxByte = OnSpiTransfer?.Invoke(value) ?? 0xFF;
+        }
+
         if (OnLineTransmit == null) return;
         var ch = (char)value;
         if (ch == '\n')
@@ -436,9 +503,7 @@ public class UsartPeripheral
     private void UpdateCalculatedValues()
     {
         _cachedRxMask = RxMasks.GetValueOrDefault(BitsPerChar, 0xff);
-
-        var symbolsPerChar = 1 + BitsPerChar + StopBits + (ParityEnabled ? 1 : 0);
-        _cachedCyclesPerChar = (UBRR + 1) * Multiplier * symbolsPerChar;
+        _cachedCyclesPerChar = CyclesPerChar;
     }
 
     public void Reset()
@@ -449,8 +514,7 @@ public class UsartPeripheral
         _cpu.CancelClockEvent(_txFrameEndEvent);
         _txShiftBusy = false;
         _txBufferFull = false;
-        _rxBusyValue = false;
-        _rxBuffer = 0;
+        FlushReceiver();
         _incomingRxBuffer = 0;
         _incomingFrameError = false;
         _incomingParityError = false;
@@ -458,48 +522,23 @@ public class UsartPeripheral
     }
 
     /// <summary>
-    /// Delivers a received byte to the USART. <paramref name="frameError"/> models a stop-bit
-    /// violation (FE) and <paramref name="parityError"/> a parity mismatch (UPE) for the frame.
-    /// If a previously received byte has not yet been read from UDR, the new byte is lost and
-    /// the Data OverRun flag (DOR) is set, per the datasheet.
+    /// Delivers a received frame to the USART: the start bit is detected now, and the frame is
+    /// complete now (<paramref name="immediate"/>) or one frame time later. <paramref name="value"/>
+    /// holds the data bits, with the ninth in bit 8. <paramref name="frameError"/> models a zero
+    /// first stop bit (FE; in multi-processor mode with 5 to 8 data bits, a data frame) and
+    /// <paramref name="parityError"/> a parity mismatch (UPE). Up to two frames wait in the receive
+    /// buffer and a third in the shift register; a further start bit overwrites that third frame,
+    /// and DOR is reported with the next frame read. Returns false when the frame cannot be taken:
+    /// the receiver is disabled, another frame is still arriving, or the USART is in master SPI mode.
     /// </summary>
     public bool WriteByte(ushort value, bool immediate = false, bool frameError = false, bool parityError = false)
     {
-        if (_rxBusyValue || !RxEnable) return false;
+        if (_rxBusyValue || !RxEnable || MasterSpiMode) return false;
 
+        RxStartBit();
         if (immediate)
         {
-            // Overrun: a frame completed while the previous one is still unread (RXC set).
-            // The buffered word is kept and the incoming word is discarded; DOR is raised.
-            if ((_cpu.Mmio.Data[_config.UCSRA] & UCSRA_RXC) != 0)
-            {
-                _cpu.Mmio.Data[_config.UCSRA] |= UCSRA_DOR;
-                OnRxComplete?.Invoke();
-                return false;
-            }
-
-            _rxBuffer = value;
-
-            // Frame Error / Parity Error accompany this word in the receive buffer and stay
-            // valid until UDR is read. They are read-only to firmware, so set them directly.
-            var ucsra = _cpu.Mmio.Data[_config.UCSRA];
-            ucsra = frameError ? (byte)(ucsra | UCSRA_FE) : (byte)(ucsra & ~UCSRA_FE);
-            ucsra = parityError ? (byte)(ucsra | UCSRA_UPE) : (byte)(ucsra & ~UCSRA_UPE);
-            _cpu.Mmio.Data[_config.UCSRA] = ucsra;
-
-            var ucsrb = _cpu.Mmio.Data[_config.UCSRB];
-            if ((value & 0x100) != 0)
-            {
-                ucsrb |= UCSRB_RXB8;
-            }
-            else
-            {
-                ucsrb &= ~UCSRB_RXB8 & 0xFF;
-            }
-            _cpu.Mmio.Data[_config.UCSRB] = ucsrb;
-
-            _cpu.SetInterruptFlag(_rxc);
-            OnRxComplete?.Invoke();
+            RxFrameEnd(value, frameError, parityError);
         }
         else
         {
@@ -507,10 +546,90 @@ public class UsartPeripheral
             _incomingRxBuffer = value;
             _incomingFrameError = frameError;
             _incomingParityError = parityError;
-            _cpu.ScheduleClockEvent(_rxCompleteAction, _cachedCyclesPerChar);
+            _rxFrameEndEvent = _cpu.ScheduleClockEvent(_rxCompleteAction, _cachedCyclesPerChar);
         }
 
         return true;
+    }
+
+    // "A Data OverRun occurs when the receive buffer is full (two characters), it is a new character
+    // waiting in the Receive Shift Register, and a new start bit is detected" (datasheet, Receiver Error Flags)
+    private void RxStartBit()
+    {
+        if (_rxCount < 2 || !_rxShiftFull) return;
+        _rxShiftFull = false;
+        _rxOverrun = true;
+    }
+
+    private void RxFrameEnd(ushort value, bool frameError, bool parityError)
+    {
+        // Multi-processor mode: frames whose type bit (the ninth bit, or else the first stop bit) is zero are ignored (datasheet, Multi-processor Communication Mode)
+        var ignored = (_cpu.Mmio.Data[_config.UCSRA] & UCSRA_MPCM) != 0 && !MasterSpiMode &&
+                      (BitsPerChar == 9 ? (value & 0x100) == 0 : frameError);
+        if (!ignored)
+        {
+            _rxShiftData = value;
+            _rxShiftStatus = (byte)((frameError ? UCSRA_FE : 0) | (parityError ? UCSRA_UPE : 0));
+            _rxShiftFull = true;
+            RxShiftToBuffer();
+            UpdateRxStatus();
+        }
+
+        OnRxComplete?.Invoke();
+    }
+
+    private void RxShiftToBuffer()
+    {
+        if (!_rxShiftFull || _rxCount == 2) return;
+        var status = (byte)(_rxShiftStatus | (_rxOverrun ? UCSRA_DOR : 0));
+        if (_rxCount == 0)
+        {
+            _rxData0 = _rxShiftData;
+            _rxStatus0 = status;
+        }
+        else
+        {
+            _rxData1 = _rxShiftData;
+            _rxStatus1 = status;
+        }
+
+        _rxCount++;
+        _rxShiftFull = false;
+        _rxOverrun = false;
+    }
+
+    // RXC, FE, DOR, UPE and RXB8 show the frame at the head of the buffer (datasheet, Receiving Frames with 9 Data Bits)
+    private void UpdateRxStatus()
+    {
+        var ucsra = _cpu.Mmio.Data[_config.UCSRA] & ~(UCSRA_FE | UCSRA_DOR | UCSRA_UPE);
+        var ucsrb = _cpu.Mmio.Data[_config.UCSRB] & ~UCSRB_RXB8;
+        // The error flags read zero in master SPI mode (datasheet, USART in SPI Mode)
+        if (_rxCount > 0 && !MasterSpiMode)
+        {
+            ucsra |= _rxStatus0;
+            if ((_rxData0 & 0x100) != 0) ucsrb |= UCSRB_RXB8;
+        }
+
+        _cpu.Mmio.Data[_config.UCSRA] = (byte)ucsra;
+        _cpu.Mmio.Data[_config.UCSRB] = (byte)ucsrb;
+        if (_rxCount > 0)
+        {
+            _cpu.SetInterruptFlag(_rxc);
+        }
+        else
+        {
+            _cpu.ClearInterrupt(_rxc);
+        }
+    }
+
+    private void FlushReceiver()
+    {
+        _cpu.CancelClockEvent(_rxFrameEndEvent);
+        _rxBusyValue = false;
+        _rxCount = 0;
+        _rxShiftFull = false;
+        _rxOverrun = false;
+        UpdateRxStatus();
     }
 }
 
