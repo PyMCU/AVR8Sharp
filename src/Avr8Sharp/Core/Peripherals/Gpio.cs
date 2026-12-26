@@ -1225,6 +1225,19 @@ public class GpioPort
 	private bool _pinChangeScheduled;
 	private Action? _setPinChangeFlag;
 
+	/// <summary>
+	/// Whether the sleep clamps the digital input of <paramref name="pin"/> to 0 now (SLEEP): a deep sleep, and no pin change
+	/// interrupt enabled on the pin ("PCINTn • PCIEx" in DIEOE). A peripheral whose own enable also overrides SLEEP (the
+	/// USI's USISIE) adds that condition itself.
+	/// </summary>
+	internal bool SleepClamps (byte pin)
+	{
+		if (!_cpu.IsSleeping || !ClampsInputs (_cpu.SleepMode)) return false;
+		var pinChange = _portConfig.PinChange;
+		if (pinChange == null || (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) == 0) return true;
+		return ((_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask & (1 << pin)) == 0;
+	}
+
 	// The pins of this port in PCMSK whose group's PCIE is clear: clamped in the deeper sleep modes
 	private int ClampedPinChangePins ()
 	{

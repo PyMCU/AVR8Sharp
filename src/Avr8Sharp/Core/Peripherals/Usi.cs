@@ -178,8 +178,15 @@ public class UsiPeripheral
         _dataChangeFrom = _port.ListenerSyncedCycle;
     }
 
+    // Table 10-5 (ATtiny85 PB0 and PB2; ATtiny84 Tables 10-4 and 10-5 for PA6 and PA4): "DIEOE = PCINTn • PCIE + ... +
+    // USISIE": in the sleep modes that clamp the inputs the USI hears its pins only while USISIE or their pin change
+    // interrupt keeps them. The clamp's own edges are not a start or a stop condition: going on it would need SDA to fall
+    // before SCL and coming off SCL to rise before SDA, and the datasheet gives no order, so neither is assumed.
+    private bool Clamped(byte pin) => (_cpu.Mmio.Data[_config.USICR] & USISIE) == 0 && _port.SleepClamps(pin);
+
     private void DataPinChanged(bool high)
     {
+        if (Clamped(_config.DataInputPin)) return;
         if (_clock.PowerReduced || (_cpu.Mmio.Data[_config.USICR] & USIWM1) == 0 || !ClockLevel) return;
         if (!high)
         {
@@ -195,6 +202,7 @@ public class UsiPeripheral
 
     private void ClockPinChanged(bool high)
     {
+        if (Clamped(_config.ClockPin)) return;
         if (_clock.PowerReduced) return;
         var control = _cpu.Mmio.Data[_config.USICR];
         if ((control & USIWM1) == 0)
