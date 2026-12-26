@@ -176,11 +176,14 @@ public class EepromPeripheral
                     if (doWrite) duration += (int)_config.WriteCycles;
                 }
 
-                // Config cycles are at the 16 MHz reference; rescale to the CPU clock of this moment.
+                // Config cycles are at the 16 MHz reference; rescale to the CPU clock of this moment. The write is timed by
+                // the calibrated RC oscillator ("this oscillator is used to time EEPROM and Flash write accesses, and these
+                // write times will be affected accordingly"): it lasts longer as OSCCAL slows it, whatever the CPU runs on.
                 var frequencyHz = Clock?.Frequency ?? FrequencyHz;
-                if (frequencyHz != ReferenceFrequencyHz)
+                var rcFactor = Clock?.RcOscillatorFactor ?? 1;
+                if (frequencyHz != ReferenceFrequencyHz || rcFactor != 1)
                 {
-                    duration = (int)Math.Max(1L, (long)duration * frequencyHz / ReferenceFrequencyHz);
+                    duration = (int)Math.Max(1L, Math.Round(duration * (double)frequencyHz / ReferenceFrequencyHz / rcFactor));
                 }
 
                 // The write before is done, only no Tick() has applied it yet: one write in flight at a time

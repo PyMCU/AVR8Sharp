@@ -894,7 +894,8 @@ public class SelfProgrammingPeripheral
         _busy = true;
         _busyCommand = command;
         _busyPage = page;
-        var duration = (int)Math.Max(1, Math.Round(FrequencyHz * ProgrammingTimeSeconds));
+        // "The calibrated RC Oscillator is used to time Flash accesses": the operation lasts longer as OSCCAL slows it
+        var duration = (int)Math.Max(1, Math.Round(FrequencyHz * ProgrammingTimeSeconds / (_cpu._clock?.RcOscillatorFactor ?? 1)));
         // "When erasing or writing a page located inside the NRWW section, the CPU is halted during the entire operation"
         // (ATtinies: "The CPU is halted during the Page Erase operation"). Lock bits: "the entire Flash can be read".
         // The oscillator and the peripherals keep running: the time passes with the SPM still executing.

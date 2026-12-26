@@ -254,14 +254,27 @@ public class ClockPeripheral
         };
     }
 
+    /// <summary>
+    /// The frequency of the calibrated RC oscillator relative to its nominal one, which it has at the calibration byte:
+    /// what OSCCAL selects, whether or not the oscillator is the clock. 1 where OSCCAL moves nothing (the megas). The
+    /// ATtinies time their EEPROM and flash writes with this oscillator.
+    /// </summary>
+    public double RcOscillatorFactor
+    {
+        get
+        {
+            var curve = _config.OscillatorCurve;
+            if (curve == null || _config.Osccal == 0) return 1;
+            return CurveAt(curve, _cpu.Mmio.Data[_config.Osccal] & _config.OsccalMask) / CurveAt(curve, _oscillatorCalibration & _config.OsccalMask);
+        }
+    }
+
     // The frequency OSCCAL selects, relative to the one at the calibration value
     void UpdateOscillator()
     {
         var curve = _config.OscillatorCurve;
         if (curve == null || _config.Osccal == 0) return;
-        var factor = _internalOscillator
-            ? CurveAt(curve, _cpu.Mmio.Data[_config.Osccal] & _config.OsccalMask) / CurveAt(curve, _oscillatorCalibration & _config.OsccalMask)
-            : 1;
+        var factor = _internalOscillator ? RcOscillatorFactor : 1;
         SetFrequency(_baseFreqHz, _prescalerValue, factor);
     }
 
