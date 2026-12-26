@@ -498,6 +498,30 @@ count:  INC r22
 		});
 	}
 
+	[TestCase (0x20 | 0x10, false, TestName = "The ATtiny85 PLL is switched off in power-down and locks again after the wake-up")]
+	[TestCase (0x20, true, TestName = "The ATtiny85 PLL keeps its lock through idle")]
+	public void PllLockAndSleep (int mcucr, bool keepsLock)
+	{
+		const int PLLCSR = 0x47, PLLE = 0x02, PLOCK = 0x01;
+		var cpu = Build (Firmware (), smcr: 0);
+		cpu.SleepConfig = SleepConfig.McucrTiny;
+		_ = new AttinyTimer1Peripheral (cpu);
+		cpu.WriteData (PLLCSR, PLLE);
+		Step (cpu, 600);   // SE is clear: the loop spins for more than the 100 us (800 cycles) of the lock
+		Assert.That (cpu.ReadData (PLLCSR) & PLOCK, Is.EqualTo (PLOCK), "locked");
+
+		cpu.Mmio.Data[MCUCR] = (byte)mcucr;
+		Step (cpu, 50);
+		Assert.That (cpu.IsSleeping, Is.True);
+		cpu.SetInterruptFlag (HostInterrupt);
+		StepUntilAwake (cpu);
+		cpu.Mmio.Data[MCUCR] = 0;
+
+		Assert.That (cpu.ReadData (PLLCSR) & PLOCK, Is.EqualTo (keepsLock ? PLOCK : 0), "right after the wake-up");
+		Step (cpu, 600);
+		Assert.That (cpu.ReadData (PLLCSR) & PLOCK, Is.EqualTo (PLOCK), "100 us later");
+	}
+
 	[Test (Description = "Power-down stops clkI/O: the ATtiny85 Timer1 stands still while the CPU sleeps and carries on after")]
 	public void PowerDown_StopsTheAttinyTimer ()
 	{

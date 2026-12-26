@@ -151,7 +151,9 @@ public class AttinyTimer1Peripheral
     private bool _updateDivider;
     private ulong _tckUnits = 1;
     private uint _clockFrequency;
+    // The cycle of _pllClock on which the PLL is locked
     private ulong _pllLockCycle;
+    private ClockGate? _pllClock;
 
     /// <summary>Schedules the count event on every timer clock, as it was before lazy scheduling.</summary>
     internal bool EagerScheduling;
@@ -271,13 +273,22 @@ public class AttinyTimer1Peripheral
 
         if (_config.PLLCSR != 0)
         {
+            // "Both internal RC oscillator and PLL are switched off in power down and stand-by sleep modes"
+            // (Internal PLL for Fast Peripheral Clock Generation): this clock stands still in those modes, and
+            // a PLL that was locked has to lock again once the chip is awake
+            _pllClock = cpu.CreateClockGate(ClockKind.Adc);
+            cpu.OnSleep += _ =>
+            {
+                if (!_pllClock.Running) _pllLockCycle = _pllClock.Cycles + _clockFrequency / 10_000;
+            };
+
             cpu.Mmio.RegisterWrite(_config.PLLCSR, (value, oldValue, _, _) =>
             {
                 var plle = (value & PLLE) != 0;
                 if (plle && (oldValue & PLLE) == 0)
                 {
                     // "The steady state is obtained within 100 us" (PLLCSR, PLOCK)
-                    _pllLockCycle = _cpu.Cycles + _clockFrequency / 10_000;
+                    _pllLockCycle = _pllClock.Cycles + _clockFrequency / 10_000;
                 }
 
                 // PCKE "can only be set, if the PLL has been enabled earlier"
@@ -293,7 +304,7 @@ public class AttinyTimer1Peripheral
             cpu.Mmio.RegisterRead(_config.PLLCSR, _ =>
             {
                 var value = (byte)(_cpu.Mmio.Data[_config.PLLCSR] & ~PLOCK);
-                return (value & PLLE) != 0 && _cpu.Cycles >= _pllLockCycle ? (byte)(value | PLOCK) : value;
+                return (value & PLLE) != 0 && _pllClock!.Cycles >= _pllLockCycle ? (byte)(value | PLOCK) : value;
             });
         }
 
