@@ -91,11 +91,23 @@ public unsafe class Cpu
 	/// <see cref="Reset"/> returns to reset values. When not set it is 0x200 for cores
 	/// with a 22-bit PC (ATmega2560/2561) and 0x100 otherwise, never above the data size.
 	/// Independent of <see cref="StackLowLimit"/>. Boards set it explicitly (ATtiny: 0x60).
+	/// Setting it before the CPU has run also moves the reset stack pointer to <see cref="RamEnd"/>.
 	/// </summary>
 	public int RamStart {
 		get => Math.Min (_ramStart >= 0 ? _ramStart : (Pc22Bits ? 0x200 : RegisterSpace), Mmio.Data.Length);
-		set => _ramStart = value;
+		set {
+			_ramStart = value;
+			// A board sets this after the constructor has reset the CPU with the default layout
+			if (Cycles == 0) Sp = (ushort)RamEnd;
+		}
 	}
+
+	/// <summary>
+	/// The chip's last SRAM address (RAMEND), where the stack pointer points after a reset. The data
+	/// space is sized for SRAM that starts at 0x100, so a chip whose SRAM starts lower (the ATtinies,
+	/// at 0x60) ends that much lower too: 0x9F for the 64 bytes of an ATtiny13.
+	/// </summary>
+	public int RamEnd => Mmio.Data.Length - 1 - Math.Max (0, RegisterSpace - RamStart);
 	/// <summary>
 	/// The core variant this CPU models. Instructions the variant does not have throw
 	/// <see cref="AvrUnsupportedInstructionException"/> instead of executing; instructions
@@ -251,7 +263,7 @@ public unsafe class Cpu
 			Array.Clear (Mmio.Data, 0x20, ioEnd - 0x20);
 			for (var i = 0; i < preserved.Length; i++) Mmio.Data[_preservedOnReset[i]] = preserved[i];
 		}
-		Sp = (ushort)(Mmio.Data.Length - 1);
+		Sp = (ushort)RamEnd;
 		Mmio.Data[95] = 0;
 		_sregArith = 0;
 		Pc = 0;
