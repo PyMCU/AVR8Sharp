@@ -265,6 +265,9 @@ public class GpioPort
 	// not driven, and PINxn reads 0. And the pin of the clock output, an output the port does not drive.
 	private byte _disconnected;
 	private byte _clockOut;
+	// Pull-up overrides of the pins the fuses take (PUOE): kept where the override is off, forced on where PUOV is 1
+	private byte _pullUpKeep = 0xff;
+	private byte _pullUpForce;
 	private readonly int _didrMask;
 	// PUD of MCUCR for this port, and the PORTx address, read on every pin update
 	private readonly int _pullUpDisable;
@@ -427,9 +430,11 @@ public class GpioPort
 	/// are not driven and read 0 in PINx; <paramref name="clockOut"/> is the clock output, an output whose level the
 	/// port does not set (see <see cref="SelfProgrammingPeripheral"/>).
 	/// </summary>
-	internal void TakePins (byte disconnected, byte clockOut)
+	internal void TakePins (byte disconnected, byte clockOut, byte pullUp = 0, byte noPullUp = 0)
 	{
 		var changed = (byte)(_disconnected | _clockOut | disconnected | clockOut);
+		_pullUpKeep = (byte)~(pullUp | noPullUp);
+		_pullUpForce = pullUp;
 		_disconnected = disconnected;
 		_clockOut = clockOut;
 		_altValue &= (byte)~clockOut;
@@ -754,7 +759,9 @@ public class GpioPort
 		var ddr = EffectiveDdr (_cpu.Mmio.Data[_portConfig.DDR]);
 		var port = _cpu.Mmio.Data[_portConfig.PORT];
 		var bitMask = (byte)(1 << index);
-		var pullUp = (port & _pullUpMask & bitMask) != 0 && (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) == 0;
+		// An override (PUOE) decides the pull-up whatever PORTxn and PUD say
+		var pullUp = (_pullUpForce & bitMask) != 0 ||
+			(port & _pullUpMask & _pullUpKeep & bitMask) != 0 && (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) == 0;
 		var openState = pullUp ? PinState.InputPullup : PinState.Input;
 		// A released open-drain output does not pull up: the bus does
 		var highValue = (OpenCollector & bitMask) != 0 ? PinState.Input : PinState.High;
@@ -1213,8 +1220,13 @@ public class GpioPort
 		if (newValue == prevValue && ddr == _lastDdr) return;
 		_lastValue = newValue;
 		_lastDdr = ddr;
-		OnGpioChange?.Invoke(newValue, prevValue);
+		// An input shows its pull-up; the overrides of the pins the fuses take decide it there. Only worked out for a
+		// listener, so that a pin write without one pays nothing for it.
+		OnGpioChange?.Invoke(WithPullUpOverrides (newValue, ddr), WithPullUpOverrides (prevValue, ddr));
 	}
+
+	private byte WithPullUpOverrides (byte value, byte ddr) =>
+		(byte)((value & (_pullUpKeep | ddr)) | (_pullUpForce & ~ddr));
 }
 
 /// <param name="edgeNeedsIoClock">

@@ -168,7 +168,8 @@ public class SelfProgrammingPeripheral
         var xtal2 = cksel >= 4 ? 0x80 : 0;
         var reset = Unprogrammed(fuses, 15) ? 0x40 : 0;
         var clockOut = Unprogrammed(fuses, 6) ? 0 : 0x01;
-        return [new(0x25, (byte)(xtal1 | xtal2), 0, (byte)clockOut), new(0x28, (byte)reset, 0, 0)];
+        // Table 14-7: PC6 has PUOE RSTDISBL and PUOV 1, the reset pin's pull-up
+        return [new(0x25, (byte)(xtal1 | xtal2), 0, (byte)clockOut), new(0x28, (byte)reset, 0, 0, PullUp: (byte)reset)];
     }
 
     // ASSR: EXCLK bit 6, AS2 bit 5
@@ -202,7 +203,11 @@ public class SelfProgrammingPeripheral
     public static FusePinSet[] Atmega2560StatePins(int fuses, Func<ushort, byte> read)
     {
         var jtag = !Unprogrammed(fuses, 14) && (read(0x55) & 0x80) == 0;
-        return [new(0x34, 0, (byte)(!As2(read) ? 0 : Exclk(read) ? 0x10 : 0x18), 0), new(0x31, 0, (byte)(jtag ? 0xf0 : 0), 0)];
+        // Tables 13-22 and 13-23 give PG4 and PG3 PUOV 0; Table 13-19 gives PF7, PF5 and PF4 PUOV 1 ("the pull-up resistors
+        // on pins PF7(TDI), PF5(TMS), and PF4(TCK) will be activated even if a Reset occurs") and PF6 PUOV 0
+        var oscillator = (byte)(!As2(read) ? 0 : Exclk(read) ? 0x10 : 0x18);
+        return [new(0x34, 0, oscillator, 0, NoPullUp: oscillator),
+            new(0x31, 0, (byte)(jtag ? 0xf0 : 0), 0, PullUp: (byte)(jtag ? 0xb0 : 0), NoPullUp: (byte)(jtag ? 0x40 : 0))];
     }
 
     /// <summary>ATmega2560: the clock and RESET pins are its own; "The divided system clock can be output on the PE7 pin".</summary>
@@ -212,8 +217,9 @@ public class SelfProgrammingPeripheral
     // the RESET pin"; XTAL1 (and CLKI) "Used for all chip clock sources except internal calibrateble RC oscillator",
     // XTAL2 "all chip clock sources except internal calibrateble RC Oscillator and external clock. When used as a clock
     // pin, the pin can not be used as an I/O pin". The texts do not say DDxn and PORTxn read 0. The internal
-    // oscillators (the ATtiny85's PLL runs from the RC oscillator) leave both pins free.
-    private static FusePinSet[] AttinyFusePins(int fuses, byte xtal1, byte xtal2, byte reset, byte clockOut)
+    // oscillators (the ATtiny85's PLL runs from the RC oscillator) leave both pins free. The override tables give the
+    // RESET pin PUOV 1; the ATtiny24/44/84's give its clock pins PUOV 0 (Table 10-9), the ATtiny25/45/85's no override.
+    private static FusePinSet[] AttinyFusePins(int fuses, byte xtal1, byte xtal2, byte reset, byte clockOut, bool clockPinsNoPullUp)
     {
         var cksel = fuses & 0x0f;
         var crystal = cksel >= 8 || cksel == 6;
@@ -221,20 +227,25 @@ public class SelfProgrammingPeripheral
         var resetPin = Unprogrammed(fuses, 15) ? reset : 0;
         // ATtiny85: "Crystal oscillators (XTAL1, XTAL2) can not be used for clock output on CLKO"
         var output = Unprogrammed(fuses, 6) || (clockPins & clockOut) != 0 ? 0 : clockOut;
-        return [new(0x38, 0, (byte)(clockPins | resetPin), (byte)output)];
+        return [new(0x38, 0, (byte)(clockPins | resetPin), (byte)output, PullUp: (byte)resetPin,
+            NoPullUp: (byte)(clockPinsNoPullUp ? clockPins : 0))];
     }
 
     /// <summary>ATtiny25/45/85: RESET on PB5, XTAL1/CLKI on PB3, XTAL2 on PB4, CLKO on PB4.</summary>
-    public static FusePinSet[] Attiny85FusePins(int fuses) => AttinyFusePins(fuses, 0x08, 0x10, 0x20, 0x10);
+    public static FusePinSet[] Attiny85FusePins(int fuses) => AttinyFusePins(fuses, 0x08, 0x10, 0x20, 0x10, false);
 
     /// <summary>ATtiny24/44/84: RESET on PB3, XTAL1/CLKI on PB0, XTAL2 on PB1, CKOUT on PB2.</summary>
-    public static FusePinSet[] AttinyX4FusePins(int fuses) => AttinyFusePins(fuses, 0x01, 0x02, 0x08, 0x04);
+    public static FusePinSet[] AttinyX4FusePins(int fuses) => AttinyFusePins(fuses, 0x01, 0x02, 0x08, 0x04, true);
 
     /// <summary>
     /// ATtiny13A: RESET on PB5 with RSTDISBL (high fuse bit 0) unprogrammed, by its override table (Table 10-4, which
     /// has no entry for CLKI on PB3: an external clock leaves the port alone). It has no clock output.
     /// </summary>
-    public static FusePinSet[] Attiny13FusePins(int fuses) => [new(0x38, 0, (byte)(Unprogrammed(fuses, 8) ? 0x20 : 0), 0)];
+    public static FusePinSet[] Attiny13FusePins(int fuses)
+    {
+        var reset = (byte)(Unprogrammed(fuses, 8) ? 0x20 : 0);
+        return [new(0x38, 0, reset, 0, PullUp: reset)];
+    }
 
     public static readonly SelfProgrammingConfig Atmega328PConfig = new SelfProgrammingConfig
     {
@@ -810,7 +821,8 @@ public class SelfProgrammingPeripheral
             mmio.SetTakenBits((ushort)(set.Port - 2), set.ReadZero);
             mmio.SetTakenBits((ushort)(set.Port - 1), set.ReadZero);
             mmio.SetTakenBits(set.Port, set.ReadZero);
-            if (_cpu.GpioByPort.TryGetValue(set.Port, out var port)) port.TakePins(set.Disconnected, set.ClockOut);
+            if (_cpu.GpioByPort.TryGetValue(set.Port, out var port))
+                port.TakePins(set.Disconnected, set.ClockOut, set.PullUp, set.NoPullUp);
         }
     }
 
@@ -820,7 +832,7 @@ public class SelfProgrammingPeripheral
         {
             if (sets[i].Port != set.Port) continue;
             sets[i] = new(set.Port, (byte)(sets[i].ReadZero | set.ReadZero), (byte)(sets[i].Disconnected | set.Disconnected),
-                (byte)(sets[i].ClockOut | set.ClockOut));
+                (byte)(sets[i].ClockOut | set.ClockOut), (byte)(sets[i].PullUp | set.PullUp), (byte)(sets[i].NoPullUp | set.NoPullUp));
             return;
         }
         sets[count++] = set;
@@ -1192,4 +1204,6 @@ public class SelfProgrammingConfig
 /// clock in phase with it falls, so the synchroniser figure does not settle the level; low is a choice.
 /// </summary>
 /// <param name="Port">Data address of PORTx.</param>
-public readonly record struct FusePinSet(ushort Port, byte ReadZero, byte Disconnected, byte ClockOut);
+/// <param name="PullUp">Pins whose pull-up the override turns on whatever PORTx and PUD say (PUOE 1, PUOV 1): the RESET pins.</param>
+/// <param name="NoPullUp">Pins whose pull-up the override turns off (PUOE 1, PUOV 0).</param>
+public readonly record struct FusePinSet(ushort Port, byte ReadZero, byte Disconnected, byte ClockOut, byte PullUp = 0, byte NoPullUp = 0);
