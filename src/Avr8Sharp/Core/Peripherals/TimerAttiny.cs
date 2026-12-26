@@ -135,6 +135,8 @@ public class AttinyTimer1Peripheral
 
     // Time is counted in units that divide both a CPU cycle and a timer clock evenly.
     private ulong _lastUnit;
+    // The prescaler runs free from this cycle of the timer's clock (reset, or PSR1), whatever CS13:0 select
+    private ulong _prescalerEpoch;
     private ulong _cycleUnits = 1;
     private ulong _clockUnits;
     private int _tcnt;
@@ -252,6 +254,7 @@ public class AttinyTimer1Peripheral
             Count(false);
             if ((value & PSR1) != 0)
             {
+                _prescalerEpoch = _clock.Cycles;
                 _lastUnit = _clock.Cycles * _cycleUnits;
             }
 
@@ -357,6 +360,7 @@ public class AttinyTimer1Peripheral
     {
         _clockUnits = 0;
         _lastUnit = 0;
+        _prescalerEpoch = _clock.Cycles;
         _tcnt = 0;
         _tcntNext = 0;
         _tcntUpdated = false;
@@ -420,7 +424,10 @@ public class AttinyTimer1Peripheral
             // shortcut: an edge still held back by the dead time lands at once when the clock changes
             ApplyRise(0, ulong.MaxValue - 1);
             ApplyRise(1, ulong.MaxValue - 1);
-            _lastUnit = divider != 0 ? _clock.Cycles * _cycleUnits : 0;
+            // The prescaler is one free-running counter and CS13:0 pick a tap of it: a write to TCCR1 does not
+            // restart it, so the next count comes on the next edge of the tap, counted from the last reset
+            var epoch = _prescalerEpoch * _cycleUnits;
+            _lastUnit = divider != 0 ? epoch + (_clock.Cycles * _cycleUnits - epoch) / _clockUnits * _clockUnits : 0;
             _updateDivider = false;
             // The TCCR1 write that asked for the new divider queued a count of its own: keep one
             _cpu.CancelClockEvent(_countEvent);
@@ -557,7 +564,7 @@ public class AttinyTimer1Peripheral
         _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)Math.Min(cycles, int.MaxValue), _clock);
     }
 
-    /// <summary>Applies a new clock source or prescaler on the next cycle, restarting the prescaler.</summary>
+    /// <summary>Applies a new clock source or prescaler tap on the next cycle.</summary>
     private void UpdateDivider()
     {
         _updateDivider = true;

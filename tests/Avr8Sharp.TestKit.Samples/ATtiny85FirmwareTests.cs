@@ -294,6 +294,8 @@ public class ATtiny85FirmwareTests
             // An edge can show up one cycle late: events run at the end of the instruction in progress
             Assert.That(periodsBefore, Has.All.InRange(16_383, 16_385));
             Assert.That(pb1.Periods(switched + 800_000), Has.All.InRange(16_383, 16_385));
+            // analogWrite writes TCCR1 again with the same clock select: the prescaler runs on, the period holds
+            Assert.That(pb1.Periods(800_000), Has.All.InRange(16_383, 16_385));
         });
     }
 }

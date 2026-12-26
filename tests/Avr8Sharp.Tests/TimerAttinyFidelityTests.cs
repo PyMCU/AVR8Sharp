@@ -152,14 +152,14 @@ public class TimerAttinyFidelity : AvrTestBase
         ["Normal CS=1 C=9 A=9 B=0 step=3"] = "5a9788c93c7d1e3a",
         ["Normal CS=1 C=99 A=150 B=1 step=1"] = "a0a7f264c6f93322",
         ["Normal CS=1 C=99 A=150 B=1 step=3"] = "1152f588f11c1567",
-        ["Normal CS=3 C=255 A=0 B=128 step=1"] = "5850399c7076bc6f",
-        ["Normal CS=3 C=255 A=0 B=128 step=3"] = "9fe9b12ee7cf0521",
-        ["Normal CS=3 C=99 A=25 B=99 step=1"] = "8c658179c9db0de1",
-        ["Normal CS=3 C=99 A=25 B=99 step=3"] = "544ab78e83794930",
-        ["Normal CS=3 C=9 A=9 B=0 step=1"] = "e5277cde70124cec",
-        ["Normal CS=3 C=9 A=9 B=0 step=3"] = "a3caa3e7fb22f125",
-        ["Normal CS=3 C=99 A=150 B=1 step=1"] = "7544c0fb9ddf00ee",
-        ["Normal CS=3 C=99 A=150 B=1 step=3"] = "155c0f3c29990e8a",
+        ["Normal CS=3 C=255 A=0 B=128 step=1"] = "667810c7b94aa9af",
+        ["Normal CS=3 C=255 A=0 B=128 step=3"] = "e1889a1fb04c73c6",
+        ["Normal CS=3 C=99 A=25 B=99 step=1"] = "7c2079bd6bfb71fd",
+        ["Normal CS=3 C=99 A=25 B=99 step=3"] = "67cbf81faf620501",
+        ["Normal CS=3 C=9 A=9 B=0 step=1"] = "c07e9a44a2fe68c1",
+        ["Normal CS=3 C=9 A=9 B=0 step=3"] = "17de8a83be21f917",
+        ["Normal CS=3 C=99 A=150 B=1 step=1"] = "9e59acb3c1b673c0",
+        ["Normal CS=3 C=99 A=150 B=1 step=3"] = "f8b41b24234f78df",
         ["CTC1 CS=1 C=255 A=0 B=128 step=1"] = "cae021295eccc62a",
         ["CTC1 CS=1 C=255 A=0 B=128 step=3"] = "61af842ba4f360b0",
         ["CTC1 CS=1 C=99 A=25 B=99 step=1"] = "4cecb1f962a7ce3b",
@@ -168,14 +168,14 @@ public class TimerAttinyFidelity : AvrTestBase
         ["CTC1 CS=1 C=9 A=9 B=0 step=3"] = "14584123d82cee3f",
         ["CTC1 CS=1 C=99 A=150 B=1 step=1"] = "219c97ce343e4806",
         ["CTC1 CS=1 C=99 A=150 B=1 step=3"] = "79d33e7b2105ae3d",
-        ["CTC1 CS=3 C=255 A=0 B=128 step=1"] = "5850399c7076bc6f",
-        ["CTC1 CS=3 C=255 A=0 B=128 step=3"] = "9fe9b12ee7cf0521",
-        ["CTC1 CS=3 C=99 A=25 B=99 step=1"] = "b0255712255ee434",
-        ["CTC1 CS=3 C=99 A=25 B=99 step=3"] = "112e736662f13130",
-        ["CTC1 CS=3 C=9 A=9 B=0 step=1"] = "789526f06bc76003",
-        ["CTC1 CS=3 C=9 A=9 B=0 step=3"] = "398664ac8861f4d3",
-        ["CTC1 CS=3 C=99 A=150 B=1 step=1"] = "51441dab87df1c0b",
-        ["CTC1 CS=3 C=99 A=150 B=1 step=3"] = "2fb7670ada5bf8ca",
+        ["CTC1 CS=3 C=255 A=0 B=128 step=1"] = "667810c7b94aa9af",
+        ["CTC1 CS=3 C=255 A=0 B=128 step=3"] = "e1889a1fb04c73c6",
+        ["CTC1 CS=3 C=99 A=25 B=99 step=1"] = "5e4fd7f7376e57ef",
+        ["CTC1 CS=3 C=99 A=25 B=99 step=3"] = "170f2726e86d6000",
+        ["CTC1 CS=3 C=9 A=9 B=0 step=1"] = "2c41269a92d66384",
+        ["CTC1 CS=3 C=9 A=9 B=0 step=3"] = "c73807f3c7a8e2a8",
+        ["CTC1 CS=3 C=99 A=150 B=1 step=1"] = "9d6f7460f7fbf59b",
+        ["CTC1 CS=3 C=99 A=150 B=1 step=3"] = "05076c206edf2383",
         ["PWM1A CS=1 C=255 A=0 B=128 step=1"] = "fe1b3235a62f8081",
         ["PWM1A CS=1 C=255 A=0 B=128 step=3"] = "4ae284cf8e0b26d7",
         ["PWM1A CS=1 C=99 A=25 B=99 step=1"] = "bdc4775885c47e86",
@@ -184,14 +184,14 @@ public class TimerAttinyFidelity : AvrTestBase
         ["PWM1A CS=1 C=9 A=9 B=0 step=3"] = "5350b0acae25c614",
         ["PWM1A CS=1 C=99 A=150 B=1 step=1"] = "590f3523e70c482f",
         ["PWM1A CS=1 C=99 A=150 B=1 step=3"] = "71ecd51fdb14f804",
-        ["PWM1A CS=3 C=255 A=0 B=128 step=1"] = "6bbb5f4ac2a91103",
-        ["PWM1A CS=3 C=255 A=0 B=128 step=3"] = "fde3bf01d367e924",
-        ["PWM1A CS=3 C=99 A=25 B=99 step=1"] = "868d7ed0095f5c13",
-        ["PWM1A CS=3 C=99 A=25 B=99 step=3"] = "a611ffdf62f8759b",
-        ["PWM1A CS=3 C=9 A=9 B=0 step=1"] = "b902e98b1e51fe6b",
-        ["PWM1A CS=3 C=9 A=9 B=0 step=3"] = "dc49e6ede0a1707e",
-        ["PWM1A CS=3 C=99 A=150 B=1 step=1"] = "c0dfa4b5278ee70a",
-        ["PWM1A CS=3 C=99 A=150 B=1 step=3"] = "ecc556c18bc4568c",
+        ["PWM1A CS=3 C=255 A=0 B=128 step=1"] = "5fe2e6982817ecdc",
+        ["PWM1A CS=3 C=255 A=0 B=128 step=3"] = "96746f6c8fa5bed5",
+        ["PWM1A CS=3 C=99 A=25 B=99 step=1"] = "0415079098cbf87f",
+        ["PWM1A CS=3 C=99 A=25 B=99 step=3"] = "33ff9c9f4dd415f1",
+        ["PWM1A CS=3 C=9 A=9 B=0 step=1"] = "7cc7d5ce953bb892",
+        ["PWM1A CS=3 C=9 A=9 B=0 step=3"] = "491dc89ed97fc1bc",
+        ["PWM1A CS=3 C=99 A=150 B=1 step=1"] = "323e4ce222b0fa48",
+        ["PWM1A CS=3 C=99 A=150 B=1 step=3"] = "f4f098b2225a2d26",
         ["PWM1B CS=1 C=255 A=0 B=128 step=1"] = "9c3fa5f50ba13f34",
         ["PWM1B CS=1 C=255 A=0 B=128 step=3"] = "c55e32392eb8e3de",
         ["PWM1B CS=1 C=99 A=25 B=99 step=1"] = "1a26b107d2d30615",
@@ -200,14 +200,14 @@ public class TimerAttinyFidelity : AvrTestBase
         ["PWM1B CS=1 C=9 A=9 B=0 step=3"] = "5a3bbcdf66a97802",
         ["PWM1B CS=1 C=99 A=150 B=1 step=1"] = "d0d1e958ac7c01c9",
         ["PWM1B CS=1 C=99 A=150 B=1 step=3"] = "d964e31500e51821",
-        ["PWM1B CS=3 C=255 A=0 B=128 step=1"] = "f2ba6e2f9801147a",
-        ["PWM1B CS=3 C=255 A=0 B=128 step=3"] = "d240b595476cfd32",
-        ["PWM1B CS=3 C=99 A=25 B=99 step=1"] = "b00e4fdf199defaa",
-        ["PWM1B CS=3 C=99 A=25 B=99 step=3"] = "c7f5a27bb19af65c",
-        ["PWM1B CS=3 C=9 A=9 B=0 step=1"] = "cceec725cd3e2289",
-        ["PWM1B CS=3 C=9 A=9 B=0 step=3"] = "af0128a859edad2b",
-        ["PWM1B CS=3 C=99 A=150 B=1 step=1"] = "5587c40a9dd7edbb",
-        ["PWM1B CS=3 C=99 A=150 B=1 step=3"] = "543ceb70f40af921",
+        ["PWM1B CS=3 C=255 A=0 B=128 step=1"] = "8f74f8128b594865",
+        ["PWM1B CS=3 C=255 A=0 B=128 step=3"] = "e36a933befb1b74e",
+        ["PWM1B CS=3 C=99 A=25 B=99 step=1"] = "4576f69cba7e5a94",
+        ["PWM1B CS=3 C=99 A=25 B=99 step=3"] = "d3af7a13dae1445f",
+        ["PWM1B CS=3 C=9 A=9 B=0 step=1"] = "4f7a3cf2b95c30ef",
+        ["PWM1B CS=3 C=9 A=9 B=0 step=3"] = "5b71932d675faf8d",
+        ["PWM1B CS=3 C=99 A=150 B=1 step=1"] = "fe5d2e8de403ad7b",
+        ["PWM1B CS=3 C=99 A=150 B=1 step=3"] = "3aa0c6a5e9eb0951",
         ["PWM1A+PWM1B CS=1 C=255 A=0 B=128 step=1"] = "9c3fa5f50ba13f34",
         ["PWM1A+PWM1B CS=1 C=255 A=0 B=128 step=3"] = "c55e32392eb8e3de",
         ["PWM1A+PWM1B CS=1 C=99 A=25 B=99 step=1"] = "16a83e9e7f0cc173",
@@ -216,14 +216,14 @@ public class TimerAttinyFidelity : AvrTestBase
         ["PWM1A+PWM1B CS=1 C=9 A=9 B=0 step=3"] = "35b7fc08b3857164",
         ["PWM1A+PWM1B CS=1 C=99 A=150 B=1 step=1"] = "42b35c8dbf56d455",
         ["PWM1A+PWM1B CS=1 C=99 A=150 B=1 step=3"] = "c9a217a40d61b791",
-        ["PWM1A+PWM1B CS=3 C=255 A=0 B=128 step=1"] = "f2ba6e2f9801147a",
-        ["PWM1A+PWM1B CS=3 C=255 A=0 B=128 step=3"] = "d240b595476cfd32",
-        ["PWM1A+PWM1B CS=3 C=99 A=25 B=99 step=1"] = "836fc32200b51712",
-        ["PWM1A+PWM1B CS=3 C=99 A=25 B=99 step=3"] = "7af44c931fd6ddb3",
-        ["PWM1A+PWM1B CS=3 C=9 A=9 B=0 step=1"] = "b68e36b09a913fdb",
-        ["PWM1A+PWM1B CS=3 C=9 A=9 B=0 step=3"] = "860c1500063d171d",
-        ["PWM1A+PWM1B CS=3 C=99 A=150 B=1 step=1"] = "18c00afaa1d76c6b",
-        ["PWM1A+PWM1B CS=3 C=99 A=150 B=1 step=3"] = "be370f82c8955529",
+        ["PWM1A+PWM1B CS=3 C=255 A=0 B=128 step=1"] = "8f74f8128b594865",
+        ["PWM1A+PWM1B CS=3 C=255 A=0 B=128 step=3"] = "e36a933befb1b74e",
+        ["PWM1A+PWM1B CS=3 C=99 A=25 B=99 step=1"] = "99cf6025a3801ce7",
+        ["PWM1A+PWM1B CS=3 C=99 A=25 B=99 step=3"] = "e792732dbafbc3a9",
+        ["PWM1A+PWM1B CS=3 C=9 A=9 B=0 step=1"] = "921324fa47edc935",
+        ["PWM1A+PWM1B CS=3 C=9 A=9 B=0 step=3"] = "a19c882b0a8016fb",
+        ["PWM1A+PWM1B CS=3 C=99 A=150 B=1 step=1"] = "b2471aa3daa6b00b",
+        ["PWM1A+PWM1B CS=3 C=99 A=150 B=1 step=3"] = "3dfac425ee9ee271",
     };
 
     [TestCaseSource(nameof(RecordCases))]
@@ -388,14 +388,40 @@ public class TimerAttinyFidelity : AvrTestBase
         EnablePck();
         Cpu.WriteData(TCCR1, 5);
         Start(1);
-        RunTo(1 + 20);
-        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(10));
-        RunTo(1 + 21);
+        RunTo(21);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(10), "counts on the even cycles, from the reset of the prescaler");
         Cpu.WriteData(GTCCR, PSR1);
-        RunTo(1 + 22);
+        RunTo(22);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(10), "the half count before PSR1 is lost");
-        RunTo(1 + 23);
+        RunTo(23);
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(11));
+    }
+
+    [Test(Description = "The prescaler runs free: writing TCCR1 again with the same clock select does not restart it")]
+    public void RewritingTccr1KeepsThePrescalerPhase()
+    {
+        Cpu.WriteData(TCCR1, 7); // CK/64
+        Start(1);
+        RunTo(64 * 5 + 40);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(5));
+
+        Cpu.WriteData(TCCR1, 7); // as analogWrite does when it sets the mode bits again
+        RunTo(64 * 6 - 1);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(5));
+        RunTo(64 * 6);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(6), "the count still comes on the prescaler tick, 24 cycles after the write");
+    }
+
+    [Test(Description = "A timer enabled between two prescaler ticks takes its first count on the next tick, not a full period later")]
+    public void FirstCountComesOnThePrescalerTick()
+    {
+        Start(1);
+        RunTo(100);
+        Cpu.WriteData(TCCR1, 7); // CK/64, written 36 cycles into a prescaler period
+        RunTo(127);
+        Assert.That(Cpu.ReadData(TCNT1), Is.Zero);
+        RunTo(128);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(1));
     }
 
     [Test(Description = "With a 16 MHz CPU clock (the PLL as system clock) PCK/1 gives four counts per CPU cycle")]
