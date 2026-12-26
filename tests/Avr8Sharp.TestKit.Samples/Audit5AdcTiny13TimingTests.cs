@@ -467,4 +467,15 @@ public class Audit5AdcTiny13TimingTests
         sim.RunToBreak();
         Assert.That((sim.Data[20], sim.Data[21]), Is.EqualTo((0x99, 0x81)));
     }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    [Description("14.4 Figure 14-2 ADC Auto Trigger Logic: the edge detector is ahead of the ADATE gate, so writing ADATE while the selected flag is already set (ACI, ADTS = 001) is no positive edge and starts nothing")]
+    public void Adate_Written_With_The_Flag_Set_Starts_Nothing(bool sts)
+    {
+        var samples = 0;
+        var p = new Prog().Ldi(16, 0x01).Ldi(17, 0xA2).Write(ADCSRB, 16, false, 20).Write(ADCSRA, 17, sts, 30).Read(ADCSRA, 20, false, 200);
+        var sim = Run(p, s => { ComparatorRises(s); s.Adc.ReadChannelVolts = _ => { samples++; return 1.0; }; });
+        Assert.That((sim.Data[0x28] & 0x10, samples, sim.Data[20]), Is.EqualTo((0x10, 0, 0xA2)));
+    }
 }
