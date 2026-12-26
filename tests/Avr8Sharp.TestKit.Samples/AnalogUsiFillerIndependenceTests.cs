@@ -142,10 +142,13 @@ public class AnalogUsiFillerIndependenceTests
     // that clock or trigger the peripheral (Timer.Trigger)
     enum Timer { None, Drop, Trigger }
 
+    // The timers' dates hold under every filler: every event is compared as it is
+    const bool Strict = true;
+
     static List<string> View(Run run, ulong end, Func<string, Timer>? timer)
     {
         var trace = run.Until(end);
-        if (timer == null) return trace;
+        if (Strict || timer == null) return trace;
         var view = new List<string>();
         ulong anchor = 0;
         var count = 0;
@@ -255,7 +258,7 @@ public class AnalogUsiFillerIndependenceTests
                         break;
                 }
             }
-        }, fixedVolts: adts >= 3), Plain, adts switch
+        }, fixedVolts: !Strict && adts >= 3), Plain, adts switch
         {
             3 => TimerFlags("flag 35/02", "flag 35/", "flag 36/"),
             4 => TimerFlags("flag 35/01", "flag 35/", "flag 36/"),

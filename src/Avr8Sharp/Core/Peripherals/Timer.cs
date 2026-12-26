@@ -1148,7 +1148,7 @@ public class TimerPeripheral
         {
             if (level == _icpFiltered) return;
             _icpFiltered = level;
-            CaptureOnEdge();
+            CaptureOnEdge(late);
             return;
         }
 
@@ -1161,7 +1161,7 @@ public class TimerPeripheral
         if (late >= 4)
         {
             _icpFiltered = level;
-            CaptureOnEdge();
+            CaptureOnEdge(late - 4);
             return;
         }
         _icncEvent = _cpu.ScheduleClockEvent(_icncAction!, (int)(4 - late), _clock);
@@ -1170,16 +1170,19 @@ public class TimerPeripheral
     private void IcncElapsed()
     {
         _icpFiltered = !_icpFiltered;
-        CaptureOnEdge();
+        CaptureOnEdge(_cpu.Cycles - Math.Min(_cpu.EventCycle, _cpu.Cycles));
     }
 
-    // ICRn takes the count as the edge reaches it: an event served late by the instruction in progress captures late
-    // by as much, as every clock event of the timer acts
-    private void CaptureOnEdge()
+    // ICRn takes the count of the cycle the edge reaches it, `late` cycles ago when its event is served after an
+    // instruction that spans that cycle
+    private void CaptureOnEdge(ulong late)
     {
         var risingEdgeSelected = (_cpu.Mmio.Data[_config.TCCRB] & 0x40) != 0;
-        if (_icpFiltered == risingEdgeSelected) TriggerCapture();
+        if (_icpFiltered == risingEdgeSelected) TriggerCapture(late);
     }
+
+    // Count(false) counts up to here and no further: the clocks after it are left to the count event
+    private ulong _countUpTo = ulong.MaxValue;
 
     private byte ReadTcnt(ushort addr)
     {
@@ -1365,13 +1368,17 @@ public class TimerPeripheral
     /// Captures the current TCNT value into ICR and sets the ICF flag.
     /// Only has effect on 16-bit timers that have a capture interrupt configured.
     /// </summary>
-    public void TriggerCapture()
+    public void TriggerCapture() => TriggerCapture(0);
+
+    private void TriggerCapture(ulong late)
     {
         // With ICRn as TOP the input capture function is disabled
         if (!_hasCaptureInterrupt || _capt == null || _topValue == TOP_ICR) return;
 
-        // Capture current TCNT value into ICR (per AVR spec §16.6.3)
+        // Capture the TCNT value of the edge's cycle into ICR (per AVR spec §16.6.3)
+        if (late != 0) _countUpTo = Now - Math.Min(late, Now);
         Count(false);
+        _countUpTo = ulong.MaxValue;
         _icr = _tcnt;
         UpdateCachedTop();
         Reschedule();
@@ -1484,7 +1491,7 @@ public class TimerPeripheral
         // that spans the cycle it was due on, the clocks after its cycle are left to the next occurrence, which then
         // falls on a cycle that has passed and is served in the same pass, on that cycle. So what a clock moves is dated
         // by the clock and not by the instruction that ran before it
-        var countTo = reschedule ? TimeOfCycle(_cpu.EventCycle) : Now;
+        var countTo = reschedule ? TimeOfCycle(_cpu.EventCycle) : Math.Min(Now, _countUpTo);
         // Wrapping: the last tick of a prescaler phase may lie before the timer's time 0
         var delta = (long)(countTo - _lastCycle) > 0 ? countTo - _lastCycle : 0;
 
@@ -2049,18 +2056,15 @@ public class TimerPeripheral
                 if (_count == 0 && !_serving) _cpu.CancelClockEvent(_event);
                 return;
             }
-            if (_count == 0 && due <= now && !_serving)
-            {
-                _arrive(level, now - due);
-                return;
-            }
             // shortcut: edges far closer than the datasheet allows; the oldest arrives early to make room
             if (_count == Capacity) ArriveHead(now);
             var tail = (_head + _count) & (Capacity - 1);
             _due[tail] = due;
             _level[tail] = level;
-            // While Serve runs, it schedules what is left when it ends
-            if (++_count == 1 && !_serving) _event = _cpu.ScheduleClockEvent(_serve, (int)(due - now), _clock);
+            // While Serve runs, it schedules what is left when it ends. An edge that has arrived already (its event was
+            // served late) is served on its own cycle, so that what it does carries that date
+            if (++_count == 1 && !_serving)
+                _event = due <= now ? _cpu.ScheduleClockEventAt(_serve, cycle) : _cpu.ScheduleClockEvent(_serve, (int)(due - now), _clock);
         }
 
         // An edge arriving can move a pin whose listener adds another
