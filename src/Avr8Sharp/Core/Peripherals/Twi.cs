@@ -100,7 +100,8 @@ public class TwiPeripheral
 
         Port = 0x2b, // PORTD
         SdaPin = 1,
-        SclPin = 0
+        SclPin = 0,
+        AbortsSleepAddressMatchOnOtherWake = true
     };
 
     private readonly Cpu _cpu;
@@ -169,6 +170,8 @@ public class TwiPeripheral
     private byte _driveLow;
     private bool _applying;
     private bool _applyAgain;
+    // The address being shifted in began with a START seen while sleep stopped the TWI's clock
+    private bool _matchAsleep;
     // Between a START and a STOP seen on the pins, and the TWI clock cycle of that START
     private bool _busBusy;
     private ulong _busStartAt;
@@ -1239,6 +1242,7 @@ public class TwiPeripheral
 
         BusStop();
         _slavePins = high ? SlavePins.Idle : SlavePins.Address;
+        _matchAsleep = !high && _clock.StoppedBySleep;
         _slaveBits = 0;
         _slaveShift = 0;
         _slaveSdaLow = false;
@@ -1287,6 +1291,20 @@ public class TwiPeripheral
             return;
         }
         if (_wire != Wire.None || !BusOnPins || _clock.PowerReduced) return;
+        // ATmega2560: "If another interrupt (for example, INT0) occurs during TWI Power-down address match and wakes up
+        // the CPU, the TWI aborts operation and return to it's idle state" (Address Match Unit). The clock running
+        // again before this address was matched means something else woke the chip.
+        if (_matchAsleep && _clock.Running)
+        {
+            _matchAsleep = false;
+            if (_config.AbortsSleepAddressMatchOnOtherWake && _slavePins is SlavePins.Address or SlavePins.AddressAck)
+            {
+                _slavePins = SlavePins.Ignore;
+                _slaveSdaLow = _wonByOther = false;
+                ApplyPins();
+                return;
+            }
+        }
         // Only the address match runs on the bus clock: the bits of a data byte need clkI/O, which sleep stops
         if (!_clock.Running && _slavePins is not (SlavePins.Address or SlavePins.AddressAck)) return;
 
@@ -1325,6 +1343,8 @@ public class TwiPeripheral
                 _slaveSdaLow = false;
                 if (_wonByOther) CompleteArbitrationLost((byte)(_slaveShift >> 1), (_slaveShift & 1) == 0);
                 else Addressed(_slaveMatch, (byte)_slaveShift);
+                // Matched: the wake-up that follows is this TWI's own
+                _matchAsleep = false;
                 _slavePins = _slaveMatch == SlaveRole.Transmitter ? SlavePins.Transmit : SlavePins.Receive;
                 _slaveBits = 0;
                 _slaveShift = 0;
@@ -1418,6 +1438,12 @@ public struct TwiConfig
     public ushort Port { get; init; }
     public byte SdaPin { get; init; }
     public byte SclPin { get; init; }
+
+    /// <summary>
+    /// Another interrupt that wakes the CPU during an address match in sleep makes the TWI abort it and return to its
+    /// idle state (ATmega2560 datasheet, Address Match Unit). The ATmega328P datasheet does not say so.
+    /// </summary>
+    public bool AbortsSleepAddressMatchOnOtherWake { get; init; }
 }
 
 public interface ITwiEventHandler
