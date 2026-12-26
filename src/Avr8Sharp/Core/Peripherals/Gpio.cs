@@ -1469,7 +1469,8 @@ public class GpioPort
 		// Another change came while this one was on its way: its flag is still to come
 		if (_pinChangeDue <= _cpu.EventCycle) return;
 		_pinChangeScheduled = true;
-		_cpu.ScheduleClockEvent (_setPinChangeFlag!, (int)Math.Max (1, (long)(_pinChangeDue - _cpu.Cycles)));
+		// On its own cycle, which may have passed while an instruction ran: not one cycle after the event that came late
+		_cpu.ScheduleClockEventAt (_setPinChangeFlag!, _pinChangeDue);
 	}
 
 	private ExternalInterrupt? GetExternalInterrupt (byte index)
