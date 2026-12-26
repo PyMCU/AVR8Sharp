@@ -218,8 +218,12 @@ public class UsartPeripheral
     private readonly Action _rxSampleAction;
     private ClockEventHandle _rxSampleEvent;
     private bool _rxPinFrame;
-    // A tick of the baud rate generator, on _clock: it ticks every UBRR + 1 cycles from the last UBRRL write
+    // The baud rate generator, on _clock: its ticks are at _baudPhase + k (UBRR + 1), tick k numbered _baudIndex + k for
+    // the dividers of txclk. _baudPhase is the cycle of the last UBRRnL write or reset, which loads the counter and is no
+    // tick, or the tick where a UBRRnH write made the counter reload with a new value.
     private ulong _baudPhase;
+    private ulong _baudIndex;
+    private bool _baudPhaseIsTick;
     private ulong _rxFrameStart;
     private int _rxBit;
     private int _rxSample;
@@ -569,8 +573,19 @@ public class UsartPeripheral
         {
             if (_clock.PowerReduced) return true;
             // Bits 15:12 are reserved and read-only: "a 12-bit register" (UBRRnL and UBRRnH)
+            // The down-counter "is loaded with the UBRRn value each time the counter has counted down to zero or when the
+            // UBRRnL Register is written" (Internal Clock Generation): the count in progress runs out at the old value,
+            // and the ticks after it are spaced by the new one
+            if (_clock.Cycles >= _baudPhase)
+            {
+                var k = BaudTicksTo(_clock.Cycles);
+                _baudPhase += k * (ulong)(UBRR + 1);
+                _baudIndex += k;
+                _baudPhaseIsTick = true;
+            }
             _cpu.Mmio.Data[_config.UBRRH] = (byte)(value & 0x0F);
             UpdateCalculatedValues();
+            ReloadTransmitter();
             OnConfigurationChange?.Invoke();
             return true;
         });
@@ -580,7 +595,7 @@ public class UsartPeripheral
             if (_clock.PowerReduced) return true;
             // The down-counter "is loaded with the UBRRn value each time the counter has counted down to zero or
             // when the UBRRnL Register is written" (Internal Clock Generation - The Baud Rate Generator)
-            _baudPhase = _clock.Cycles;
+            RestartBaudCount();
             _cpu.Mmio.Data[_config.UBRRL] = value;
             UpdateCalculatedValues();
             if (_xckFree) ScheduleFreeXck(_baudPhase + (ulong)(UBRR + 1));
@@ -629,13 +644,10 @@ public class UsartPeripheral
             _cpu.SetInterruptFlag(_udre);
             return;
         }
-        // A choice, as the datasheet does not say how the divider is phased: it counts from the last UBRRnL write, which
-        // also reloads the down-counter, so txclk ticks every Multiplier (UBRR + 1) cycles from it. A byte written on
-        // the cycle of a tick goes with that tick; the cycle of the UBRRnL write is none: "A clock is generated each
-        // time the counter reaches zero", and the write only loads it (Internal Clock Generation).
-        var period = (ulong)(Multiplier * (UBRR + 1));
+        // A byte written on the cycle of a tick goes with that tick; the cycle of the UBRRnL write is none: "A clock is
+        // generated each time the counter reaches zero", and the write only loads it (Internal Clock Generation)
         var now = _clock.Cycles;
-        var wait = now == _baudPhase ? period : (period - (now - _baudPhase) % period) % period;
+        var wait = NextBaudTick(now, Multiplier) - now;
         _txLoadDue = now + wait;
         if (wait == 0)
         {
@@ -644,6 +656,33 @@ public class UsartPeripheral
         }
         _txLoadPending = true;
         _txLoadEvent = _cpu.ScheduleClockEvent(_txLoadAction, (int)wait, _clock);
+    }
+
+    private void RestartBaudCount()
+    {
+        _baudPhase = _clock.Cycles;
+        _baudIndex = 0;
+        _baudPhaseIsTick = false;
+    }
+
+    // How many periods of the current UBRR from _baudPhase to the first tick at or after now
+    private ulong BaudTicksTo(ulong now)
+    {
+        if (now <= _baudPhase) return _baudPhaseIsTick ? 0UL : 1UL;
+        var p = (ulong)(UBRR + 1);
+        return (now - _baudPhase + p - 1) / p;
+    }
+
+    // The first tick at or after now whose number is a multiple of the divider: "A clock is generated each time the
+    // counter reaches zero" (Internal Clock Generation), and txclk is that clock divided by 2, 8 or 16. A choice, as the
+    // datasheet does not say how the divider is phased: it counts from the last UBRRnL write, and goes on through
+    // reloads by UBRRnH writes and changes of U2Xn.
+    private ulong NextBaudTick(ulong now, int divider)
+    {
+        var k = BaudTicksTo(now);
+        var d = (ulong)divider;
+        k += (d - (_baudIndex + k) % d) % d;
+        return _baudPhase + k * (ulong)(UBRR + 1);
     }
 
     // The clock of a byte waiting in the buffer changed (mode, XCK direction in a synchronous mode, UBRRnL, U2Xn): it
@@ -839,10 +878,7 @@ public class UsartPeripheral
         if (level || _rxPinFrame || _rxBusyValue || !RxEnable || !_clock.Running || SyncMode || MasterSpiMode) return;
         _rxPinFrame = true;
         _rxBusyValue = true;
-        var period = (ulong)(UBRR + 1);
-        // The cycle of a UBRRnL write is no tick: the write loads the down-counter and generates no clock
-        _rxFrameStart = _clock.Cycles == _baudPhase ? _baudPhase + period
-            : _clock.Cycles + (period - (_clock.Cycles - _baudPhase) % period) % period;
+        _rxFrameStart = NextBaudTick(_clock.Cycles, 1);
         _rxBit = 0;
         _rxSample = 0;
         _rxHighSamples = 0;
@@ -948,10 +984,10 @@ public class UsartPeripheral
         _xckPort.SetAlternateValue(_config.XckPin, _xckLevel);
         _xckPort.OverridePins(pin, 0, 0, SyncMode || MasterSpiMode ? pin : (byte)0);
         if (!free) return;
-        // The generator ticks every UBRR + 1 cycles from the last UBRRnL write; the level it starts from is not given
+        // The first edge on the next tick of the baud rate generator; the level XCK starts from is not given
         var now = _clock.Cycles;
-        var period = (ulong)(UBRR + 1);
-        ScheduleFreeXck(now + period - (now - _baudPhase) % period);
+        var next = NextBaudTick(now, 1);
+        ScheduleFreeXck(next > now ? next : next + (ulong)(UBRR + 1));
     }
 
     private void ScheduleFreeXck(ulong due)
@@ -1156,7 +1192,7 @@ public class UsartPeripheral
         _cpu.Mmio.Data[_config.UCSRA] = UCSRA_UDRE;
         _cpu.Mmio.Data[_config.UCSRB] = 0;
         _cpu.Mmio.Data[_config.UCSRC] = UCSRC_UCSZ1 | UCSRC_UCSZ0; // default: 8 bits per byte
-        _baudPhase = _clock.Cycles;
+        RestartBaudCount();
         _cpu.CancelClockEvent(_txFrameEndEvent);
         _cpu.CancelClockEvent(_txLoadEvent);
         _txLoadPending = false;
