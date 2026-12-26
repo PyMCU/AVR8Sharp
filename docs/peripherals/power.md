@@ -47,7 +47,7 @@ datasheet's table of active clock domains:
 | Idle | the CPU | every peripheral |
 | ADC noise reduction | the CPU and clkI/O: the timers, USART, SPI, TWI, USI | the ADC, Timer/Counter2 on its crystal, the watchdog |
 | Power-down, standby | every peripheral clock | the watchdog |
-| Power-save, extended standby | every peripheral clock but the asynchronous one | Timer/Counter2 on its crystal, the watchdog |
+| Power-save, extended standby | every peripheral clock but Timer/Counter2's | Timer/Counter2, on its crystal or on the I/O clock, and the watchdog |
 
 A stopped peripheral freezes: its counters stand still, it sets no flag and it wakes nothing.
 So in power-down the Timer0 overflow behind `millis()` no longer wakes the chip every

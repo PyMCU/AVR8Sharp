@@ -606,8 +606,8 @@ public class TimerPeripheral
     public TimerPeripheral(Cpu cpu, TimerConfig config)
     {
         _cpu = cpu;
-        _clock = cpu.CreateClockGate(ClockKind.Io);
         _config = config;
+        _clock = cpu.CreateClockGate(SynchronousKind);
 
         _max = config.Bits == 16 ? 0xffff : 0xff;
         _hasOcrC = config.OCRC != 0;
@@ -893,7 +893,7 @@ public class TimerPeripheral
         }
 
         // The crystal on TOSC1 keeps running where the I/O clock stops (power-save, ADC noise reduction)
-        _clock.Kind = _async ? ClockKind.Asynchronous : ClockKind.Io;
+        _clock.Kind = _async ? ClockKind.Asynchronous : SynchronousKind;
         _timeBase = _async ? _clock.Cycles : 0;
         _timeScale = _async ? _crystalFrequency : 1UL;
         _prescalerTick = _async ? _clockFrequency : 1UL;
@@ -970,7 +970,7 @@ public class TimerPeripheral
         _timeBase = 0;
         _timeScale = 1;
         _prescalerTick = 1;
-        _clock.Kind = ClockKind.Io;
+        _clock.Kind = SynchronousKind;
         _prescalerEpoch = _clock.Cycles;
         _comparatorCapture = false;
         _prescalerHeld = false;
@@ -1582,13 +1582,22 @@ public class TimerPeripheral
         RaiseFlag(flag, name);
     }
 
-    // "the synchronization of the interrupt flags for the asynchronous timer takes 3 processor cycles plus one timer cycle"
+    // "The synchronization of the interrupt flags for the asynchronous timer takes 3 processor cycles plus one
+    // timer cycle", and "when the interrupt condition is met, the wake up process is started on the following
+    // cycle of the timer clock, that is, the timer is always advanced by at least one before the processor can
+    // read the counter value". For an overflow the condition is the clock that brings TCNT2 to zero, so its flag
+    // waits for one more. A compare match already acts on the clock after TCNT2 equals OCR2x, which is that
+    // following cycle: its flag only waits for the three processor cycles.
     private void DeferFlag(TimerEvent name)
     {
         var i = (int)name;
         if (_cpu.IsClockEventPending(_flagEvents[i])) return;
-        _flagEvents[i] = _cpu.ScheduleClockEvent(_flagActions![i], CyclesUntil(_lastCycle + _divider) + 3, _clock);
+        var timerCycle = name == TimerEvent.Overflow ? CyclesUntil(_lastCycle + _divider) : 0;
+        _flagEvents[i] = _cpu.ScheduleClockEvent(_flagActions![i], timerCycle + 3, _clock);
     }
+
+    // The timer that can run from a crystal keeps the I/O clock in power-save and extended standby
+    private ClockKind SynchronousKind => _config.Assr != 0 ? ClockKind.Timer2Synchronous : ClockKind.Io;
 
     private void RaiseFlag(InterruptConfig flag, TimerEvent name)
     {

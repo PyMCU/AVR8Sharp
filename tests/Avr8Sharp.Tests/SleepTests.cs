@@ -317,6 +317,33 @@ loop:   SLEEP
 		}
 	}
 
+	// "If Timer/Counter2 is enabled, it will keep running during sleep ... The Timer/Counter2 can be clocked both
+	// synchronously and asynchronously in Power-save mode"; in ADC noise reduction it "will only keep running in
+	// asynchronous mode". Timer/Counter2 at clk/1024 on the I/O clock overflows every 262,144 cycles.
+	[TestCase (SE | 0x06, 3, TestName = "Timer/Counter2 on the I/O clock runs in power-save and wakes the chip")]
+	[TestCase (SE | 0x0e, 3, TestName = "Timer/Counter2 on the I/O clock runs in extended standby and wakes the chip")]
+	[TestCase (SE, 3, TestName = "Timer/Counter2 on the I/O clock runs in idle")]
+	[TestCase (SE | SM_ADC, 0, TestName = "Timer/Counter2 on the I/O clock stands still in ADC noise reduction")]
+	[TestCase (SE | SM_POWER_DOWN, 0, TestName = "Timer/Counter2 stands still in power-down")]
+	[TestCase (SE | SM_STANDBY, 0, TestName = "Timer/Counter2 stands still in standby")]
+	public void SynchronousTimer2AndSleep (int smcr, int wakeUps)
+	{
+		var cpu = Build (VectorFirmware (), smcr);
+		_ = new TimerPeripheral (cpu, TimerPeripheral.Timer2Config);
+		var timer0 = new TimerPeripheral (cpu, TimerPeripheral.Timer0Config);
+		cpu.WriteData (0xb1, 0x07);   // TCCR2B: clk/1024
+		cpu.WriteData (0x70, 0x01);   // TIMSK2: TOIE2
+		cpu.WriteData (0x45, 0x05);   // TCCR0B: Timer/Counter0 at clk/1024, with no interrupt
+
+		new NativeLutDecoder ().RunUntil (cpu, 3 * 262_144 + 60_000);
+
+		Assert.Multiple (() => {
+			Assert.That (cpu.Mmio.Data[R21], Is.EqualTo (wakeUps));
+			// The clock that keeps Timer/Counter2 going in power-save is "only available for Timer/Counter2"
+			if ((smcr & 0x0e) is 0x06 or 0x0e) Assert.That (timer0.ClockGate.Running, Is.False, "Timer/Counter0 has no clock");
+		});
+	}
+
 	[TestCase (SE, true, TestName = "The comparator interrupt wakes from idle")]
 	[TestCase (SE | SM_ADC, false, TestName = "The comparator interrupt does not wake from ADC noise reduction")]
 	[TestCase (SE | SM_POWER_DOWN, false, TestName = "The comparator interrupt does not wake from power-down")]

@@ -446,6 +446,10 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   with no drift over long runs. Writes to TCNT2, OCR2x and TCCR2x take effect on the second
   TOSC1 edge, with the update busy flags set until then, and the interrupt flags arrive one
   timer clock and three CPU cycles late.
+- **Timer/Counter2 on the I/O clock stood still in power-save.** "If Timer/Counter2 is enabled,
+  it will keep running during sleep": it runs in power-save and extended standby whether it is
+  on its crystal or not, and wakes the chip; in ADC noise reduction only the crystal keeps it
+  going. On its crystal, a compare flag came two timer clocks after the match; it comes one.
 - **Compare matches came one timer clock early.** The datasheet sets OCFnx "at the next timer
   clock cycle", on the clock that takes TCNTn past OCRnx, and in CTC mode on the clock that
   clears it. The model did it when the counter reached OCRnx, so at clk/64 the interrupt came 64

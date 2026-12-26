@@ -10,6 +10,13 @@ public enum ClockKind : byte
 	Adc,
 	/// <summary>clkASY: the asynchronous timer. Stops in power-down and standby only.</summary>
 	Asynchronous,
+	/// <summary>
+	/// clkI/O as Timer/Counter2 keeps it while it is not on its crystal. "The Timer/Counter2 can be clocked both
+	/// synchronously and asynchronously in Power-save mode ... even if the synchronous clock is running in
+	/// Power-save, this clock is only available for Timer/Counter2": it runs in idle, power-save and extended
+	/// standby, and not in ADC noise reduction, where that timer "will only keep running in asynchronous mode".
+	/// </summary>
+	Timer2Synchronous,
 }
 
 /// <summary>
@@ -145,8 +152,8 @@ public unsafe partial class Cpu
 	// The clocks each sleep mode stops, from the table of active clock domains
 	private static bool StopsInSleep (ClockKind kind, SleepMode mode) => mode switch {
 		SleepMode.Idle => false,
-		SleepMode.AdcNoiseReduction => kind == ClockKind.Io,
-		SleepMode.PowerSave or SleepMode.ExtendedStandby => kind != ClockKind.Asynchronous,
+		SleepMode.AdcNoiseReduction => kind is ClockKind.Io or ClockKind.Timer2Synchronous,
+		SleepMode.PowerSave or SleepMode.ExtendedStandby => kind is not (ClockKind.Asynchronous or ClockKind.Timer2Synchronous),
 		_ => true,
 	};
 

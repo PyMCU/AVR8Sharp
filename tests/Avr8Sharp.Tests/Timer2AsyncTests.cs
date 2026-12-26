@@ -128,6 +128,24 @@ public class Timer2AsyncTests : AvrTestBase
 		Assert.That (ToscEdge (k), Is.EqualTo (48_829_590UL));
 	}
 
+	[Test (Description = "OCF2A reaches TIFR2 on the timer clock after TCNT2 equals OCR2A, plus 3 CPU cycles: \"the timer is always advanced by at least one before the processor can read the counter value\"")]
+	public void CompareFlagSynchronisationDelay ()
+	{
+		const int OCF2A = 2;
+		Cpu.WriteData (ASSR, AS2);
+		Cpu.WriteData (OCR2A, 10);
+		Cpu.WriteData (TCCR2B, CS20);
+		// Counting from edge 3: TCNT2 is 10 on edge 12 and 11 on edge 13
+		RunTo (ToscEdge (13) + 2);
+		Assert.That (Cpu.Mmio.Data[TIFR2] & OCF2A, Is.Zero);
+		RunTo (ToscEdge (13) + 3);
+		Assert.Multiple (() =>
+		{
+			Assert.That (Cpu.Mmio.Data[TIFR2] & OCF2A, Is.EqualTo (OCF2A));
+			Assert.That (Cpu.ReadData (TCNT2), Is.EqualTo (11), "advanced by one past the match");
+		});
+	}
+
 	[Test (Description = "TOV2 reaches TIFR2 one timer clock and 3 CPU cycles after the overflow")]
 	public void OverflowFlagSynchronisationDelay ()
 	{
