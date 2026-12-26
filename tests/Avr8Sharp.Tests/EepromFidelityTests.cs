@@ -1,0 +1,93 @@
+using AVR8Sharp.Core.Peripherals;
+using AVR8Sharp.Core.Utils;
+using Avr8Sharp.Tests.Utils;
+
+namespace Avr8Sharp.Tests;
+
+[TestFixture]
+public class EepromFidelity : AvrTestBase
+{
+	const int EECR = 0x3f;
+	const int EEDR = 0x40;
+	const int EEARL = 0x41;
+	const int EEPE = 2;
+	const int EEMPE = 4;
+
+	const int CLKPR = 0x61;
+	const int CLKPCE = 0x80;
+
+	// avr-objcopy -j .eeprom of: uint16_t EEMEM id = 0xBEEF; uint8_t EEMEM gap[16]; uint8_t EEMEM cal[4] = {0x12, 0x34, 0x56, 0x78};
+	const string Eep = @"
+:10000000EFBE000000000000000000000000000043
+:06001000000012345678D6
+:00000001FF";
+
+	[Test (Description = "The peripheral exposes its backend")]
+	public void BackendIsExposed ()
+	{
+		var backend = new EepromMemoryBackend (1024);
+		var eeprom = new EepromPeripheral (Cpu, backend);
+		Assert.That (eeprom.Backend, Is.SameAs (backend));
+	}
+
+	[Test (Description = "The memory backend is built from, exports and loads a byte array")]
+	public void MemoryBackendImportExport ()
+	{
+		var contents = new byte[] { 1, 2, 3, 4 };
+		var backend = new EepromMemoryBackend (contents);
+		contents[0] = 9;
+		Assert.Multiple (() => {
+			Assert.That (backend.ReadMemory (0), Is.EqualTo (1), "the constructor copies");
+			Assert.That (backend.ReadMemory (5), Is.EqualTo (2), "the size is the array's");
+			Assert.That (backend.ToArray (), Is.EqualTo (new byte[] { 1, 2, 3, 4 }));
+		});
+
+		backend.Load ([7, 8]);
+		Assert.That (backend.ToArray (), Is.EqualTo (new byte[] { 7, 8, 3, 4 }));
+		Assert.Throws<ArgumentException> (() => backend.Load (new byte[5]));
+		Assert.Throws<ArgumentException> (() => new EepromMemoryBackend (Array.Empty<byte> ()));
+	}
+
+	[Test (Description = "An .eep file loads into an erased EEPROM image")]
+	public void LoadsEepFile ()
+	{
+		var image = IntelHex.ParseEeprom (Eep, 1024, out var info);
+		var expected = new byte[1024];
+		Array.Fill (expected, (byte)0xFF);
+		new byte[] { 0xEF, 0xBE }.CopyTo (expected, 0);
+		Array.Fill (expected, (byte)0, 2, 16);
+		new byte[] { 0x12, 0x34, 0x56, 0x78 }.CopyTo (expected, 18);
+		Assert.Multiple (() => {
+			Assert.That (info.Errors, Is.Empty);
+			Assert.That (info.ByteCount, Is.EqualTo (22));
+			Assert.That (image, Is.EqualTo (expected));
+		});
+
+		IntelHex.ParseEeprom (Eep, 16, out info);
+		Assert.That (info.Errors, Has.Count.EqualTo (1), "bytes beyond the EEPROM are reported");
+	}
+
+	[Test (Description = "The programming time follows CLKPR when the peripheral has the clock")]
+	public void WriteTimeFollowsClkpr ()
+	{
+		var eeprom = new EepromPeripheral (Cpu, new EepromMemoryBackend (1024)) { Clock = Clock };
+		Cpu.WriteData (CLKPR, CLKPCE);
+		Cpu.WriteData (CLKPR, 1); // 8 MHz: 3.4 ms are 27,200 cycles
+
+		Cpu.WriteData (EEARL, 0);
+		Cpu.WriteData (EEDR, 0x42);
+		Cpu.WriteData (EECR, EEMPE);
+		Cpu.WriteData (EECR, EEPE);
+		var start = Cpu.Cycles - 2; // the write halts the CPU for 2 cycles
+
+		Cpu.Cycles = start + 27_200 - 1;
+		Cpu.Tick ();
+		Assert.That (Cpu.Mmio.Data[EECR] & EEPE, Is.EqualTo (EEPE), "still programming");
+		Cpu.Cycles = start + 27_200;
+		Cpu.Tick ();
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[EECR] & EEPE, Is.Zero);
+			Assert.That (eeprom.Backend.ReadMemory (0), Is.EqualTo (0x42));
+		});
+	}
+}

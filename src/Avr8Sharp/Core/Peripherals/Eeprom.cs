@@ -42,8 +42,17 @@ public class EepromPeripheral
     /// </summary>
     public const uint ReferenceFrequencyHz = 16_000_000;
 
-    /// <summary>CPU frequency in Hz used to convert the configured times into cycles.</summary>
+    /// <summary>CPU frequency in Hz used to convert the configured times into cycles, unless <see cref="Clock"/> is set.</summary>
     public uint FrequencyHz { get; set; }
+
+    /// <summary>
+    /// When set, each write takes its programming time at the clock's frequency at the moment it
+    /// starts, so it follows CLKPR. When null, <see cref="FrequencyHz"/> is used.
+    /// </summary>
+    public ClockPeripheral? Clock { get; set; }
+
+    /// <summary>Where the EEPROM contents live: load, save or inspect them through it.</summary>
+    public IEepromBackend Backend => _backend;
 
     private ulong _writeEnabledCycles = 0;
     private ulong _writeCompleteCycles = 0;
@@ -154,10 +163,11 @@ public class EepromPeripheral
                     if (doWrite) duration += (int)_config.WriteCycles;
                 }
 
-                // Config cycles are at the 16 MHz reference; rescale to the actual CPU clock.
-                if (FrequencyHz != ReferenceFrequencyHz)
+                // Config cycles are at the 16 MHz reference; rescale to the CPU clock of this moment.
+                var frequencyHz = Clock?.Frequency ?? FrequencyHz;
+                if (frequencyHz != ReferenceFrequencyHz)
                 {
-                    duration = (int)Math.Max(1L, (long)duration * FrequencyHz / ReferenceFrequencyHz);
+                    duration = (int)Math.Max(1L, (long)duration * frequencyHz / ReferenceFrequencyHz);
                 }
 
                 // The write before is done, only no Tick() has applied it yet: one write in flight at a time
@@ -231,6 +241,24 @@ public class EepromMemoryBackend : IEepromBackend
         {
             _memory[i] = 0xFF;
         }
+    }
+
+    /// <summary>An EEPROM of <c>contents.Length</c> bytes holding a copy of <paramref name="contents"/>.</summary>
+    public EepromMemoryBackend(byte[] contents)
+    {
+        if (contents.Length == 0) throw new ArgumentException("The EEPROM needs at least one byte.", nameof(contents));
+        _memory = (byte[])contents.Clone();
+    }
+
+    /// <summary>A copy of the EEPROM contents.</summary>
+    public byte[] ToArray() => (byte[])_memory.Clone();
+
+    /// <summary>Copies <paramref name="contents"/> to the start of the EEPROM; the bytes after it keep their value.</summary>
+    public void Load(ReadOnlySpan<byte> contents)
+    {
+        if (contents.Length > _memory.Length)
+            throw new ArgumentException($"{contents.Length} bytes do not fit in a {_memory.Length}-byte EEPROM.", nameof(contents));
+        contents.CopyTo(_memory);
     }
 
     // On silicon the address bits above the EEPROM size are ignored (the address registers
