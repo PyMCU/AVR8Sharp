@@ -327,6 +327,127 @@ that fails without it.
   repeated START: the receiver gets 0xA0 first, the call returns false, and the host sends the
   address again. Clearing TWEN ends the transfer in progress.
 
+### Bug Fixes: an audit against the datasheets
+
+Found by reading every peripheral against its datasheet and reproduced with firmware built by
+avr-gcc before each fix. A host or a test may notice these changes of behaviour:
+
+- SLEEP stops the CPU, and `OnSleep` is raised only when SE is set.
+- After a STOP in master mode TWINT is not set: wait for TWSTO to clear. `TwiPeripheral.SlaveAddress`
+  reads 0x7F after reset, not 0.
+- After a watchdog reset the watchdog stays on until the firmware clears WDRF and then WDE.
+- `UsartPeripheral.WriteByte` returns true for a frame lost to an overrun (the frame was taken).
+- A timer enabled with a prescaler counts on the next tick of the shared prescaler, not N cycles
+  after the write, so cycle stamps of timer events move by less than one prescaler period.
+
+**Core**
+
+- **ATtiny13 and ATtiny24 crashed on the first call.** `Reset()` put SP at the end of the data
+  array, which is RAMEND only when SRAM starts at 0x100. Both chips have an 8-bit stack pointer,
+  and avr-gcc's startup code for them writes SPL only, so SPH kept a wrong 1 and the first push
+  landed outside the data space. SP now resets to `Cpu.RamEnd`, the last SRAM address for the
+  RAMSTART the board declares (0x9F and 0xDF for these two).
+- **SLEEP did not stop the CPU.** It called `OnSleep`, also with SE clear, and went on, so
+  `sleep_mode()` returned at once and firmware that sleeps between events ran flat out. On the
+  ATtinies the mode was read from 0x53, which is TCCR0B there. With SE set the CPU now stops
+  until an enabled interrupt wakes it: four cycles, the start-up time of the mode, the ISR, and
+  then the instruction after SLEEP. With I clear nothing wakes it; a reset does.
+
+**Ports and external interrupts**
+
+- **Writing PCICR (GIMSK on the ATtinies) did nothing to pending requests.** A pin change flag
+  set while its group was off never ran its vector when the group was turned on, and turning a
+  group off left a queued request in place.
+- **An INTn edge was ignored while EIMSK masked it.** The edge sets INTFn whatever the mask, so
+  the stale-edge interrupt right after `attachInterrupt` now happens, as on the chip. Level
+  mode still sets no flag.
+- **The PUD bit of MCUCR was ignored**, so pulled-up inputs read 1 with every pull-up disabled.
+  It is bit 4 on the megas and bit 6 on the ATtinies.
+- **DIDR0, DIDR1 and DIDR2 were ignored.** A disabled digital input now reads 0 and its edges
+  reach nothing, unless the pin change interrupt of that pin is enabled, which keeps the input
+  on as the alternate function tables say.
+
+**Timers**
+
+- **ICRn lost its high byte in the 8, 9 and 10-bit modes.** ICRnH was masked like OCRnxH, so
+  `ICR1 = 39999` written while Timer1 was in the Arduino core's mode 1 read back 63. Only the
+  OCRnx registers are masked.
+- **ICP1 was not wired on the ATmega328P.** An edge on PB0 (Arduino pin 8) captured nothing.
+- **Input capture overwrote TOP.** In modes 8, 10, 12 and 14 ICRn is TOP and the capture input
+  is disconnected; an edge changed the period. ICFn is set at TOP there.
+- **FOCnx with COMnx = 0 took the pin away from the port**, for good.
+- **ICNCn was ignored.** With the noise canceller on the capture comes four system clocks after
+  the edge and a shorter pulse is filtered.
+- **A write of TCNTn = OCRnx still changed the fast PWM pin** on the next timer clock; the
+  compare match after a TCNTn write is blocked for the pin as it was for the flag.
+- **Each timer had a prescaler of its own that restarted with TCCRnB.** The prescaler is one
+  free-running counter shared by the synchronous timers, so the first count comes 1 to N cycles
+  after enabling. GTCCR is modelled: PSRSYNC and PSRASY restart it, TSM holds the timers halted.
+- **ATtiny85 Timer1: TOV1 was set by the CTC1 clear.** It is set by an overflow from 0xFF in
+  normal mode and at OCR1C in PWM mode only.
+- **ATtiny85 Timer1: PWM details.** A write to OCR1A or OCR1B waits until the counter reaches
+  OCR1C; a compare value equal to OCR1C holds the output instead of pulsing it for one clock; a
+  counter written above OCR1C still matches on its way to 0xFF; a GTCCR write with TSM set keeps
+  PSR0; and a write to TCCR1 or GTCCR no longer takes PB1 away from Timer0.
+- **PLLCSR did nothing on the ATtiny85**, so firmware that waits for PLOCK hung (ATTinyCore with
+  Timer1 on the PLL). PLOCK reads 1 from 100 us after PLLE is set, and PCKE clocks Timer1 from
+  the 64 MHz PCK, or 32 MHz with LSM.
+
+**USART**
+
+- **The receive buffer held one byte.** The chip keeps two frames in a FIFO and a third in the
+  shift register, and a Data OverRun happens only when all three are full and another start bit
+  arrives. Firmware that stops reading for two or three frame times lost bytes it keeps on the
+  chip. FE, UPE, DOR and RXB8 now follow the frame at the head of the buffer.
+- **A write to UDR with the transmitter disabled was sent.** The byte waits in the buffer and
+  goes out when TXEN is set. Turning TXEN off and on with the buffer full no longer sets UDRE.
+- **MPCM had no effect.** Frames without the address mark are ignored while it is set.
+- **Master SPI mode (UMSEL = 11) was timed as an asynchronous frame and received nothing.**
+
+**SPI**
+
+- **A master cleared SPIF and WCOL on any SPDR write.** They need the SPSR read with the flag
+  set first; SPIF is also cleared by its vector.
+- **Clearing SPE during a transfer still completed it.**
+
+**TWI**
+
+- **Firmware could write the status bits of TWSR.** `TWSR = 0;` cleared the status and the next
+  START read 0x10 instead of 0x08. Only TWPS1:0 are writable.
+- **Clearing TWEN during a transfer stopped the TWI for good.** The event stayed busy, so after
+  a disable and re-enable no START was sent; Wire's timeout with reset does exactly this.
+- **The master hung after a NACK.** A data byte loaded after 0x20 or 0x30 was never sent.
+- **TWSTA with TWSTO sent only the START.** The host now sees a STOP and then a START.
+- **No write collision.** A TWDR write while TWINT is low is ignored and sets TWWC.
+- **A STOP set TWINT.** On the chip TWSTO clears itself once the STOP is sent and TWINT stays
+  clear. TWSTO outside master mode releases the bus without a STOP.
+- **The core cleared TWINT when it took the vector.** The flag stays set until the firmware
+  writes a one to it, and an ISR that returns without doing so is entered again.
+- **Reset values.** TWAR resets to 0xFE and TWDR to 0xFF, and TWCR no longer starts with TWINT
+  set.
+
+**ADC**
+
+- **No ATtiny could have an ADC**: where REFS2, ADLAR and MUX5 live was fixed to the megas, and
+  `analogRead` on an ATtiny85 waited for ever. The layout is configuration data now.
+- **The differential channels of the ATmega2560 read 0 V.** They convert at gain 1, 10 and 200
+  to a two's complement result.
+- **The input was read when the conversion started.** It is sampled at the sample-and-hold: 1.5
+  ADC clocks in, 13.5 on the first conversion, 2 when auto-triggered, 2.5 when free running.
+- **Auto-triggered conversions took 13 clocks**; they take 13.5, and the trigger source comes
+  from the ADTS table of the chip.
+- **The ADCL/ADCH lock was missing**: a conversion that completes between the two reads is lost.
+- **Clearing ADEN did not stop a conversion.**
+
+**Watchdog**
+
+- **A watchdog reset left the watchdog off.** WDE is held set while WDRF is set, so firmware
+  that never clears WDRF resets every 16 ms on the chip and restarted once here.
+- **The timeout was short by up to 10%**: an integer division made a 1 s timeout at 1 MHz fire
+  after 918 ms.
+- **WDE could not be set without the timed sequence.** Only clearing WDE or changing the
+  prescaler needs it.
+
 ### New: fidelity additions
 
 - `Mega2560<Peripheral>Config` in the core: `TimerPeripheral.Mega2560Timer0Config` to
@@ -355,6 +476,33 @@ that fails without it.
   waits for it before its next bus event, as a master waits for SCL. `SimulateIncomingData`
   returns the slave's acknowledge bit, and `ReadSlaveTransmitByte` reads 0xFF from a device
   that is not transmitting.
+- Sleep: `Cpu.IsSleeping`, `Cpu.SleepMode` and `Cpu.SleepConfig` (where the chip keeps SE and
+  the mode bits: `SleepConfig.Smcr`, `McucrTiny`, `McucrTinyX4`), and
+  `Cpu.OscillatorStartUpCycles` for the wake-up time from power-down. A run through
+  `NativeLutDecoder.RunUntil` passes a sleep in one step and stops on its target.
+- `GpioPort.AddPinInputListener(pin, listener)` reports every change of the level a pin reads
+  as an input, from any cause, to any number of listeners. `GpioPortConfig` takes the PUD bit
+  and the DIDR register of the port.
+- `TimerPeripheral.FlagRaised` reports each TIFRn flag on the cycle it goes from 0 to 1.
+  `TimerConfig.Gtccr` and `AsyncPrescaler` place a timer on a shared prescaler.
+- `AttinyTimer1Peripheral` takes the CPU clock in Hz (`ClockFrequency`), drives the inverted
+  outputs on PB0 and PB3 with their dead time, and owns PLLCSR.
+- USART: `OnFrameTransmit` carries the data bits of a frame with TXB8; `OnSpiTransfer` supplies
+  the byte received in master SPI mode; `MasterSpiMode`, `SpiDataOrder` and `SpiMode`.
+- TWI: `CompleteArbitrationLost()` raises 0x38, `CompleteArbitrationLost(address, isWrite)`
+  raises 0x68, 0x78 or 0xB0 when the winning master addresses this device, and
+  `SimulateBusError()` raises 0x00, from which the firmware recovers with TWSTO.
+- ADC: `Attiny85AdcConfig`, `AttinyX4AdcConfig` and `Attiny13AdcConfig` with their channel,
+  reference and trigger tables. `ReadChannelVolts` lets the host supply a voltage at the moment
+  it is sampled.
+- Clock: `ClockPeripheral.FrequencyChanged`, a settable `BaseFrequency`, the `Ckdiv8` fuse and
+  `AttinyClockConfig`.
+- Watchdog: `Tiny85WatchdogConfig`, `Tiny13WatchdogConfig`, `TinyX4WatchdogConfig`, and
+  `BootloaderClearsReset` for a board whose bootloader clears MCUSR and turns the watchdog off
+  before the sketch starts, as Optiboot does.
+- EEPROM: `EepromPeripheral.Backend` is public; `EepromMemoryBackend` takes a `byte[]` and has
+  `ToArray()` and `Load()`; `IntelHex.ParseEeprom` reads an `.eep` file. With
+  `EepromPeripheral.Clock` set the write time follows CLKPR.
 
 ### Performance
 
