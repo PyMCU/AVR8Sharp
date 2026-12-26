@@ -321,6 +321,7 @@ public class AdcPeripheral
     {
         TriggerFlags = MegaTriggerFlags,
         AdmuxMask = 0xef,
+        AcmeMux3Erratum = true,
         AdcsrbMask = 0x47,
         Didr0Mask = 0x3f,
     };
@@ -585,10 +586,12 @@ public class AdcPeripheral
             {
                 // Only ACME, the comparator's bit, is written while the ADC is shut down
                 _cpu.Mmio.Data[address] = (byte)((oldValue & ~ACME) | (newValue & ACME));
+                AcmeWritten(oldValue, _cpu.Mmio.Data[address]);
                 return true;
             }
 
             _cpu.Mmio.Data[address] = newValue;
+            AcmeWritten(oldValue, newValue);
             // "Switching from a trigger source that is cleared to a trigger source that is set, will
             // generate a positive edge on the trigger signal"
             if (config.TriggerFlags != null && !TriggerLevel(oldValue & ADTS_MASK) && TriggerLevel(newValue & ADTS_MASK)) StartAutoTriggered();
@@ -632,6 +635,7 @@ public class AdcPeripheral
             _conversionCycles = 25;
             _longNext = false;
             _shownResult = 0;
+            _muxesOff = false;
             _dataLocked = false;
             UpdateCaches();
             // ADMUX is zero again: the port has the AREF pin back
@@ -831,8 +835,24 @@ public class AdcPeripheral
 
     private double Volts(int channel) => ReadChannelVolts != null ? ReadChannelVolts(channel) : ChannelValues[channel];
 
+    // ATmega328P errata DS80000855C, 2.4.1 "Analog MUX Can Be Turned Off When Setting the ACME Bit": "If the ACME
+    // (Analog Comparator Multiplexer Enabled) bit in ADCSRB is set while MUX3 in ADMUX is '1' (ADMUX[3:0]=1xxx), all MUXs
+    // are turned off until the ACME bit is cleared." Read by the comparator too
+    private bool _muxesOff;
+    internal bool MuxesOff => _muxesOff;
+
+    private void AcmeWritten(byte oldValue, byte newValue)
+    {
+        if (!_config.AcmeMux3Erratum) return;
+        if ((newValue & ACME) == 0) _muxesOff = false;
+        else if ((oldValue & ACME) == 0 && (_cpu.Mmio.Data[_config.ADMUX] & 0x08) != 0) _muxesOff = true;
+    }
+
     private int Sample(AdcMuxInput input, double reference)
     {
+        // With the multiplexers off the converter's input is connected to nothing, which the erratum gives no level for:
+        // it converts 0 V, as a reserved channel does here (a choice)
+        if (_muxesOff) return 0;
         if (input.Type == AdcMuxInputType.Differential)
         {
             // Floored. The accuracy definitions that place the transitions half an LSB from the codes are those of "An
@@ -1079,6 +1099,12 @@ public class AdcConfig(
     /// REFS0 alone.
     /// </summary>
     public bool ArefNeedsAden { get; init; }
+
+    /// <summary>
+    /// The ATmega328P's erratum 2.4.1 (DS80000855C): ACME set while MUX3 is 1 turns every multiplexer off until ACME is
+    /// cleared. All silicon revisions of the ATmega48A/PA/88A/PA/168A/PA/328/P.
+    /// </summary>
+    public bool AcmeMux3Erratum { get; init; }
 }
 
 /// <summary>Where the interrupt flag of an auto trigger source is; a zero mask means the source has none.</summary>

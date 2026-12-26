@@ -167,7 +167,7 @@ public class AnalogComparatorPeripheral
     /// </summary>
     public void Update()
     {
-        if ((Reg(_config.Acsr) & ACD) != 0 || Stopped) return;
+        if ((Reg(_config.Acsr) & ACD) != 0 || Stopped || MuxNegativeOff) return;
         var output = Compare();
         if (output == _output) return;
         _output = output;
@@ -315,6 +315,12 @@ public class AnalogComparatorPeripheral
     }
 
     private double Ain1() => ReadAin1Volts?.Invoke() ?? _ain1;
+
+    // The ATmega328P's erratum 2.4.1: with ACME set while MUX3 was 1 "all MUXs are turned off until the ACME bit is
+    // cleared", so the multiplexed negative input is connected to nothing. The erratum gives no level for it: the
+    // comparator makes no new comparison and ACO keeps its value (a choice, the least change). AIN1, which ADEN puts on
+    // the negative input instead, is not a multiplexer channel and stays
+    private bool MuxNegativeOff => _adc is { MuxesOff: true } && (Reg(_config.Adcsrb) & _config.AcmeMask) != 0 && (Reg(_config.Adcsra) & ADEN) == 0;
 
     // The ATtinies' comparator with PRADC set. The write of PRR that clears PRADC makes it compare again.
     private bool Stopped => _config.StoppedByPradc && AdcShutDown;

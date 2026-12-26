@@ -51,8 +51,11 @@ public class Audit3ComparatorTests
             }
             else
             {
-                Cpu.WriteData(Admux, (byte)(n | extra));
+                // ACME first: on the ATmega328P, ACME set while MUX3 is 1 turns the multiplexers off (errata DS80000855C, 2.4.1;
+                // "Work around: Clear the MUX3 bit before setting the ACME bit")
+                Cpu.WriteData(Admux, (byte)n);
                 Cpu.WriteData(Adcsrb, ACME);
+                Cpu.WriteData(Admux, (byte)(n | extra));
             }
         }
     }
