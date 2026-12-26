@@ -41,4 +41,46 @@ public class AttinyWatchdogTests
             Assert.That(cpu.ReadData(MCUSR) & 0x08, Is.EqualTo(0x08), "WDRF at 1024K oscillator cycles");
         });
     }
+
+    [TestCase("85"), TestCase("84")]
+    [Description("ATtiny25/45/85 and ATtiny24/44/84 8.4: \"The WDR - Watchdog Reset - instruction resets the Watchdog Timer. The " +
+                 "Watchdog Timer is also reset when it is disabled and when a Chip Reset occurs.\" A write that leaves it enabled " +
+                 "(setting WDIE, as 8.5.2 asks after each interrupt) does not restart the count")]
+    public void WriteThatLeavesItEnabledDoesNotRestartTheCount(string chip)
+    {
+        var cpu = Make(chip);
+        cpu.Pc = 0x20;
+        cpu.WriteData(WDTCR, WDE);              // reset mode, 16 ms; setting WDE needs no timed sequence
+        Advance(cpu, Timeout16Ms / 2);
+        cpu.WriteData(WDTCR, WDE | WDIE);       // interrupt and reset mode
+        Advance(cpu, Timeout16Ms / 2 - 1);
+        var before = cpu.ReadData(WDTCR) & WDIF;
+        Advance(cpu, 1);
+        Assert.Multiple(() =>
+        {
+            Assert.That(before, Is.Zero);
+            Assert.That(cpu.ReadData(WDTCR) & WDIF, Is.EqualTo(WDIF), "16 ms after the write that enabled it");
+        });
+    }
+
+    [TestCase("85"), TestCase("84")]
+    [Description("8.4: \"The Watchdog Timer is also reset when it is disabled\": enabled again, it counts from zero")]
+    public void DisablingResetsTheCount(string chip)
+    {
+        var cpu = Make(chip);
+        cpu.Pc = 0x20;
+        cpu.WriteData(WDTCR, WDIE);             // interrupt mode, 16 ms
+        Advance(cpu, Timeout16Ms / 2);
+        cpu.WriteData(WDTCR, 0);                // stopped
+        Advance(cpu, Timeout16Ms / 4);
+        cpu.WriteData(WDTCR, WDIE);             // running again
+        Advance(cpu, Timeout16Ms - 1);
+        var before = cpu.ReadData(WDTCR) & WDIF;
+        Advance(cpu, 1);
+        Assert.Multiple(() =>
+        {
+            Assert.That(before, Is.Zero);
+            Assert.That(cpu.ReadData(WDTCR) & WDIF, Is.EqualTo(WDIF), "16 ms after it was enabled again");
+        });
+    }
 }
