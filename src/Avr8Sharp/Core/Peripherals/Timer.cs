@@ -744,7 +744,9 @@ public class TimerPeripheral
             {
                 if (Frozen) return true;
                 CheckForceCompare(value);
-                return false;
+                // "The FOCnA/FOCnB/FOCnC bits are always read as zero": strobes, never stored
+                _cpu.Mmio.Data[_config.TCCRC] = (byte)(value & ~(FOCA | FOCB | FOCC));
+                return true;
             });
         }
 

@@ -21,6 +21,7 @@ public class TimerFidelity : AvrTestBase
 	const int TIMSK1 = 0x6f;
 	const int TCCR1A = 0x80;
 	const int TCCR1B = 0x81;
+	const int TCCR1C = 0x82;
 	const int TCNT1 = 0x84;
 	const int TCNT1H = 0x85;
 	const int ICR1 = 0x86;
@@ -43,6 +44,8 @@ public class TimerFidelity : AvrTestBase
 	const int ICNC1 = 1 << 7;
 	const int COM0A1 = 1 << 7;
 	const int FOC0A = 1 << 7;
+	const int FOC1A = 1 << 7;
+	const int FOC1B = 1 << 6;
 	const int TSM = 1 << 7;
 	const int PSRASY = 1 << 1;
 	const int PSRSYNC = 1 << 0;
@@ -354,5 +357,12 @@ public class TimerFidelity : AvrTestBase
 			Assert.That (Cpu.ReadData (TCNT0), Is.GreaterThan (0));
 			Assert.That (ReadTcnt1 (), Is.EqualTo (Cpu.ReadData (TCNT0)));
 		});
+	}
+
+	[Test (Description = "16.11.3 TCCR1C: \"The FOC1A/FOC1B bits are always read as zero.\"")]
+	public void Foc1BitsReadAsZero ()
+	{
+		Cpu.WriteData (TCCR1C, FOC1A | FOC1B);
+		Assert.That (Cpu.ReadData (TCCR1C), Is.Zero);
 	}
 }
