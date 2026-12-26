@@ -19,9 +19,9 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
     private const uint Frequency = 8_000_000;
 
     // Port A — PIN 0x39, DDR 0x3A, PORT 0x3B
-    private static readonly GpioPortConfig PortAConfig = new(pin: 0x39, ddr: 0x3A, port: 0x3B);
+    private static readonly GpioPortConfig PortAConfig = new(pin: 0x39, ddr: 0x3A, port: 0x3B, pullUpDisable: 1 << 6);
     // Port B — PIN 0x36, DDR 0x37, PORT 0x38 (PB3 is RESET by default)
-    private static readonly GpioPortConfig PortBConfig = new(pin: 0x36, ddr: 0x37, port: 0x38);
+    private static readonly GpioPortConfig PortBConfig = new(pin: 0x36, ddr: 0x37, port: 0x38, pullUpDisable: 1 << 6);
 
     /// <summary>Port A — PA0–PA7.</summary>
     public GpioPort PortA { get; }

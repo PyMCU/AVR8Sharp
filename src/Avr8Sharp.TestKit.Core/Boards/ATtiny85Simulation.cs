@@ -46,7 +46,9 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         pinChange: new PinChangeInterrupt(
             pcie: 5, pcicr: 0x5B, pcifr: 0x5A, pcmsk: 0x35,
             pinChangeInterrupt: 2, mask: 0x3F, offset: 0),
-        externalInterrupts: [null, null, Tiny85Int0]);
+        externalInterrupts: [null, null, Tiny85Int0],
+        pullUpDisable: 1 << 6,
+        digitalInputDisable: 0x34, digitalInputDisableMask: 0x3F);
 
     // ── ATtiny85 Timer 0 config ───────────────────────────────────────────────
     // 8-bit, registers at 0x48–0x53 area; interrupt vectors use 2-byte entries.

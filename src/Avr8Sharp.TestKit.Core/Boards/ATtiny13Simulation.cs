@@ -18,7 +18,7 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
     private const uint Frequency = 9_600_000;
 
     // Port B — PIN 0x36, DDR 0x37, PORT 0x38
-    private static readonly GpioPortConfig PortBConfig = new(pin: 0x36, ddr: 0x37, port: 0x38);
+    private static readonly GpioPortConfig PortBConfig = new(pin: 0x36, ddr: 0x37, port: 0x38, pullUpDisable: 1 << 6);
 
     /// <summary>Port B — the only GPIO port (PB0–PB5).</summary>
     public GpioPort PortB { get; }

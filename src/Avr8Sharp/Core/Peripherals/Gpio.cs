@@ -76,7 +76,9 @@ public class GpioPort
 		
 		// Interrupt settings
 		pinChange: PCINT1,
-		externalInterrupts: []
+		externalInterrupts: [],
+		// DIDR0 ADC5D..ADC0D
+		digitalInputDisable: 0x7e, digitalInputDisableMask: 0x3f
 	);
 	
 	public static readonly GpioPortConfig PortDConfig = new GpioPortConfig (
@@ -86,7 +88,9 @@ public class GpioPort
 		
 		// Interrupt settings
 		pinChange: PCINT2,
-		externalInterrupts: [null, null, INT0, INT1, ]
+		externalInterrupts: [null, null, INT0, INT1, ],
+		// DIDR1 AIN0D, AIN1D: PD6, PD7
+		digitalInputDisable: 0x7f, digitalInputDisableMask: 0x03, digitalInputDisableShift: 6
 	);
 
 	public static readonly GpioPortConfig PortEConfig = new GpioPortConfig (
@@ -198,13 +202,16 @@ public class GpioPort
 	public static readonly GpioPortConfig Mega2560PortEConfig = new GpioPortConfig (
 		pin: 0x2c, ddr: 0x2d, port: 0x2e,
 		pinChange: Mega2560PCINT1E,
-		externalInterrupts: [null, null, null, null, Mega2560INT4, Mega2560INT5, Mega2560INT6, Mega2560INT7]
+		externalInterrupts: [null, null, null, null, Mega2560INT4, Mega2560INT5, Mega2560INT6, Mega2560INT7],
+		// DIDR1 AIN0D, AIN1D: PE2, PE3
+		digitalInputDisable: 0x7f, digitalInputDisableMask: 0x03, digitalInputDisableShift: 2
 	);
 
 	/// <summary>ATmega2560 Port F (ADC0-7).</summary>
 	public static readonly GpioPortConfig Mega2560PortFConfig = new GpioPortConfig (
 		pin: 0x2f, ddr: 0x30, port: 0x31,
-		externalInterrupts: []
+		externalInterrupts: [],
+		digitalInputDisable: 0x7e, digitalInputDisableMask: 0xff
 	);
 
 	/// <summary>ATmega2560 Port G (OC0B).</summary>
@@ -228,7 +235,8 @@ public class GpioPort
 	/// <summary>ATmega2560 Port K (ADC8-15, PCINT16-23).</summary>
 	public static readonly GpioPortConfig Mega2560PortKConfig = new GpioPortConfig (
 		pin: 0x106, ddr: 0x107, port: 0x108,
-		pinChange: Mega2560PCINT2
+		pinChange: Mega2560PCINT2,
+		digitalInputDisable: 0x7d, digitalInputDisableMask: 0xff
 	);
 
 	/// <summary>ATmega2560 Port L (OC5A/B/C, T5, ICP4/5).</summary>
@@ -249,6 +257,10 @@ public class GpioPort
 	private byte _lastValue = 0;
 	private byte _lastDdr = 0;
 	private byte _lastPin = 0;
+	private readonly Action<bool>?[] _inputListeners = new Action<bool>?[8];
+
+	// MCUCR, home of PUD, is at this data address on every supported chip
+	private const ushort Mcucr = 0x55;
 
 	public byte OpenCollector { get; set; } = 0;
 
@@ -279,6 +291,19 @@ public class GpioPort
 			UpdatePinRegister (ddrMask);
 			return true;
 		});
+
+		// One MCUCR hook updates every port
+		if (_cpu.GpioPorts.Count == 1) {
+			cpu.Mmio.RegisterWrite (Mcucr, DelegateWriteMcucr);
+		}
+
+		if (portConfig.DIDRMask != 0) {
+			cpu.Mmio.RegisterWrite (portConfig.DIDR, (value, oldValue, address, mask) => {
+				_cpu.Mmio.Data[address] = (byte)((oldValue & ~mask) | (value & mask));
+				UpdatePinRegister (_cpu.Mmio.Data[portConfig.DDR]);
+				return false;
+			});
+		}
 
 		cpu.Mmio.RegisterWrite(portConfig.PIN, (value, _, _, mask) =>
 		{
@@ -325,6 +350,12 @@ public class GpioPort
 			
 			var pcmsk = portConfig.PinChange.PCMSK;
 			cpu.Mmio.RegisterWrite(pcmsk, DelegateWritePcmsk);
+
+			// One PCICR hook serves every group it holds
+			var pcicr = portConfig.PinChange.PCICR;
+			if (!_cpu.GpioPorts.Exists (gpio => gpio != this && gpio._portConfig.PinChange?.PCICR == pcicr)) {
+				cpu.Mmio.RegisterWrite (pcicr, DelegateWritePcicr);
+			}
 		}
 		
 		// Move here to be able to test the TimerOverridePin
@@ -394,7 +425,31 @@ public class GpioPort
 		// Previously iterated all GPIO ports with the PCMSK value, which incorrectly
 		// cleared/queued other port groups' PCINT interrupts.
 		_cpu.UpdateInterruptEnable(_pcint, _cpu.Mmio.Data[_portConfig.PinChange.PCICR]);
+		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR]);
 		return true;
+	}
+
+	private bool DelegateWritePcicr (byte value, byte oldValue, ushort address, byte mask)
+	{
+		_cpu.Mmio.Data[address] = value;
+		foreach (var gpio in _cpu.GpioPorts) {
+			if (gpio._pcint == null || gpio._portConfig.PinChange!.PCICR != address) continue;
+			_cpu.UpdateInterruptEnable (gpio._pcint, value);
+			gpio.UpdatePinRegister (_cpu.Mmio.Data[gpio._portConfig.DDR]);
+		}
+		return true;
+	}
+
+	private bool DelegateWriteMcucr (byte value, byte oldValue, ushort address, byte mask)
+	{
+		var newValue = (byte)((oldValue & ~mask) | (value & mask));
+		_cpu.Mmio.Data[address] = newValue;
+		foreach (var gpio in _cpu.GpioPorts) {
+			if (((newValue ^ oldValue) & gpio._portConfig.PullUpDisable) != 0) {
+				gpio.UpdatePinRegister (_cpu.Mmio.Data[gpio._portConfig.DDR]);
+			}
+		}
+		return false;
 	}
 	
 	private void DelegateTimerOverridePin (byte pin, PinOverrideMode mode)
@@ -432,6 +487,14 @@ public class GpioPort
 	public void RemoveListener (Action<byte, byte> listener) => OnGpioChange -= listener;
 
 	/// <summary>
+	/// Calls <paramref name="listener"/> with the level <paramref name="pin"/> reads as an input
+	/// (its PINx bit) each time that level changes, whatever the cause.
+	/// </summary>
+	public void AddPinInputListener (byte pin, Action<bool> listener) => _inputListeners[pin] += listener;
+
+	public void RemovePinInputListener (byte pin, Action<bool> listener) => _inputListeners[pin] -= listener;
+
+	/// <summary>
 	/// Get the state of a given pin
 	/// </summary>
 	/// <param name="index">Pin index to return from 0 to 7</param>
@@ -443,7 +506,8 @@ public class GpioPort
 		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
 		var port = _cpu.Mmio.Data[_portConfig.PORT];
 		var bitMask = (byte)(1 << index);
-		var openState = (port & bitMask) != 0 ? PinState.InputPullup : PinState.Input;
+		var pullUp = (port & bitMask) != 0 && (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) == 0;
+		var openState = pullUp ? PinState.InputPullup : PinState.Input;
 		var highValue = (OpenCollector & bitMask) != 0 ? openState : PinState.High;
 		if ((ddr & bitMask) != 0) {
 			return (_lastValue & bitMask) != 0 ? highValue : PinState.Low;
@@ -484,8 +548,9 @@ public class GpioPort
 	
 	private void UpdatePinRegister (byte ddr)
 	{
-		var pulled = _cpu.Mmio.Data[_portConfig.PORT] & ~_driven;
-		var newPin = (byte)(((((_pinValue & _driven) | pulled) & ~ddr) | (_lastValue & ddr)) & 0xff);
+		var pullUps = (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) != 0 ? 0 : _cpu.Mmio.Data[_portConfig.PORT];
+		var pulled = pullUps & ~_driven;
+		var newPin = (byte)(((((_pinValue & _driven) | pulled) & ~ddr) | (_lastValue & ddr)) & ~DisabledInputs ());
 		_cpu.Mmio.Data[_portConfig.PIN] = newPin;
 		var lastPin = _lastPin;
 		if (lastPin == newPin) return;
@@ -502,7 +567,19 @@ public class GpioPort
 			{
 				listener(value);
 			}
+			_inputListeners[index]?.Invoke (value);
 		}
+	}
+
+	// A DIDR bit disables the digital input unless the pin change interrupt of the pin is enabled (DIEOE/DIEOV)
+	private int DisabledInputs ()
+	{
+		var disabled = (_cpu.Mmio.Data[_portConfig.DIDR] & _portConfig.DIDRMask) << _portConfig.DIDRShift;
+		var pinChange = _portConfig.PinChange;
+		if (disabled != 0 && pinChange != null && (_cpu.Mmio.Data[pinChange.PCICR] & (1 << pinChange.PCIE)) != 0) {
+			disabled &= ~((_cpu.Mmio.Data[pinChange.PCMSK] >> pinChange.Offset) & pinChange.Mask);
+		}
+		return disabled;
 	}
 
 	private void ToggleInterrupt (byte index, bool risingEdge)
@@ -511,35 +588,32 @@ public class GpioPort
 		var externalConfig = GetExternalInterrupt (index);
 		
 		if (external != null && externalConfig != null) {
-			var eimsk = externalConfig!.EIMSK;
-			var eicr = externalConfig.EICR;
-			var iscOffset = externalConfig.IscOffset;
-			if ((_cpu.Mmio.Data[eimsk] & (1 << externalConfig.Index)) != 0) {
-				var configuration = (InterruptMode)((_cpu.Mmio.Data[eicr] >> iscOffset) & 0x3);
-				var generateInterrupt = false;
-				switch (configuration) {
-					case InterruptMode.LowLevel:
-						generateInterrupt = !risingEdge;
-						break;
-					case InterruptMode.Change:
-						generateInterrupt = true;
-						break;
-					case InterruptMode.FallingEdge:
-						generateInterrupt = !risingEdge;
-						break;
-					case InterruptMode.RisingEdge:
-						generateInterrupt = risingEdge;
-						break;
-				}
-				external.Constant = configuration == InterruptMode.LowLevel;
-				if (generateInterrupt && external.Constant) {
-					// INTFn always reads 0 in level mode (datasheet 13.2.3): the request has no flag
-					_cpu.QueueInterrupt (external);
-				} else if (generateInterrupt) {
-					_cpu.SetInterruptFlag (external!);
-				} else if (external!.Constant) {
-					_cpu.ClearInterrupt (external, true);
-				}
+			var enabled = (_cpu.Mmio.Data[externalConfig.EIMSK] & (1 << externalConfig.Index)) != 0;
+			var configuration = (InterruptMode)((_cpu.Mmio.Data[externalConfig.EICR] >> externalConfig.IscOffset) & 0x3);
+			var generateInterrupt = false;
+			switch (configuration) {
+				case InterruptMode.LowLevel:
+					generateInterrupt = !risingEdge;
+					break;
+				case InterruptMode.Change:
+					generateInterrupt = true;
+					break;
+				case InterruptMode.FallingEdge:
+					generateInterrupt = !risingEdge;
+					break;
+				case InterruptMode.RisingEdge:
+					generateInterrupt = risingEdge;
+					break;
+			}
+			external.Constant = configuration == InterruptMode.LowLevel;
+			if (generateInterrupt && external.Constant) {
+				// INTFn always reads 0 in level mode (datasheet 13.2.3): the request has no flag
+				if (enabled) _cpu.QueueInterrupt (external);
+			} else if (generateInterrupt) {
+				// The edge sets INTFn even while EIMSK masks it; SetInterruptFlag queues only when enabled
+				_cpu.SetInterruptFlag (external);
+			} else if (external.Constant) {
+				_cpu.ClearInterrupt (external, true);
 			}
 		}
 		
@@ -657,14 +731,24 @@ public class PinChangeInterrupt (byte pcie, byte pcicr, byte pcifr, byte pcmsk, 
 	public readonly byte Offset = offset;
 }
 
-public class GpioPortConfig (ushort pin, ushort ddr, ushort port, PinChangeInterrupt? pinChange = null, ExternalInterrupt?[]? externalInterrupts = null)
+/// <param name="pullUpDisable">The PUD bit of MCUCR (0x55): bit 4 on the ATmega328P and ATmega2560, bit 6 on the ATtiny13, x4 and x5.</param>
+/// <param name="digitalInputDisable">Data address of the DIDRn register that covers pins of this port, 0 for none.</param>
+/// <param name="digitalInputDisableMask">The DIDRn bits that belong to this port.</param>
+/// <param name="digitalInputDisableShift">Port pin of DIDRn bit 0: pin = DIDRn bit + shift.</param>
+public class GpioPortConfig (ushort pin, ushort ddr, ushort port, PinChangeInterrupt? pinChange = null, ExternalInterrupt?[]? externalInterrupts = null,
+	byte pullUpDisable = 1 << 4, ushort digitalInputDisable = 0, byte digitalInputDisableMask = 0, byte digitalInputDisableShift = 0)
 {
 	public readonly ushort PIN = pin;
 	public readonly ushort DDR = ddr;
 	public readonly ushort PORT = port;
-	
+
 	public readonly PinChangeInterrupt? PinChange = pinChange;
 	public readonly ExternalInterrupt?[]? ExternalInterrupts = externalInterrupts;
+
+	public readonly byte PullUpDisable = pullUpDisable;
+	public readonly ushort DIDR = digitalInputDisable;
+	public readonly byte DIDRMask = digitalInputDisableMask;
+	public readonly byte DIDRShift = digitalInputDisableShift;
 }
 
 public enum PinState
