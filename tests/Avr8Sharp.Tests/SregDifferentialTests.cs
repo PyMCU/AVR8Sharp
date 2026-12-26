@@ -283,7 +283,7 @@ public class SregDifferentialTests
             var arg2 = cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
             int oldArith = cpu._sregArith;
             var r = arg1 - arg2 - (oldArith & 1);
-            var sreg = ((r == 0 && ((oldArith >> 1) & 1) != 0) ? 2 : 0) | (arg2 + (oldArith & 1) > arg1 ? 1 : 0);
+            var sreg = (((byte)r == 0 && ((oldArith >> 1) & 1) != 0) ? 2 : 0) | (arg2 + (oldArith & 1) > arg1 ? 1 : 0);
             sreg |= ((128 & r) != 0 ? 4 : 0);
             sreg |= ((arg1 ^ arg2) & (arg1 ^ r) & 128) != 0 ? 8 : 0;
             sreg |= (((sreg >> 2) & 1) ^ ((sreg >> 3) & 1)) != 0 ? 0x10 : 0;

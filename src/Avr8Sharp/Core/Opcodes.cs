@@ -183,8 +183,8 @@ public static unsafe class Opcodes
         var arg2 = cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
         int oldArith = cpu._sregArith;
         var r = arg1 - arg2 - (oldArith & 1);
-        // Z tests the untruncated difference: 0 - 0xff - 1 clears it, where SBC keeps it.
-        cpu._sregArith = (byte)((r == 0 ? oldArith & 2 : 0) | SubFlags(arg1, arg2, r));
+        // Z is kept when the eight-bit result is zero, as in SBC: 0 - 0xff - 1 is zero
+        cpu._sregArith = (byte)(((byte)r == 0 ? oldArith & 2 : 0) | SubFlags(arg1, arg2, r));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
