@@ -5,6 +5,37 @@ namespace AVR8Sharp.Core.Peripherals;
 
 public class AdcPeripheral
 {
+    // The interrupt flag behind each auto trigger source, ADTS2:0 = 0 to 7 (ADCSRB tables of the datasheets);
+    // free running has none. Addresses and bits from the avr-libc headers.
+
+    /// <summary>ATmega328P and ATmega2560: ACI, INTF0, OCF0A, TOV0, OCF1B, TOV1, ICF1.</summary>
+    public static readonly AdcTriggerFlag[] MegaTriggerFlags =
+    [
+        default, new(0x50, 0x10), new(0x3c, 0x01), new(0x35, 0x02), new(0x35, 0x01),
+        new(0x36, 0x04), new(0x36, 0x01), new(0x36, 0x20)
+    ];
+
+    /// <summary>ATtiny25/45/85: ACI, INTF0, OCF0A, TOV0, OCF0B, PCIF.</summary>
+    public static readonly AdcTriggerFlag[] Attiny85TriggerFlags =
+    [
+        default, new(0x28, 0x10), new(0x5a, 0x40), new(0x58, 0x10), new(0x58, 0x02),
+        new(0x58, 0x08), new(0x5a, 0x20), default
+    ];
+
+    /// <summary>ATtiny13: the sources of the ATtiny85, with the Timer0 flags of its own TIFR0.</summary>
+    public static readonly AdcTriggerFlag[] Attiny13TriggerFlags =
+    [
+        default, new(0x28, 0x10), new(0x5a, 0x40), new(0x58, 0x04), new(0x58, 0x02),
+        new(0x58, 0x08), new(0x5a, 0x20), default
+    ];
+
+    /// <summary>ATtiny24/44/84: ACI, INTF0, OCF0A, TOV0, OCF1B, TOV1, ICF1.</summary>
+    public static readonly AdcTriggerFlag[] AttinyX4TriggerFlags =
+    [
+        default, new(0x28, 0x10), new(0x5a, 0x40), new(0x58, 0x02), new(0x58, 0x01),
+        new(0x2b, 0x04), new(0x2b, 0x01), new(0x2b, 0x20)
+    ];
+
     public static ADCMuxConfiguration Atmega328Channels { get; } = new ADCMuxConfiguration
     {
         { 0, new AdcMuxInput(type: AdcMuxInputType.SingleEnded, channel: 0) },
@@ -71,7 +102,10 @@ public class AdcPeripheral
             AdcReference.Internal1V1,
             AdcReference.Internal2V56
         ]
-    );
+    )
+    {
+        TriggerFlags = MegaTriggerFlags,
+    };
 
     /// <summary>Alias of <see cref="Atmega2560AdcConfig"/> following the Mega2560&lt;Peripheral&gt;Config naming scheme.</summary>
     public static readonly AdcConfig Mega2560AdcConfig = Atmega2560AdcConfig;
@@ -139,6 +173,7 @@ public class AdcPeripheral
         BinMask = 0x80,
         IprMask = 0x20,
         TriggerSources = AttinyTriggerSources,
+        TriggerFlags = Attiny85TriggerFlags,
     };
 
     /// <summary>
@@ -201,6 +236,7 @@ public class AdcPeripheral
         AdlarRegister = 0x23,
         AdlarMask = 0x10,
         BinMask = 0x80,
+        TriggerFlags = AttinyX4TriggerFlags,
     };
 
     public static ADCMuxConfiguration Attiny13Channels { get; } = new ADCMuxConfiguration
@@ -233,6 +269,7 @@ public class AdcPeripheral
     {
         RefsMask = 0x1,
         TriggerSources = AttinyTriggerSources,
+        TriggerFlags = Attiny13TriggerFlags,
     };
 
     public static readonly AdcMuxInput FallbackMuxInput = new AdcMuxInput(type: AdcMuxInputType.Constant, voltage: 0);
@@ -256,7 +293,10 @@ public class AdcPeripheral
             null,
             AdcReference.Internal1V1
         ]
-    );
+    )
+    {
+        TriggerFlags = MegaTriggerFlags,
+    };
 
     public const int ADPS_MASK = 0x7;
     public const int ADIE = 0x8;
@@ -454,6 +494,20 @@ public class AdcPeripheral
             return true;
         });
 
+        if (config.TriggerFlags != null)
+        {
+            _cpu.InterruptFlagRaised += FlagRaised;
+            _cpu.Mmio.RegisterWrite(config.ADCSRB, (value, oldValue, address, mask) =>
+            {
+                var newValue = (byte)((oldValue & ~mask) | (value & mask));
+                _cpu.Mmio.Data[address] = newValue;
+                // "Switching from a trigger source that is cleared to a trigger source that is set, will
+                // generate a positive edge on the trigger signal"
+                if (!TriggerLevel(oldValue & ADTS_MASK) && TriggerLevel(newValue & ADTS_MASK)) StartAutoTriggered();
+                return true;
+            });
+        }
+
         _cpu.Mmio.RegisterRead(config.ADCL, _ => {
             _dataLocked = true;
             return _cpu.Mmio.Data[config.ADCL];
@@ -506,14 +560,32 @@ public class AdcPeripheral
     {
         if (source == AdcTriggerSource.FreeRunning) return;
 
-        var adcsra = _cpu.Mmio.Data[_config.ADCSRA];
-        if ((adcsra & ADEN) == 0 || (adcsra & ADATE) == 0 || _converting) return;
-
         var adts = _cpu.Mmio.Data[_config.ADCSRB] & ADTS_MASK;
         var selected = _config.TriggerSources != null ? _config.TriggerSources[adts] : (AdcTriggerSource)adts;
         if (selected != source) return;
 
+        StartAutoTriggered();
+    }
+
+    private void StartAutoTriggered()
+    {
+        var adcsra = _cpu.Mmio.Data[_config.ADCSRA];
+        if ((adcsra & ADEN) == 0 || (adcsra & ADATE) == 0 || _converting) return;
+
         StartConversion(4, 27);
+    }
+
+    // "A conversion will be triggered by the rising edge of the selected Interrupt Flag" (ADC, Starting a Conversion)
+    private void FlagRaised(InterruptConfig flag)
+    {
+        var trigger = _config.TriggerFlags![_cpu.Mmio.Data[_config.ADCSRB] & ADTS_MASK];
+        if (flag.FlagRegister == trigger.Register && (flag.FlagMask & trigger.Mask) != 0) StartAutoTriggered();
+    }
+
+    private bool TriggerLevel(int adts)
+    {
+        var trigger = _config.TriggerFlags![adts];
+        return trigger.Mask != 0 && (_cpu.Mmio.Data[trigger.Register] & trigger.Mask) != 0;
     }
 
     /// <summary>Converts <paramref name="input"/> as a conversion started by ADSC: sampled after 1.5 ADC clocks (13.5 on the first), done after 13 (25).</summary>
@@ -710,4 +782,13 @@ public class AdcConfig(
 
     /// <summary>The trigger source each ADTS2:0 value selects; null means the ATmega328P table.</summary>
     public AdcTriggerSource?[]? TriggerSources { get; init; }
+
+    /// <summary>
+    /// The interrupt flag behind each ADTS2:0 value. With it the ADC starts a conversion on the rising
+    /// edge of the selected flag by itself; null leaves that to calls of <see cref="AdcPeripheral.Trigger"/>.
+    /// </summary>
+    public AdcTriggerFlag[]? TriggerFlags { get; init; }
 }
+
+/// <summary>Where the interrupt flag of an auto trigger source is; a zero mask means the source has none.</summary>
+public readonly record struct AdcTriggerFlag(ushort Register, byte Mask);

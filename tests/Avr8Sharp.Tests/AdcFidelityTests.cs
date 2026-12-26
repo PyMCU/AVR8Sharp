@@ -262,6 +262,101 @@ public class AdcFidelity : AvrTestBase
 		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.Zero);
 	}
 
+	// Auto trigger from the interrupt flags themselves
+
+	private void WaitFor (int register, int mask)
+	{
+		for (var i = 0; (Cpu.Mmio.Data[register] & mask) == 0; i++) {
+			Assert.That (i, Is.LessThan (100_000), "the flag never came");
+			RunTo (Cpu.Cycles + 1);
+		}
+	}
+
+	[Test (Description = "\"A conversion will be triggered by the rising edge of the selected Interrupt Flag\": Timer0 overflow with its interrupt disabled")]
+	public void Timer0_Overflow_Flag_Starts_A_Conversion ()
+	{
+		Use (AdcPeripheral.AdcConfig);
+		_ = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
+		Convert ();
+		Cpu.WriteData (0x7b, 0x04); // ADTS = Timer/Counter0 overflow
+		Cpu.WriteData (_config.ADCSRA, ADEN | ADATE | ADPS_128);
+		Cpu.WriteData (0x45, 0x01); // TCCR0B: clk/1
+
+		WaitFor (0x35, 0x01); // TOV0
+		var start = Cpu.Cycles;
+		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.EqualTo (ADSC), "started with the flag");
+		RunTo (start + 27 * Adck / 2);
+		Assert.That (Done, Is.True);
+	}
+
+	[Test (Description = "\"The Interrupt Flag must be cleared in order to trigger a new conversion at the next interrupt event\"")]
+	public void A_Flag_Left_Set_Triggers_Nothing_More ()
+	{
+		Use (AdcPeripheral.AdcConfig);
+		_ = new TimerPeripheral (Cpu, TimerPeripheral.Timer0Config);
+		Convert ();
+		Cpu.WriteData (0x7b, 0x04);
+		Cpu.WriteData (_config.ADCSRA, ADEN | ADATE | ADPS_128);
+		Cpu.WriteData (0x45, 0x01);
+		WaitFor (0x35, 0x01);
+		RunTo (Cpu.Cycles + 14 * Adck);
+		Cpu.WriteData (_config.ADCSRA, ADEN | ADATE | ADIF | ADPS_128); // ADIF cleared, TOV0 left set
+
+		RunTo (Cpu.Cycles + 3 * 256 + 14 * Adck);
+		Assert.That (Done, Is.False, "TOV0 stayed set: no rising edge");
+
+		Cpu.WriteData (0x35, 0x01); // TOV0 cleared
+		WaitFor (0x35, 0x01);
+		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.EqualTo (ADSC));
+	}
+
+	[Test (Description = "INT0 as the trigger: the edge sets INTF0 and starts the conversion with the interrupt masked")]
+	public void Int0_Flag_Starts_A_Conversion ()
+	{
+		Use (AdcPeripheral.AdcConfig);
+		var portD = new GpioPort (Cpu, GpioPort.PortDConfig);
+		Convert ();
+		Cpu.WriteData (0x69, 0x03); // EICRA: rising edge on INT0
+		Cpu.WriteData (0x7b, 0x02); // ADTS = external interrupt request 0
+		Cpu.WriteData (_config.ADCSRA, ADEN | ADATE | ADPS_128);
+
+		portD.SetPinValue (2, true);
+
+		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.EqualTo (ADSC));
+	}
+
+	[Test (Description = "\"Switching from a trigger source that is cleared to a trigger source that is set, will generate a positive edge\"")]
+	public void Switching_To_A_Source_That_Is_Set_Triggers ()
+	{
+		Use (AdcPeripheral.AdcConfig);
+		Convert ();
+		Cpu.Mmio.Data[0x35] |= 0x01; // TOV0 is set, INTF0 and OCF0A are clear
+		Cpu.WriteData (0x7b, 0x02);
+		Cpu.WriteData (_config.ADCSRA, ADEN | ADATE | ADPS_128);
+		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.Zero);
+
+		Cpu.WriteData (0x7b, 0x03); // to Timer0 compare match A, which is clear
+		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.Zero);
+		Cpu.WriteData (0x7b, 0x04); // to Timer0 overflow, which is set
+		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.EqualTo (ADSC));
+	}
+
+	[Test (Description = "ATtiny85: a pin change starts the conversion when ADTS selects it")]
+	public void Attiny85_Pin_Change_Flag_Starts_A_Conversion ()
+	{
+		Use (AdcPeripheral.Attiny85AdcConfig);
+		var portB = new GpioPort (Cpu, new GpioPortConfig (pin: 0x36, ddr: 0x37, port: 0x38,
+			pinChange: new PinChangeInterrupt (pcie: 5, pcicr: 0x5b, pcifr: 0x5a, pcmsk: 0x35, pinChangeInterrupt: 2, mask: 0x3f, offset: 0)));
+		Convert ();
+		Cpu.WriteData (0x35, 0x01); // PCMSK: PCINT0
+		Cpu.WriteData (0x23, 0x06); // ADTS = pin change interrupt request
+		Cpu.WriteData (_config.ADCSRA, ADEN | ADATE | ADPS_128);
+
+		portB.SetPinValue (0, true);
+
+		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.EqualTo (ADSC));
+	}
+
 	[Test (Description = "ATtiny85: ADTS 110 is the pin change interrupt, not Timer1 overflow (datasheet table 17-6)")]
 	public void Attiny85_Has_Its_Own_Trigger_Table ()
 	{

@@ -395,16 +395,27 @@ public unsafe partial class Cpu
 		Mmio.WriteData(address, value, mask);
 	}
 	
+	/// <summary>
+	/// Raised when <see cref="SetInterruptFlag"/> sets a flag that was clear, whether or not its interrupt
+	/// is enabled. The ADC starts its auto-triggered conversions from it.
+	/// </summary>
+	public Action<InterruptConfig>? InterruptFlagRaised;
+
 	public void SetInterruptFlag (InterruptConfig interrupt)
 	{
+		var before = Mmio.Data[interrupt.FlagRegister];
 		if (interrupt.InverseFlag) {
-			Mmio.Data[interrupt.FlagRegister] &= (byte)~interrupt.FlagMask;
+			Mmio.Data[interrupt.FlagRegister] = (byte)(before & ~interrupt.FlagMask);
 		}
 		else {
-			Mmio.Data[interrupt.FlagRegister] |= (byte)interrupt.FlagMask;
+			Mmio.Data[interrupt.FlagRegister] = (byte)(before | interrupt.FlagMask);
 		}
 		if ((Mmio.Data[interrupt.EnableRegister] & interrupt.EnableMask) != 0) {
 			QueueInterrupt (interrupt);
+		}
+		var raised = InterruptFlagRaised;
+		if (raised != null && ((before & interrupt.FlagMask) != 0) == interrupt.InverseFlag) {
+			raised (interrupt);
 		}
 	}
 	
