@@ -745,10 +745,26 @@ public class TwiPeripheral
 
         var role = MatchAddress (address, isWrite);
         if (role == SlaveRole.None)
+        {
+            OtherDevicesAddress ((byte)((address << 1) | (isWrite ? 0 : 1)));
             return false;
+        }
 
         Addressed (role, (byte)((address << 1) | (isWrite ? 0 : 1)));
         return true;
+    }
+
+    // "TWDR always contains the last byte present on the bus" (TWDR), and the Address Match unit "checks if received
+    // address bytes match" (Address Match Unit): an enabled TWI that follows the bus (TWEA set; with it clear "the device
+    // can be virtually disconnected") shifts every address byte into TWDR, its own or not, but not while TWINT is set
+    // ("The data in TWDR remains stable as long as TWINT is set"). The data bytes of a transfer between other devices are
+    // not taken: TWDR holds "the address or data bytes to be transmitted, or the address or data bytes received" (Bus
+    // Interface Unit), and a device that is not addressed neither transmits nor receives them.
+    private void OtherDevicesAddress (byte addressByte)
+    {
+        const int following = TWCR_TWEN | TWCR_TWEA;
+        if ((_cpu.Mmio.Data[_config.TWCR] & (following | TWCR_TWINT)) == following)
+            _cpu.Mmio.Data[_config.TWDR] = addressByte;
     }
 
     // The address was acknowledged: the TWI enters the role it gives
@@ -1338,6 +1354,7 @@ public class TwiPeripheral
                 {
                     _slavePins = SlavePins.Ignore;
                     if (_wonByOther) CompleteArbitrationLost((byte)(_slaveShift >> 1), (_slaveShift & 1) == 0);
+                    else OtherDevicesAddress((byte)_slaveShift);
                 }
                 else
                 {
