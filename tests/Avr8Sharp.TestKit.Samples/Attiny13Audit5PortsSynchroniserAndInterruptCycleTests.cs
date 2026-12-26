@@ -140,6 +140,66 @@ public class Attiny13Audit5PortsSynchroniserAndInterruptCycleTests
         });
     }
 
+    [Test(Description = "9.3.1: \"The value on the INT0 pin is sampled before detecting edges\" names no delay, and Table 10-2 has " +
+                        "the alternate function \"use its own synchronizer\" without a count; Figure 9-1 is drawn for the pin change " +
+                        "interrupt only. The reading the emulator takes (a choice, docs/peripherals/index.md, GPIO row): INTF0 is set " +
+                        "where the edge reaches the pin, so OUT in c is read in GIFR from c + 1, one cycle before PINB shows it")]
+    public void Int0EdgeFlagHasNoSynchroniserDelay()
+    {
+        var sim = new ATtiny13Simulation();
+        sim.Cpu.WriteData(MCUCR, 0x03);
+        sim.Cpu.WriteData(DDRB, 0x02);
+        sim.WithAsm("ldi r16, 2\nout 0x18, r16\nin r17, 0x3A\nbreak");
+        sim.RunToBreak();
+        // PINB1 reads the old level in c + 1 (PinbShowsAWriteFromTheCycleAfterNext)
+        Assert.That(sim.Data[17] & 0x40, Is.EqualTo(0x40), "INTF0 read in c + 1");
+    }
+
+    [Test(Description = "9.3.3 INTF0: \"If the I-bit in SREG and the INT0 bit in GIMSK are set (one), the MCU will jump to the " +
+                        "corresponding Interrupt Vector. The flag is cleared when the interrupt routine is executed\"; PCIF: the same " +
+                        "words. Both flags set while masked, then both enabled: each vector clears its own flag only")]
+    public void EachVectorClearsItsOwnFlag()
+    {
+        var sim = new ATtiny13Simulation();
+        sim.Cpu.WriteData(MCUCR, 0x03);          // INT0 on the rising edge
+        sim.Cpu.WriteData(DDRB, 0x03);
+        sim.Cpu.WriteData(PCMSK, 0x01);
+        sim.WithAsm("""
+                rjmp main
+                rjmp int0
+                rjmp pcint
+            main:
+                ldi r16, 0x03
+                out 0x18, r16       ; PB1 rises (INTF0), PB0 changes (PCIF)
+                nop
+                nop
+                nop
+                nop
+                in r17, 0x3A
+                ldi r16, 0x60
+                out 0x3B, r16       ; INT0 and PCIE
+                sei
+                nop
+                nop
+                in r18, 0x3A
+                break
+            int0:
+                in r19, 0x3A
+                reti
+            pcint:
+                in r20, 0x3A
+                reti
+            """);
+        sim.RunToBreak();
+        Assert.Multiple(() =>
+        {
+            Assert.That(sim.Data[17], Is.EqualTo(0x60), "both flags set while masked");
+            Assert.That(sim.Data[19], Is.EqualTo(0x20), "in the INT0 routine: INTF0 cleared, PCIF still set");
+            Assert.That(sim.Data[20], Is.Zero, "in the PCINT0 routine: PCIF cleared");
+            Assert.That(sim.Data[18], Is.Zero, "both cleared after the routines");
+        });
+    }
+
     [TestCase(2, 0, TestName = "A low level from the second to the third cycle of an LPM, gone before it completes: no interrupt")]
     [TestCase(10, 1, TestName = "A low level from the second cycle of an LPM held past its completion: the interrupt is served")]
     [Description("9.3.1: \"If low level interrupt is selected, the low level must be held until the completion of the currently " +
