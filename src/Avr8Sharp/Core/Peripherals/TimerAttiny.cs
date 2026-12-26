@@ -193,6 +193,7 @@ public class AttinyTimer1Peripheral
         _config = config ?? new AttinyTimer1Config();
         _clockFrequency = clockFrequency;
         _countAction = () => Count(true);
+        _arrivalAction = ArrivalEvent;
         _inputAction = ServeInputs;
 
         _ovf = new InterruptConfig(
@@ -311,6 +312,8 @@ public class AttinyTimer1Peripheral
             _cpu.ClearInterruptByFlag(_ovf, value);
             _cpu.ClearInterruptByFlag(_ocfa, value);
             _cpu.ClearInterruptByFlag(_ocfb, value);
+            // A flag cleared here that is on its way again has to show in the array when it arrives
+            ArrangeArrival();
             return true;
         });
 
@@ -521,6 +524,39 @@ public class AttinyTimer1Peripheral
         if (_tifrFirst[flag] == ulong.MaxValue) _tifrFirst[flag] = cycle;
         _tifrLast[flag] = cycle;
         if (cycle < _tifrNext) _tifrNext = cycle;
+        // Already set, the arrival changes nothing in the array; already pending, the event is there
+        if (_arrivalPending || (_cpu.Mmio.Data[_config.TIFR] & Flag(flag).FlagMask) != 0) return;
+        ArrangeArrival();
+    }
+
+    // A host reads TIFR from the data array, not through the hook: a flag that goes from clear to set has to be put
+    // there on its cycle. One clock event serves that, and only when such a flag is on its way: a flag already set
+    // in TIFR changes nothing when another of its kind arrives, so a PWM whose flags nobody clears needs one event
+    // per flag and no more
+    private bool _arrivalPending;
+    private ClockEventHandle _arrivalEvent;
+    private readonly Action _arrivalAction;
+
+    private void ArrangeArrival()
+    {
+        if (_arrivalPending || _tifrNext == ulong.MaxValue) return;
+        var tifr = _cpu.Mmio.Data[_config.TIFR];
+        var due = ulong.MaxValue;
+        for (var flag = 0; flag < 3; flag++)
+        {
+            if ((tifr & Flag(flag).FlagMask) == 0 && _tifrFirst[flag] < due) due = _tifrFirst[flag];
+        }
+        if (due == ulong.MaxValue) return;
+        var now = _clock.Cycles;
+        _arrivalPending = true;
+        _arrivalEvent = _cpu.ScheduleClockEvent(_arrivalAction, (int)(due > now ? due - now : 0), _clock);
+    }
+
+    private void ArrivalEvent()
+    {
+        _arrivalPending = false;
+        SettleFlags();
+        ArrangeArrival();
     }
 
     private void SetTifrBit(int flag)
@@ -650,6 +686,7 @@ public class AttinyTimer1Peripheral
         Array.Clear(_flagPending);
         Array.Fill(_tifrFirst, ulong.MaxValue);
         _tifrNext = ulong.MaxValue;
+        _arrivalPending = false;
         _cpu.Mmio.Data[_config.TCNT1] = 0;
         _cpu.Mmio.Data[_config.OCR1A] = 0;
         _cpu.Mmio.Data[_config.OCR1B] = 0;

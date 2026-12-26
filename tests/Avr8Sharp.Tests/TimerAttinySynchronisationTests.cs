@@ -58,6 +58,19 @@ public class TimerAttinySynchronisation : AvrTestBase
         Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(77), "IN in cycle 4");
     }
 
+    [Test(Description = "A host that looks at the data array, with interrupts off and nothing reading TIFR, sees TOV1 on the cycle the output synchronisation gives")]
+    public void HostSeesTov1InTheDataArray()
+    {
+        const int TOV1 = 1 << 2;
+        // Both writes reach the counter in cycle 3: 0xFD there, 0xFE in 4, 0xFF in 5, the overflow to 0 on the clock of 6
+        Cpu.WriteData(TCNT1, 0xfd);
+        Cpu.WriteData(TCCR1, 1);
+        Step(6);
+        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero, "cycle 6, the clock of the overflow");
+        Step(7);
+        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1), "cycle 7");
+    }
+
     [Test(Description = "A running counter reads as its count of the cycle before")]
     public void TcntReadsTheCountOfTheCycleBefore()
     {
@@ -84,7 +97,7 @@ public class TimerAttinySynchronisation : AvrTestBase
         // The value the counter reaches on the clock of cycle 20 + ahead
         Cpu.WriteData(OCR1A, (byte)(count + ahead));
         Step(30);
-        Assert.That(Cpu.ReadData(TIFR) & OCF1A, Is.EqualTo(ahead == 3 ? OCF1A : 0));
+        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.EqualTo(ahead == 3 ? OCF1A : 0));
     }
 
     [Test(Description = "A match on the clock of cycle T: OCF1A reads from T + 1, the interrupt is taken from T + 2")]
@@ -100,11 +113,11 @@ public class TimerAttinySynchronisation : AvrTestBase
         var match = start + 20;
         Cpu.Mmio.Data[SREG] = 0x80;
         Step(match);
-        Assert.That(Cpu.ReadData(TIFR) & OCF1A, Is.Zero, "cycle T");
+        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.Zero, "cycle T");
         Step(match + 1);
         Assert.Multiple(() =>
         {
-            Assert.That(Cpu.ReadData(TIFR) & OCF1A, Is.EqualTo(OCF1A), "cycle T + 1");
+            Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.EqualTo(OCF1A), "cycle T + 1");
             Assert.That(Cpu.Pc, Is.Zero, "no interrupt yet");
         });
         Step(match + 2);
@@ -123,7 +136,7 @@ public class TimerAttinySynchronisation : AvrTestBase
         Cpu.Mmio.Data[SREG] = 0x80;
         Step(match + 1);
         Cpu.WriteData(TIFR, OCF1A);
-        Assert.That(Cpu.ReadData(TIFR) & OCF1A, Is.Zero);
+        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.Zero);
         Step(match + 5);
         Assert.That(Cpu.Pc, Is.Zero, "no interrupt");
     }

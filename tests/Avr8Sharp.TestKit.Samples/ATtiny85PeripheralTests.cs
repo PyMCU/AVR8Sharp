@@ -205,10 +205,8 @@ public class ATtiny85PeripheralTests
 
         Assert.Multiple(() =>
         {
-            // As the firmware reads it: Timer/Counter1's flags reach TIFR through its output synchronisation
-            // (Figure 12-2), and Mmio.Data has them once something looks at the register or the timer moves on
-            Assert.That(tiny.Cpu.ReadData(TIFR) & 0x04, Is.EqualTo(0x04), "TOV1");
-            Assert.That(tiny.Cpu.ReadData(TIFR) & 0x10, Is.Zero, "OCF0A must stay clear");
+            Assert.That(tiny.Data[TIFR] & 0x04, Is.EqualTo(0x04), "TOV1");
+            Assert.That(tiny.Data[TIFR] & 0x10, Is.Zero, "OCF0A must stay clear");
         });
     }
 
