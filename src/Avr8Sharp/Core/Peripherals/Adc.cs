@@ -629,7 +629,7 @@ public class AdcPeripheral
         if (take == _arefTaken || !_cpu.GpioByPort.TryGetValue(_config.ArefPort, out var port)) return;
         _arefTaken = take;
         var pin = (byte)(1 << _config.ArefPin);
-        port.NoPullUp = (byte)(take ? port.NoPullUp | pin : port.NoPullUp & ~pin);
+        port.AdcNoPullUp = (byte)(take ? port.AdcNoPullUp | pin : port.AdcNoPullUp & ~pin);
         // DDOE with DDOV = 0 makes the pin an input; PVOE with PVOV = 0 has no effect on an input
         port.OverridePins(pin, take ? pin : (byte)0, 0, 0);
     }

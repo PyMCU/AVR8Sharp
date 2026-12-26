@@ -701,16 +701,28 @@ public class GpioPort
 		}
 	}
 
-	// The complement of NoPullUp, an int so that the pull-up line needs no widening
+	// The pins whose pull-up a peripheral holds off, one mask per owner, combined into the complement the pull-up
+	// line reads (an int, so that line needs no widening): a pull-up stays off while any owner holds it
+	private byte _usiNoPullUp;
+	private byte _adcNoPullUp;
 	private int _pullUpMask = 0xff;
 
-	/// <summary>Pins whose pull-up a peripheral disables whatever PORTx says (SDA and SCL in the USI's two-wire mode).</summary>
-	internal byte NoPullUp {
-		get => (byte)~_pullUpMask;
-		set {
-			_pullUpMask = ~value & 0xff;
-			UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
-		}
+	/// <summary>Pins whose pull-up the USI disables whatever PORTx says: SDA and SCL in two-wire mode.</summary>
+	internal byte UsiNoPullUp {
+		get => _usiNoPullUp;
+		set { _usiNoPullUp = value; CombineNoPullUp (); }
+	}
+
+	/// <summary>Pins whose pull-up the ADC disables whatever PORTx says: AREF while it is the reference.</summary>
+	internal byte AdcNoPullUp {
+		get => _adcNoPullUp;
+		set { _adcNoPullUp = value; CombineNoPullUp (); }
+	}
+
+	private void CombineNoPullUp ()
+	{
+		_pullUpMask = ~(_usiNoPullUp | _adcNoPullUp) & 0xff;
+		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
 	}
 
 	internal bool ReadPin (byte pin) => (_cpu.Mmio.Data[_portConfig.PIN] & (1 << pin)) != 0;

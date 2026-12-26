@@ -164,7 +164,7 @@ public class UsiPeripheral
         _startHold = false;
         _doMode = _sdaMode = _sclMode = PinOverrideMode.None;
         _port.OpenCollector &= (byte)~(_dataMask | _clockMask);
-        _port.NoPullUp &= (byte)~(_dataMask | _clockMask);
+        _port.UsiNoPullUp = 0;
         _pullUpsTaken = false;
     }
 
@@ -388,11 +388,11 @@ public class UsiPeripheral
         var pins = (byte)(_dataMask | _clockMask);
         _port.OpenCollector = (byte)(twoWire ? _port.OpenCollector | pins : _port.OpenCollector & ~pins);
         // "Pull-ups on the SDA and SCL port pin are disabled in Two-wire mode" (Table 15-1)
-        // Changed on a change of mode only: the ADC's AREF takes the pull-up of PB0 as well
+        // Changed on a change of mode only: each update of the mask updates the pins
         if (twoWire != _pullUpsTaken)
         {
             _pullUpsTaken = twoWire;
-            _port.NoPullUp = (byte)(twoWire ? _port.NoPullUp | pins : _port.NoPullUp & ~pins);
+            _port.UsiNoPullUp = twoWire ? pins : (byte)0;
         }
 
         var dataOutput = mode == 1 ? (_latch ? PinOverrideMode.Set : PinOverrideMode.Clear) : PinOverrideMode.None;
