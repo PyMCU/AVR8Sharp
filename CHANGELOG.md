@@ -606,6 +606,22 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   watchdog on in reset mode, and SUT and CKSEL set the start-up time from power-down. The
   presets keep CKDIV8 and WDTON unprogrammed. OSCCAL holds the calibration byte after a reset.
 
+- **Code in a blocked RWW section ran.** "When the RWWSB bit is set, the RWW section cannot be
+  accessed": after a page erase or write the application section now reads 0xFFFF to the fetch
+  as it read 0xFF to LPM, until RWWSRE, a page load or a reset. A boot loader that jumps to the
+  application without `boot_rww_enable()` fails here as it does on the chip. While the bit is
+  set `Cpu.ProgramMemory` shows the section blank.
+- **An EEPROM write did not disturb a page load.** "If the EEPROM is written in the middle of an
+  SPM Page Load operation, all data loaded will be lost."
+- **The ATtinies multiplied.** `MUL`, `MULS`, `MULSU`, `FMUL`, `FMULS` and `FMULSU` are no-ops on
+  the chips without the hardware multiplier (measured with a debugWIRE debugger; the manual only
+  lists them as not available). `Cpu.HasMultiplier` is false on the ATtiny presets. The same
+  measurements found that the two-word `JMP` and `CALL` work on those chips, as they do here.
+- **SPH had eight bits on every chip.** The ATtiny25/45/85 and ATtiny24/44/84 have SP9 and SP8
+  only and the ATtiny13 has no SPH; the missing bits read as zero (`Cpu.StackPointerBits`).
+- **No brown-out reset.** `WatchdogPeripheral.BrownOutReset()` resets the CPU with BORF set in
+  MCUSR; every reset by the host used to be an external one.
+
 ### New: fidelity additions
 
 - `ExternalMemoryPeripheral`: the external memory interface of the ATmega640/1280/2560. XMCRA

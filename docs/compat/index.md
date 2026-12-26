@@ -30,21 +30,22 @@ uses Avr8Sharp as its ATmega/ATtiny integration testkit.
 
 All instructions of the AVR Enhanced Architecture (ATmega328P / ATmega2560) are
 emulated. The ATtiny85, ATtiny13 and ATtiny24/44/84 use the classic core without the
-hardware multiplier and without `JMP` and `CALL` (`MOVW` is present), which is a subset.
-The emulator does not check the chip: it runs `MUL`, `JMP` and `CALL` on a tiny instead
-of rejecting them. It does reject `ELPM` on parts without RAMPZ, `EIJMP` and `EICALL` on
-parts without EIND, and `XCH`, `LAC`, `LAS` and `LAT` on every classic core.
+hardware multiplier and, by the manual, without `JMP` and `CALL` (`MOVW` is present). The
+manual does not say what those opcodes do on such a chip; measured on ATtinies with a
+debugWIRE debugger, the six multiplication opcodes are no-ops and the two-word `JMP` and
+`CALL` work, and that is what the ATtiny presets do (`Cpu.HasMultiplier` is false on them).
+The emulator rejects `ELPM` on parts without RAMPZ, `EIJMP` and `EICALL` on parts without
+EIND, and `XCH`, `LAC`, `LAS` and `LAT` on every classic core.
 
 `SPM Z+` (0x95F8), an AVRxm and AVRxt instruction, is rejected on the classic core too.
 
 Known limitations:
 
 - No USB controller. The ATmega32U4 is not supported.
-- Where no datasheet says what the chip does, the emulator keeps its own rule: the opcodes a
-  part does not have are not refused (`MUL`, `JMP` and `CALL` run on an ATtiny; a reserved
-  opcode and `DES` do nothing), a data address beyond the internal RAM, without external
-  memory, throws, and the registers of a peripheral that the power reduction register has
-  stopped can still be read and written.
+- Where no datasheet says what the chip does, the emulator has a rule of its own and says
+  so: a reserved opcode and `DES` do nothing, and a data address beyond the internal RAM,
+  without external memory, stops the run with an exception, as a stack that leaves the RAM
+  does.
 - The serial peripherals run on their pins (see
   [Serial interfaces on the pins](../peripherals/serial-pins.md)), with what a whole CPU cycle
   can show: the spike filter and the slew-rate limiter of the TWI are not there.

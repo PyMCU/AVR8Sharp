@@ -35,9 +35,15 @@ board creates it with `new SelfProgrammingPeripheral(cpu, config, frequencyHz)`,
 
 `Busy` is true while an erase or write is in progress.
 
-Not modelled: a fetch from an RWW section that is busy (on the chip a read returns 0xFF), and
-the loss of the page buffer when the EEPROM is written in the middle of a page load. No
-datasheet says what an LPM refused by a boot lock bit returns: 0xFF is the one report found.
+While RWWSB is set "the RWW section cannot be accessed": an LPM from it reads 0xFF and code
+there is not fetched (the CPU finds 0xFFFF words, which do nothing, and runs on into the boot
+section), so a boot loader has to write RWWSRE before it jumps to the application, as on the
+chip. The datasheet only says that such software "might end up in an unknown state"; 0xFF is
+what the emulator gives. Until RWWSRE, a page load or a reset clears the bit,
+`Cpu.ProgramMemory` shows the section blank as well: read the flash after the boot loader has
+re-enabled it. An EEPROM write in the middle of a page load loses the loaded data, as the
+datasheet warns. No datasheet says what an LPM refused by a boot lock bit returns: 0xFF is
+the one report found.
 
 ## Fuses, lock bits and signature
 

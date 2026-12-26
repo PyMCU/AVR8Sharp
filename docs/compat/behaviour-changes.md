@@ -133,6 +133,14 @@ and the other API changes are in `CHANGELOG.md`.
 - **The boot lock bits act** once a host programs them (they start at 0xFF): with BLB12, code in
   the boot section takes no interrupt while the vectors are in the application section, and
   the application cannot read the boot section with LPM.
+- **A blocked RWW section is not fetched.** After a page erase or write of the application
+  section, code there reads as 0xFFFF, and `Cpu.ProgramMemory` shows it blank, until the boot
+  loader writes RWWSRE (`boot_rww_enable()`). A boot loader that forgets it no longer reaches
+  the application. An EEPROM write in the middle of a page load loses the loaded page.
+- **`MUL` and its five siblings do nothing on the ATtiny presets**, as measured on the chips,
+  which have no multiplier. `Cpu.HasMultiplier` turns it on for a custom board.
+- **SPH has the bits of the chip**: SP9 and SP8 on the ATtiny25/45/85 and ATtiny24/44/84, none
+  on the ATtiny13 (`Cpu.StackPointerBits`); the others read as zero.
 - **`SPM Z+` (0x95F8) throws** `AvrUnsupportedInstructionException` on the classic core, as
   `XCH`, `LAC`, `LAS` and `LAT` do. So do `ELPM` on parts without RAMPZ and `EIJMP` and
   `EICALL` on parts without EIND.
