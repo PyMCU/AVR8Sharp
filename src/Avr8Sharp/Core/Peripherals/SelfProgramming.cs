@@ -478,7 +478,7 @@ public class SelfProgrammingPeripheral
                     _loaded[i] = true;
                 }
                 // "the RWWSB bit will automatically be cleared if a page load operation is initiated"
-                data[_config.Spmcsr] &= unchecked((byte)~RWWSB);
+                UnblockRww();
                 ClearCommandBits();
                 break;
             case PGERS | SPMEN:
@@ -505,7 +505,7 @@ public class SelfProgrammingPeripheral
                 break;
             case RWWSRE | SPMEN:
                 // The buffer was cleared when RWWSRE (CTPB) was written
-                data[_config.Spmcsr] &= unchecked((byte)~RWWSB);
+                UnblockRww();
                 ClearCommandBits();
                 break;
         }
@@ -605,8 +605,33 @@ public class SelfProgrammingPeripheral
             return;
         }
         // SPMEN and the command bit stay set until the operation is done
-        if (command != (BLBSET | SPMEN)) _cpu.Mmio.Data[_config.Spmcsr] |= RWWSB;
+        if (command != (BLBSET | SPMEN)) BlockRww();
         _cpu.ScheduleClockEvent(_completeAction, duration);
+    }
+
+    // "When the RWWSB bit is set, the RWW section cannot be accessed": the fetch reads there what an LPM reads, 0xFF
+    // (the datasheet only says that "the software might end up in an unknown state"). The decoders read the flash
+    // array directly, so the section is blanked in it and its contents wait in _rwwShadow.
+    private ushort[]? _rwwShadow;
+    private bool _rwwBlocked;
+
+    private void BlockRww()
+    {
+        _cpu.Mmio.Data[_config.Spmcsr] |= RWWSB;
+        if (_rwwBlocked) return;
+        _rwwBlocked = true;
+        var rww = _cpu.ProgramMemory.AsSpan(0, (int)NrwwStart);
+        _rwwShadow ??= new ushort[rww.Length];
+        rww.CopyTo(_rwwShadow);
+        rww.Fill(0xffff);
+    }
+
+    private void UnblockRww()
+    {
+        _cpu.Mmio.Data[_config.Spmcsr] &= unchecked((byte)~RWWSB);
+        if (!_rwwBlocked) return;
+        _rwwBlocked = false;
+        _rwwShadow!.CopyTo(_cpu.ProgramMemory, 0);
     }
 
     // The host took the CPU off the SPM it was halted on: the operation ends now
@@ -616,7 +641,7 @@ public class SelfProgrammingPeripheral
     {
         if (!_busy) return;
         _busy = false;
-        var flash = _cpu.ProgramMemory;
+        var flash = _rwwBlocked && _busyPage < NrwwStart ? _rwwShadow! : _cpu.ProgramMemory;
         switch (_busyCommand)
         {
             case PGERS | SPMEN:
@@ -652,6 +677,9 @@ public class SelfProgrammingPeripheral
                             (_cpu.Mmio.Data[_config.Spmcsr] & RWWSB) != 0 || LpmLocked;
     }
 
+    // "If the EEPROM is written in the middle of an SPM Page Load operation, all data loaded will be lost."
+    internal void EepromWriteStarted() => ClearBuffer();
+
     private void ClearBuffer()
     {
         Array.Fill(_buffer, (ushort)0xffff);
@@ -674,6 +702,7 @@ public class SelfProgrammingPeripheral
     {
         // "If a reset occurs while a write operation is in progress, the write operation will be completed"
         Complete();
+        UnblockRww();
         _command = 0;
         // The temporary buffer "is also erased after a system reset"
         ClearBuffer();

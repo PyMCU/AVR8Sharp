@@ -181,6 +181,7 @@ public class EepromPeripheral
                 CompletePendingWrite();
                 _writeCompleteCycles = cpu.Cycles + (ulong)duration;
                 cpu.Mmio.Data[_config.EECR] |= EEPE;
+                cpu._selfProgramming?.EepromWriteStarted();
                 // Queued above while EEPE was still clear: no EE READY during a write (8.6.3)
                 cpu.ClearInterrupt(_eer, false);
                 _pendingErase = doErase;

@@ -125,6 +125,117 @@ public class SelfProgramming
 		});
 	}
 
+	// Loads 0x1234 into the page buffer, optionally writes the EEPROM, then erases and writes the page at byte 0x0100
+	private const string LoadThenWritePage = @"
+		ldi r30, 0x00
+		ldi r31, 0x01
+		ldi r16, 0x34
+		mov r0, r16
+		ldi r16, 0x12
+		mov r1, r16
+		ldi r16, 0x01
+		out 0x37, r16
+		spm
+		sbrs r25, 0
+		rjmp erase
+		ldi r16, 0x55
+		out 0x20, r16
+		sbi 0x1f, 2
+		sbi 0x1f, 1
+	wait_eeprom:
+		sbic 0x1f, 1
+		rjmp wait_eeprom
+	erase:
+		ldi r16, 0x03
+		out 0x37, r16
+		spm
+	wait_erase:
+		in r17, 0x37
+		sbrc r17, 0
+		rjmp wait_erase
+		ldi r16, 0x05
+		out 0x37, r16
+		spm
+	wait_write:
+		in r17, 0x37
+		sbrc r17, 0
+		rjmp wait_write
+		ldi r16, 0x11
+		out 0x37, r16
+		spm
+		break
+	";
+
+	// Erases the page at byte 0x0100 and jumps to the application at 0, re-enabling the RWW section first when r24 is 1.
+	// r25 counts the passes through the boot section; the second one stops.
+	private const string EraseThenJumpToTheApplication = @"
+		inc r25
+		sbrc r25, 1
+		break
+		ldi r30, 0x00
+		ldi r31, 0x01
+		ldi r16, 0x03
+		out 0x37, r16
+		spm
+	wait_erase:
+		in r17, 0x37
+		sbrc r17, 0
+		rjmp wait_erase
+		sbrs r24, 0
+		rjmp leave
+		ldi r16, 0x11
+		out 0x37, r16
+		spm
+	leave:
+		clr r30
+		clr r31
+		ijmp
+	";
+
+	[TestCase (true, 0x77, 1)]
+	[TestCase (false, 0x00, 2)]
+	[Description ("\"When the RWWSB bit is set, the RWW section cannot be accessed\": code fetched there reads as an LPM does, 0xFF, until RWWSRE")]
+	public void Code_In_A_Blocked_Rww_Section_Is_Not_Fetched (bool reenable, int r20, int passes)
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		Load (0, "ldi r20, 0x77\n break");
+		Load (0x7e00, EraseThenJumpToTheApplication);
+		_cpu.Pc = _spm.BootStart;
+		_cpu.Mmio.Data[24] = (byte)(reenable ? 1 : 0);
+
+		RunToBreak (new NativeLutDecoder ());
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu.Mmio.Data[20], Is.EqualTo (r20), "the application ran");
+			Assert.That (_cpu.Mmio.Data[25], Is.EqualTo (passes), "passes through the boot section");
+			Assert.That (_cpu.Pc >= _spm.BootStart, Is.EqualTo (!reenable));
+		});
+
+		// A reset ends the block: the application is there again, the erased page too
+		_cpu.Reset ();
+		Assert.Multiple (() => {
+			Assert.That (_cpu.ProgramMemory[0], Is.EqualTo (0xe747), "ldi r20, 0x77");
+			Assert.That (_cpu.ProgramMemory[0x80], Is.EqualTo (0xffff));
+			Assert.That (_cpu.Mmio.Data[SPMCSR], Is.Zero);
+		});
+	}
+
+	[TestCase (false, 0x1234)]
+	[TestCase (true, 0xffff)]
+	[Description ("\"If the EEPROM is written in the middle of an SPM Page Load operation, all data loaded will be lost.\"")]
+	public void Eeprom_Write_Loses_The_Loaded_Page (bool writeEeprom, int expected)
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_ = new EepromPeripheral (_cpu, new EepromMemoryBackend (1024));
+		Load (0x7e00, LoadThenWritePage);
+		_cpu.Pc = _spm.BootStart;
+		_cpu.Mmio.Data[25] = (byte)(writeEeprom ? 1 : 0);
+
+		RunToBreak (new SwitchDecoder ());
+
+		Assert.That (_cpu.ProgramMemory[0x80], Is.EqualTo (expected));
+	}
+
 	[Test (Description = "SPM executed from the application section changes nothing")]
 	public void Spm_Outside_The_Boot_Section_Changes_Nothing ()
 	{
