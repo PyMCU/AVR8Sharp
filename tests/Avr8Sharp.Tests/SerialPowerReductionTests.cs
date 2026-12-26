@@ -235,7 +235,7 @@ public class SerialPowerReduction : AvrTestBase
 
 		Assert.That (_twi.SimulateIncomingData (0x11), Is.False);
 		_twi.SimulateIncomingStop ();
-		Assert.That (Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo (0x60));
+		Assert.That (Cpu.Mmio.Data[TWSR] & 0xf8, Is.EqualTo (0xf8), "between states since TWINT was written, and frozen there");
 		Assert.That (Cpu.Mmio.Data[TWCR] & TWINT, Is.Zero);
 
 		Cpu.WriteData (PRR, 0);

@@ -74,7 +74,7 @@ public class TwiPowerReductionPins
         Run (300);
         Assert.Multiple (() => {
             Assert.That (Twint, Is.False, "TWINT frozen");
-            Assert.That (Status, Is.EqualTo (0x18), "TWSR frozen");
+            Assert.That (Status, Is.EqualTo (0xf8), "TWSR frozen: 0xF8 between states, since TWINT was written");
         });
 
         // "Waking up a module ... puts the module in the same state as before shutdown": it takes the rise now and

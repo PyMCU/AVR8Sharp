@@ -287,7 +287,15 @@ public class TwiPeripheral
 
     public long SclFrequency => FrequencyHz / (16 + 2 * _cpu.Mmio.Data[_config.TWBR] * Prescaler);
 
+    /// <summary>
+    /// The status bits of TWSR, as the firmware reads them: the status while TWINT is set, 0xF8 from the write of a
+    /// one to TWINT until the next status ("The TWSR only contains relevant status information when the TWI Interrupt
+    /// Flag is asserted", Control Unit).
+    /// </summary>
     public int Status => _cpu.Mmio.Data[_config.TWSR] & TWSR_TWS_MASK;
+
+    // The state the TWI is in: the last status raised, kept while TWSR reads 0xF8 between states
+    private int _state = STATUS_TWI_IDLE;
 
     /// <summary>
     /// True from the moment a status is raised until the firmware writes a one to TWINT. In that time the TWI
@@ -344,6 +352,7 @@ public class TwiPeripheral
             _eventWireCycles = 0;
             // Register reset values: TWSR 0xF8, TWAR 0xFE, TWDR 0xFF
             _cpu.Mmio.Data[_config.TWSR] = STATUS_TWI_IDLE;
+            _state = STATUS_TWI_IDLE;
             _cpu.Mmio.Data[_config.TWAR] = 0xfe;
             _cpu.Mmio.Data[_config.TWDR] = 0xff;
             SlaveAddressChanged?.Invoke(0x7f);
@@ -403,9 +412,13 @@ public class TwiPeripheral
                 // "occurs between other states, and when the TWI is not involved in a serial transfer",
                 // datasheet, Miscellaneous States), so the next START of this device is a plain START.
                 // 0x38 too: "2-wire Serial Bus will be released and not addressed Slave mode entered".
-                if (Status is STATUS_SLAVE_DATA_RX_NACK or STATUS_SLAVE_GCALL_DATA_RX_NACK or STATUS_SLAVE_STOP
+                if (_state is STATUS_SLAVE_DATA_RX_NACK or STATUS_SLAVE_GCALL_DATA_RX_NACK or STATUS_SLAVE_STOP
                     or STATUS_SLAVE_DATA_TX_NACK or STATUS_SLAVE_LAST_DATA_ACK or STATUS_DATA_LOST_ARBITRATION)
-                    _cpu.Mmio.Data[_config.TWSR] = (byte)((_cpu.Mmio.Data[_config.TWSR] & ~TWSR_TWS_MASK) | STATUS_TWI_IDLE);
+                    _state = STATUS_TWI_IDLE;
+                // "The TWSR only contains relevant status information when the TWI Interrupt Flag is asserted. At all
+                // other times, the TWSR contains a special status code indicating that no relevant status information
+                // is available" (Control Unit): 0xF8, "TWINT = 0" (Miscellaneous States)
+                _cpu.Mmio.Data[_config.TWSR] = (byte)((_cpu.Mmio.Data[_config.TWSR] & ~TWSR_TWS_MASK) | STATUS_TWI_IDLE);
             }
             // "If this bit is written to zero, the TWI is switched off and all TWI transmissions are
             // terminated" (datasheet, TWEN): no transfer is left, and no status for the firmware to answer
@@ -414,6 +427,7 @@ public class TwiPeripheral
                 EndTransfers();
                 // 0xF8 is "No relevant state information available; TWINT = 0" (Miscellaneous States)
                 _cpu.ClearInterrupt(_twi);
+                _state = STATUS_TWI_IDLE;
                 _cpu.Mmio.Data[_config.TWSR] = (byte)((_cpu.Mmio.Data[_config.TWSR] & ~TWSR_TWS_MASK) | STATUS_TWI_IDLE);
             }
             _cpu.ClearInterruptByFlag(_twi, value);
@@ -450,7 +464,7 @@ public class TwiPeripheral
         if ((_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEN) == 0)
             return;
 
-        var master = IsMasterStatus(Status);
+        var master = IsMasterStatus(_state);
         if ((value & TWCR_TWSTO) != 0 && master)
         {
             // TWSTA as well: "STOP condition followed by a START condition will be transmitted"
@@ -473,15 +487,15 @@ public class TwiPeripheral
         {
             if (!BeginEvent(START_SCL_PERIODS, master ? Wire.RepeatedStart : Wire.Start)) EventHandler.Start(master);
         }
-        else if (Status == STATUS_START || Status == STATUS_REPEATED_START)
+        else if (_state == STATUS_START || _state == STATUS_REPEATED_START)
         {
             if (!BeginEvent(BYTE_SCL_PERIODS, Wire.Address, twdrValue)) EventHandler.ConnectToSlave((byte)(twdrValue >> 1), (twdrValue & 0x1) == 0);
         }
-        else if (Status is STATUS_SLAW_ACK or STATUS_SLAW_NACK or STATUS_DATA_SENT_ACK or STATUS_DATA_SENT_NACK)
+        else if (_state is STATUS_SLAW_ACK or STATUS_SLAW_NACK or STATUS_DATA_SENT_ACK or STATUS_DATA_SENT_NACK)
         {
             if (!BeginEvent(BYTE_SCL_PERIODS, Wire.Write, twdrValue)) EventHandler.WriteByte(twdrValue);
         }
-        else if (Status == STATUS_SLAR_ACK || Status == STATUS_DATA_RECEIVED_ACK)
+        else if (_state == STATUS_SLAR_ACK || _state == STATUS_DATA_RECEIVED_ACK)
         {
             var ack = (value & TWCR_TWEA) != 0;
             if (!BeginEvent(BYTE_SCL_PERIODS, Wire.Read, 0xff, ack)) EventHandler.ReadByte(ack);
@@ -581,7 +595,7 @@ public class TwiPeripheral
     public void CompleteStart()
     {
         if (!TakeCompletion()) return;
-        Finish(_applyStart ??= () => UpdateStatus(IsMasterStatus(Status) ? STATUS_REPEATED_START : STATUS_START));
+        Finish(_applyStart ??= () => UpdateStatus(IsMasterStatus(_state) ? STATUS_REPEATED_START : STATUS_START));
     }
 
     public void CompleteStop()
@@ -664,7 +678,7 @@ public class TwiPeripheral
     {
         if (!TakeCompletion()) return false;
         // Only an address byte in flight (sent from 0x08 or 0x10) can lose to an address for this device
-        var inAddress = addressedByWinner && Status is STATUS_START or STATUS_REPEATED_START;
+        var inAddress = addressedByWinner && _state is STATUS_START or STATUS_REPEATED_START;
         var role = inAddress ? MatchAddress(address, isWrite) : SlaveRole.None;
         _completionRole = role;
         _completionInAddress = inAddress;
@@ -860,7 +874,7 @@ public class TwiPeripheral
 
     // "While the TWINT Flag is set, the SCL low period is stretched" (TWCR): for the statuses of an addressed
     // slave. 0x38 and 0x00 release the bus, and a master holds SCL low itself.
-    private bool SlaveHoldsScl => IsClockStretched && Status is >= STATUS_SLAVE_SLAW_ACK and <= STATUS_SLAVE_LAST_DATA_ACK;
+    private bool SlaveHoldsScl => IsClockStretched && _state is >= STATUS_SLAVE_SLAW_ACK and <= STATUS_SLAVE_LAST_DATA_ACK;
 
     private void TwcrPins(byte value, bool clearInt)
     {
@@ -896,7 +910,7 @@ public class TwiPeripheral
         // Writing TWINT ends the stretch; a slave transmitter puts the first bit of TWDR on SDA before SCL rises
         _slaveHold = false;
         if (_slavePins == SlavePins.Transmit && _slaveBits == 0 && _slaveRole == SlaveRole.Transmitter
-            && ((value & TWCR_TWSTO) == 0 || IsMasterStatus(Status)))
+            && ((value & TWCR_TWSTO) == 0 || IsMasterStatus(_state)))
         {
             _slaveOut = _cpu.Mmio.Data[_config.TWDR];
             _slaveSdaLow = (_slaveOut & 0x80) == 0;
@@ -1352,6 +1366,7 @@ public class TwiPeripheral
 
     private void UpdateStatus(int value)
     {
+        _state = value;
         _cpu.Mmio.Data[_config.TWSR] = (byte)((_cpu.Mmio.Data[_config.TWSR] & ~TWSR_TWS_MASK) | value);
         // 0xF8 is "No relevant state information available; TWINT = 0" (Miscellaneous States)
         if (value != STATUS_TWI_IDLE)

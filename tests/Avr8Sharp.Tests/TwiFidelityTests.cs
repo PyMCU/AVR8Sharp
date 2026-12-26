@@ -218,7 +218,9 @@ public class TwiFidelity : AvrTestBase
         Assert.Multiple(() =>
         {
             Assert.That(_handler.Events, Is.EqualTo(new[] { "S", "A50R" }));
-            Assert.That(Status, Is.EqualTo(0x48));
+            // "At all other times, the TWSR contains a special status code indicating that no relevant status
+            // information is available" (Control Unit): TWINT was written, nothing followed
+            Assert.That(Status, Is.EqualTo(0xf8));
         });
     }
 
