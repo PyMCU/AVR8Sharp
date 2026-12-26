@@ -1017,6 +1017,11 @@ public class TwiPeripheral
             case 1:
                 ReleaseScl();
                 break;
+            case 3:
+                // SCL rose while the clock was stopped: it may have fallen again since
+                if (SclLevel) MasterRise();
+                else _waitSclHigh = true;
+                break;
             case 2:
                 _masterSclLow = true;
                 ApplyPins();
@@ -1203,7 +1208,8 @@ public class TwiPeripheral
         // The waiting START goes out only while TWSTA is still set and TWINT is clear: "TWI operation" waits on
         // TWINT, and with 0xA0 raised here "a START condition will be transmitted when the bus becomes free" once
         // the firmware writes TWINT with TWSTA (Slave Receiver status codes)
-        if (high && _startPending)
+        // The master needs clkI/O: in a sleep that stops it the START waits for the next STOP seen awake
+        if (high && _startPending && _clock.Running)
         {
             _startPending = false;
             if ((_cpu.Mmio.Data[_config.TWCR] & (TWCR_TWSTA | TWCR_TWINT)) == TWCR_TWSTA && !BeginEvent(START_SCL_PERIODS, Wire.Start))
@@ -1221,7 +1227,10 @@ public class TwiPeripheral
             _waitSclHigh = false;
             var now = ClockNow;
             if (now > _wireDue) _wireDue = now;
-            MasterRise();
+            // "The current state of the peripheral is frozen" (Power Reduction Register), and a sleep that stops
+            // clkI/O stops the master too: the rise is taken when the clock runs again
+            if (_clock.Running) MasterRise();
+            else ScheduleWire(3, 0);
             return;
         }
         // "all masters listen to the SCL line, effectively starting to count their SCL high and low time-out periods
