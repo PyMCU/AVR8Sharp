@@ -715,6 +715,14 @@ public class SelfProgrammingPeripheral
         _cpu.CancelClockEvent(_expireEvent);
         _command = 0;
         var data = _cpu.Mmio.Data;
+        // "an EEPROM write operation will block all software programming to Flash": an EEPROM write started after the
+        // SPMCSR write refuses the operations that program the flash; a page load and RWWSRE program nothing and go on
+        if ((data[_config.Eecr] & EEPE) != 0 && command is (PGERS | SPMEN) or (PGWRT | SPMEN) or (BLBSET | SPMEN))
+        {
+            ClearCommandBits();
+            UpdateRedirect();
+            return;
+        }
         var z = (uint)_cpu.GetReg16(30);
         if (_cpu._flashWords > 0x8000) z |= (uint)data[Rampz] << 16;
         var word = (z >> 1) % _cpu._flashWords;

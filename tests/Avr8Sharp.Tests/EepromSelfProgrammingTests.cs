@@ -156,4 +156,132 @@ public class EepromSelfProgrammingTests
 		}
 		Assert.That (servedBusy, Is.True);
 	}
+
+	// EEAR, EEDR, Z on the RWW page at byte 0x100, and the values the six writes use: one-cycle OUTs, so that the
+	// windows of EEMPE and SPMEN reach as far as they can
+	private const string Setup = @"
+		cli
+		ldi r16, 5
+		out 0x21, r16
+		ldi r16, 0x42
+		out 0x20, r16
+		ldi r30, 0x00
+		ldi r31, 0x01
+		ldi r17, 0x03      ; PGERS | SPMEN
+		ldi r18, 0x04      ; EEMPE
+		ldi r19, 0x02      ; EEPE
+		ldi r20, 0x08      ; EERIE
+	";
+
+	private static readonly (string Name, string Asm)[] SixWrites = [
+		("EEMPE", "out 0x1f, r18"), ("EEPE", "out 0x1f, r19"), ("EERIE", "out 0x1f, r20"),
+		("SPMCSR", "out 0x37, r17"), ("SPM", "spm"), ("SEI", "sei"),
+	];
+
+	private static IEnumerable<int[]> Orders (int[] items)
+	{
+		if (items.Length <= 1) { yield return items; yield break; }
+		for (var i = 0; i < items.Length; i++) {
+			var rest = items.Where ((_, j) => j != i).ToArray ();
+			foreach (var tail in Orders (rest)) yield return [items[i], .. tail];
+		}
+	}
+
+	// Runs one order of the six writes; true for each invariant broken: both memories programming at once, EE READY
+	// served while either is
+	private (bool BothAtOnce, bool ServedDuring) RunOrder (int[] order, bool mega2560, ushort eeReadyVector)
+	{
+		Build (mega2560);
+		Load (Setup + string.Join ("\n", order.Select (i => "\t\t" + SixWrites[i].Asm)) + @"
+	wait:
+		rjmp wait
+		");
+		var decoder = new SwitchDecoder ();
+		_cpu.SleepLimit = ulong.MaxValue;
+		bool both = false, served = false;
+		var end = _cpu.Cycles + 120_000;
+		while (_cpu.Cycles < end) {
+			decoder.Decode (_cpu);
+			_cpu.Tick ();
+			var eepe = (_cpu.Mmio.Data[EECR] & EEPE) != 0;
+			if (eepe && _spm.Busy) both = true;
+			if (_cpu.Pc == eeReadyVector) {
+				served = eepe || _spm.Busy;
+				break;
+			}
+		}
+		return (both, served);
+	}
+
+	[Test (Description = "ATmega328P, every order of EEMPE, EEPE, EERIE, the SPMCSR write, SPM and SEI: \"an EEPROM write operation will block all software programming to Flash\" (27.8.8), \"The EEPROM can not be programmed during a CPU write to the Flash memory\" (8.6.3) and \"The interrupt will not be generated during EEPROM write or SPM\" (EERIE): the two memories never program at once, and EE READY is never served while either does")]
+	public void NoOrderProgramsBothOrServesEeReadyDuringEither ()
+	{
+		var broken = new List<string> ();
+		foreach (var order in Orders ([0, 1, 2, 3, 4, 5])) {
+			var (both, served) = RunOrder (order, false, 0x2c);
+			if (both || served) broken.Add ($"{string.Join (", ", order.Select (i => SixWrites[i].Name))}: {(both ? "both at once " : "")}{(served ? "EE READY during" : "")}");
+		}
+		Assert.That (broken, Is.Empty);
+	}
+
+	[Test (Description = "ATmega2560, every order of the six writes: \"an EEPROM write operation will block all software programming to Flash\" (29.6.8) and \"The EEPROM can not be programmed during a CPU write to the Flash memory\" (9.2.1.3) hold, so the memories never program at once; its EERIE has no exception for SPM, so EE READY may come during a page operation, and in some order it does")]
+	public void Atmega2560NoOrderProgramsBoth ()
+	{
+		var broken = new List<string> ();
+		var servedDuringSpm = false;
+		foreach (var order in Orders ([0, 1, 2, 3, 4, 5])) {
+			var (both, served) = RunOrder (order, true, 0x3c);
+			if (both) broken.Add (string.Join (", ", order.Select (i => SixWrites[i].Name)));
+			servedDuringSpm |= served;
+		}
+		Assert.Multiple (() => {
+			Assert.That (broken, Is.Empty);
+			Assert.That (servedDuringSpm, Is.True, "EE READY during a page operation, as the ATmega2560's EERIE allows");
+		});
+	}
+
+	[Test (Description = "ATmega328P, the reviewer's case: SPMCSR armed, then EEMPE/EEPE, then SPM inside the four cycles: \"an EEPROM write operation will block all software programming to Flash\": the page erase does not start, the EEPROM is written, and EE READY comes after it")]
+	public void EepromWriteInProgressBlocksSpm ()
+	{
+		Build ();
+		Load (@"
+		cli
+		ldi r16, 5
+		out 0x21, r16      ; EEARL
+		ldi r16, 0x42
+		out 0x20, r16      ; EEDR
+		ldi r30, 0x00
+		ldi r31, 0x01
+		ldi r17, 0x03      ; PGERS | SPMEN
+		ldi r18, 0x04      ; EEMPE
+		ldi r19, 0x0a      ; EERIE | EEPE
+		out 0x1f, r18
+		out 0x37, r17
+		out 0x1f, r19
+		spm
+		sei
+	wait:
+		rjmp wait
+		");
+		_cpu.ProgramMemory[0x80] = 0x1234;
+		var decoder = new SwitchDecoder ();
+		_cpu.SleepLimit = ulong.MaxValue;
+		var eepeAndBusy = false;
+		var servedBusy = true;
+		for (var i = 0; i < 100_000; i++) {
+			decoder.Decode (_cpu);
+			_cpu.Tick ();
+			if ((_cpu.Mmio.Data[EECR] & EEPE) != 0 && _spm.Busy) eepeAndBusy = true;
+			if (_cpu.Pc == 0x2c) {
+				servedBusy = _spm.Busy;
+				break;
+			}
+		}
+		Assert.Multiple (() => {
+			Assert.That (eepeAndBusy, Is.False, "a page erase ran while the EEPROM was being written");
+			Assert.That (servedBusy, Is.False, "EE READY served, and not during a page erase");
+			Assert.That (_cpu.ProgramMemory[0x80], Is.EqualTo (0x1234), "the page was not erased");
+			Assert.That (_eeprom.ReadMemory (5), Is.EqualTo (0x42), "the EEPROM was written");
+		});
+	}
 }
