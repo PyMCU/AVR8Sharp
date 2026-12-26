@@ -533,10 +533,16 @@ public unsafe partial class Cpu
 	/// With <see cref="ResetDelayCycles"/> set, the chip is then held in reset for that many cycles (see
 	/// <see cref="InReset"/>); a reset during the hold starts it again.
 	/// </summary>
-	public void Reset ()
+	public void Reset () => Reset (0);
+
+	// pulseCycles: a reset whose time-out starts after a pulse of its own, the watchdog's ("a short reset pulse of one CK
+	// cycle duration. On the falling edge of this pulse, the delay timer starts counting the Time-out period tTOUT")
+	internal void Reset (int pulseCycles)
 	{
 		ResetState ();
 		var delay = ResetDelayCycles;
+		// Only where the time-out is modelled: without it the release comes at once, as it always did
+		if (delay > 0) delay += pulseCycles;
 		if (delay <= 0) {
 			_resetHoldUntil = 0;
 			return;

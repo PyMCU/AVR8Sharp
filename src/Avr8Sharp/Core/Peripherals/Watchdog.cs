@@ -335,7 +335,9 @@ public class WatchdogPeripheral
                 else
                 {
                     _watchdogReset = true;
-                    try { _cpu.Reset(); }
+                    // "it will generate a short reset pulse of one CK cycle duration. On the falling edge of this pulse,
+                    // the delay timer starts counting the Time-out period tTOUT"
+                    try { _cpu.Reset(1); }
                     finally { _watchdogReset = false; }
                     return;
                 }

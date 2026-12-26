@@ -155,7 +155,10 @@ Building a simulation is the power-on, with time zero at the release.
 
 The reset cause is in MCUSR: a reset by the host is an external one (EXTRF), the watchdog's
 own sets WDRF, and `WatchdogPeripheral.BrownOutReset()` raises a brown-out reset (BORF) for a
-host that models the supply.
+host that models the supply. Each counts its time-out from where its datasheet paragraph does: a host's
+`Reset()` is the moment the RESET pin is released, `BrownOutReset()` the moment VCC rises above
+the trigger level again, and the watchdog's own reset adds the "short reset pulse of one CK
+cycle duration" on whose falling edge the time-out starts.
 
 BODS, the bit that switches the brown-out detector off for a sleep, can only be set by its
 timed sequence (BODS and BODSE together, then BODS alone within four cycles) and reads as one

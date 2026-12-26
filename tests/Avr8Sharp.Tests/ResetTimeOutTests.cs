@@ -122,12 +122,13 @@ public class ResetTimeOut
 		}
 		Assert.Multiple (() => {
 			Assert.That (passes, Has.Count.EqualTo (2), "a reset and its release, and no time-out during the hold");
-			Assert.That (passes[1].Cycle, Is.EqualTo (resetAt + 100_000), "the release");
+			// "a short reset pulse of one CK cycle duration. On the falling edge of this pulse, the delay timer starts counting"
+			Assert.That (passes[1].Cycle, Is.EqualTo (resetAt + 1 + 100_000), "the release: the one-CK pulse, then the time-out");
 			Assert.That (cpu.Mmio.Data[MCUSR], Is.EqualTo (WDRF), "MCUSR after the release: the cause is not added twice");
 			Assert.That (cpu.Mmio.Data[WDTCSR] & WDE, Is.EqualTo (WDE), "WDE with WDRF set");
 		});
 		while (passes.Count < 3) decoder.RunUntil (cpu, target += 363);
-		Assert.That (passes[2].Cycle, Is.EqualTo (resetAt + 100_000 + 256_000).Within (4), "the next time-out counts from the release");
+		Assert.That (passes[2].Cycle, Is.EqualTo (resetAt + 1 + 100_000 + 256_000).Within (4), "the next time-out counts from the release");
 	}
 
 	[Test (Description = "The external reset of a host sets EXTRF once, as the hold ends too")]

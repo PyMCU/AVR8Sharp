@@ -50,7 +50,8 @@ public class Attiny13SystemAuditTests
     public void ClkpsSelectsTheFactorOfTable6_8(int clkps, int factor)
     {
         var sim = new ATtiny13Simulation();
-        sim.WithAsm($"ldi r16, 0x80\nldi r17, {clkps}\nout 0x26, r16\nout 0x26, r17\nbreak");
+        // The NOP: the new division is active from the end of the cycle after the write
+        sim.WithAsm($"ldi r16, 0x80\nldi r17, {clkps}\nout 0x26, r16\nout 0x26, r17\nnop\nbreak");
         sim.RunToBreak();
         Assert.Multiple(() =>
         {
@@ -257,7 +258,7 @@ public class Attiny13SystemAuditTests
         cpu.Tick();
         Assert.Multiple(() =>
         {
-            Assert.That(first - start, Is.EqualTo(153_600 + PresetTimeOut), "the time-out follows the watchdog reset");
+            Assert.That(first - start, Is.EqualTo(153_600 + 1 + PresetTimeOut), "the one-CK pulse and the time-out follow the watchdog reset");
             Assert.That(wdtcr & 0x08, Is.EqualTo(0x08), "WDE set after the watchdog reset");
             Assert.That(cpu.ReadData(MCUSR), Is.EqualTo(0x08), "a second watchdog reset 16 ms later");
         });
