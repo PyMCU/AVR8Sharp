@@ -101,4 +101,48 @@ public class AttinyTimerSleepModeClockDomainTests
             Assert.That(r.Woke, Is.False, "nothing wakes the MCU");
         });
     }
+
+    [TestCase(AdcNoiseReduction, true)]
+    [TestCase(Idle, true)]
+    [TestCase(PowerDown, false)]
+    [Description("ATtiny85 6.1.5: \"Both internal RC oscillator and PLL are switched off in power down and stand-by sleep modes\": " +
+                 "PLOCK, set before SLEEP, reads set at once after a wake-up from idle and ADC noise reduction (the PLL ran, only " +
+                 "clkPCK to the timer is halted, Table 7-1), and cleared after one from power-down, the PLL locking again")]
+    public void Attiny85PllKeepsItsLockOutsidePowerDown(int mode, bool keeps)
+    {
+        var sim = new ATtiny85Simulation();
+        sim.WithAsm($@"
+            rjmp main
+            .org 4
+            reti                ; PCINT0
+        main:
+            ldi r16, 0x02
+            out 0x27, r16       ; PLLE
+            ldi r18, 0
+        w1: dec r18
+            brne w1
+        w2: dec r18
+            brne w2             ; 1536 cycles, past the 100 us lock time
+            in r21, 0x27
+            ldi r16, 0x08
+            out 0x15, r16       ; PCMSK: PCINT3
+            ldi r16, 0x20
+            out 0x3B, r16       ; GIMSK: PCIE
+            ldi r16, {mode}
+            out 0x35, r16
+            sei
+            sleep
+            in r20, 0x27
+            break");
+        sim.RunUntil(s => s.Cpu.IsSleeping, 100_000);
+        Assert.That(sim.Cpu.IsSleeping, Is.True, "asleep");
+        sim.RunCycles(1000);
+        sim.PortB.SetPinValue(3, true);
+        sim.RunToBreak();
+        Assert.Multiple(() =>
+        {
+            Assert.That(sim.Data[21] & 0x01, Is.EqualTo(0x01), "locked before SLEEP");
+            Assert.That(sim.Data[20] & 0x01, Is.EqualTo(keeps ? 0x01 : 0x00), "PLOCK right after the wake-up");
+        });
+    }
 }
