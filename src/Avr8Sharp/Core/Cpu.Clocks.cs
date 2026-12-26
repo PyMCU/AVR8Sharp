@@ -127,6 +127,20 @@ public unsafe partial class Cpu
 		return new ClockEventHandle (id);
 	}
 
+	/// <summary>
+	/// At a cycle of its own counted in cycles of the CPU, which may have passed, on <paramref name="clock"/>: served with the
+	/// others that are due, in the order of their cycles, with <see cref="EventCycle"/> that cycle while it runs. While the
+	/// clock is stopped the occurrence waits with the cycles it had left.
+	/// </summary>
+	internal ClockEventHandle ScheduleClockEventAt (Action callback, ulong cycle, ClockGate clock)
+	{
+		if (clock.Running) return InsertClockEvent (callback, cycle, ++_lastClockEventId, clock);
+
+		var id = ++_lastClockEventId;
+		_suspendedEvents.Add (new ClockEventEntry { Callback = callback, Cycles = (ulong)Math.Max (1L, (long)cycle - (long)Cycles), Id = id, Clock = clock });
+		return new ClockEventHandle (id);
+	}
+
 	internal void SuspendClockEvents (ClockGate clock, ulong at)
 	{
 		for (var li = 0; li < _clockEventCount;) {

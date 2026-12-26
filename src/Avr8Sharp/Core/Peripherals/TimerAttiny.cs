@@ -463,19 +463,19 @@ public class AttinyTimer1Peripheral
         _inputRegister[tail] = register;
         _inputValue[tail] = value;
         // A write never overtakes the one before it, even across a change of clock that shortens the delay
-        var due = _clock.Cycles + (ulong)InputDelay;
+        var due = Now + (ulong)InputDelay;
         if (_inputCount > 0) due = Math.Max(due, _inputDue[(tail - 1) & (InputCapacity - 1)]);
         _inputDue[tail] = due;
-        if (++_inputCount == 1) _inputEvent = _cpu.ScheduleClockEvent(_inputAction, (int)(due - _clock.Cycles), _clock);
+        if (++_inputCount == 1) _inputEvent = At(_inputAction, due);
         if (register == TCCR1Input) _cpu.Mmio.Data[_config.TCCR1] = value;
         return stored || register == TCCR1Input;
     }
 
     private void ServeInputs()
     {
-        var now = _clock.Cycles;
+        var now = Now;
         while (_inputCount > 0 && _inputDue[_inputHead] <= now) ApplyInput();
-        if (_inputCount > 0) _inputEvent = _cpu.ScheduleClockEvent(_inputAction, (int)(_inputDue[_inputHead] - now), _clock);
+        if (_inputCount > 0) _inputEvent = At(_inputAction, _inputDue[_inputHead]);
     }
 
     // The write as the counter takes it, what the register hooks did at once before the synchronisation was modelled
@@ -494,9 +494,9 @@ public class AttinyTimer1Peripheral
                 _tcntNext = value;
                 _tcntUpdated = true;
                 // In the counter on the clock edge after the input synchronisation: the next cycle
-                _tcntLandsAt = (_clock.Cycles + 1) * _cycleUnits;
+                _tcntLandsAt = (Now + 1) * _cycleUnits;
                 _cpu.CancelClockEvent(_countEvent);
-                _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
+                _countEvent = At(_countAction, Now + 1);
                 break;
             case OCR1AInput:
                 Count(false);
@@ -531,7 +531,7 @@ public class AttinyTimer1Peripheral
                     // counter, on the next clock edge, and the prescaler holds zero through that cycle as a written
                     // counter holds its value ("A CPU write overrides (has priority over) all counter clear or count
                     // operations"): its first tick is N clocks after that edge. On PCK the first edge after it counts
-                    _prescalerEpoch = _clock.Cycles + 1;
+                    _prescalerEpoch = Now + 1;
                     _lastUnit = _prescalerEpoch * _cycleUnits;
                 }
                 _gtccr = (byte)(value & ~(FOC1A | FOC1B | PSR1));
@@ -555,7 +555,7 @@ public class AttinyTimer1Peripheral
 
     private byte SynchronisedTcnt()
     {
-        if (ReadDelay == 0 || _beforeNowUnit != _clock.Cycles * _cycleUnits) return (byte)_tcnt;
+        if (ReadDelay == 0 || _beforeNowUnit != Now * _cycleUnits) return (byte)_tcnt;
         return (byte)_beforeNow;
     }
 
@@ -605,7 +605,7 @@ public class AttinyTimer1Peripheral
     {
         // Counted late, a flag that would have arrived before a clear that has already come through: cleared
         if (cycle < _lastLanding && cycle < _clearedBefore[flag]) return;
-        if (cycle <= _clock.Cycles)
+        if (cycle <= Now)
         {
             SetTifrBit(flag);
             return;
@@ -636,9 +636,8 @@ public class AttinyTimer1Peripheral
             if ((tifr & Flag(flag).FlagMask) == 0 && _tifrFirst[flag] < due) due = _tifrFirst[flag];
         }
         if (due == ulong.MaxValue) return;
-        var now = _clock.Cycles;
         _arrivalPending = true;
-        _arrivalEvent = _cpu.ScheduleClockEvent(_arrivalAction, (int)(due > now ? due - now : 0), _clock);
+        _arrivalEvent = At(_arrivalAction, Math.Max(due, Now + 1));
     }
 
     private void ArrivalEvent()
@@ -670,7 +669,7 @@ public class AttinyTimer1Peripheral
 
     private void ClearFlags(int written)
     {
-        var now = _clock.Cycles;
+        var now = Now;
         var landing = now + (ulong)InputDelay + 1;
         var at = landing + (ulong)ReadDelay;
         // A clear never overtakes the one before it, even across a change of clock that shortens the delay
@@ -691,7 +690,7 @@ public class AttinyTimer1Peripheral
         if (!_clearPending)
         {
             _clearPending = true;
-            _clearEvent = _cpu.ScheduleClockEvent(_clearAction, (int)(_clearAt[_clearHead] - now), _clock);
+            _clearEvent = At(_clearAction, _clearAt[_clearHead]);
         }
     }
 
@@ -704,9 +703,7 @@ public class AttinyTimer1Peripheral
         ArrangeArrival();
         if (_clearCount == 0) return;
         _clearPending = true;
-        var now = _clock.Cycles;
-        var due = _clearAt[_clearHead];
-        _clearEvent = _cpu.ScheduleClockEvent(_clearAction, (int)(due > now ? due - now : 0), _clock);
+        _clearEvent = At(_clearAction, Math.Max(_clearAt[_clearHead], Now + 1));
     }
 
     private void SetTifrBit(int flag)
@@ -716,7 +713,7 @@ public class AttinyTimer1Peripheral
     }
 
     // With no clear on its way, only the arrivals: the case on every count of a PWM
-    private int SettleFlags() => _clearCount == 0 ? SettleArrivals(_clock.Cycles) : SettleFlags(out _);
+    private int SettleFlags() => _clearCount == 0 ? SettleArrivals(Now) : SettleFlags(out _);
 
     // Puts in TIFR the flags whose cycle has come, and takes out those whose clear has; returns the bits set, and in
     // cleared those cleared and not set again since
@@ -724,7 +721,7 @@ public class AttinyTimer1Peripheral
     {
         cleared = 0;
         var arrived = 0;
-        while (_clearCount > 0 && _clearAt[_clearHead] <= _clock.Cycles)
+        while (_clearCount > 0 && _clearAt[_clearHead] <= Now)
         {
             var at = _clearAt[_clearHead];
             var mask = _clearMask[_clearHead];
@@ -743,7 +740,7 @@ public class AttinyTimer1Peripheral
                 _cpu.ClearInterrupt(Flag(flag), false);
             }
         }
-        var later = SettleArrivals(_clock.Cycles);
+        var later = SettleArrivals(Now);
         cleared &= ~later;
         return arrived | later;
     }
@@ -773,28 +770,41 @@ public class AttinyTimer1Peripheral
             if (due > _flagDue[slot]) _flagDue[slot] = due;
             return;
         }
-        var now = _clock.Cycles;
-        if (due <= now)
+        if (due <= Now)
         {
             Perform(slot);
             return;
         }
         _flagDue[slot] = due;
         _flagPending[slot] = true;
-        _flagEvents[slot] = _cpu.ScheduleClockEvent(_flagActions[slot], (int)(due - now), _clock);
+        _flagEvents[slot] = At(_flagActions[slot], due);
     }
 
     private void FlagEvent(int slot)
     {
         _flagPending[slot] = false;
         Perform(slot);
-        var now = _clock.Cycles;
-        if (_flagDue[slot] <= now) return;
+        if (_flagDue[slot] <= Now) return;
         _flagPending[slot] = true;
-        _flagEvents[slot] = _cpu.ScheduleClockEvent(_flagActions[slot], (int)(_flagDue[slot] - now), _clock);
+        _flagEvents[slot] = At(_flagActions[slot], _flagDue[slot]);
     }
 
     private InterruptConfig Flag(int flag) => flag == 0 ? _ovf : flag == 1 ? _ocfa : _ocfb;
+
+    // The cycle of this timer's clock that what runs now belongs to: in a clock event the event's own cycle, which the
+    // instruction it fell due in has passed when a two-cycle or longer instruction ran (Cpu.EventCycle); in a register
+    // hook and for the host the cycle in progress, from which the synchronisation and the clears are counted
+    private ulong Now => _cpu.Cycles > _cpu.EventCycle ? _clock.Cycles - (_cpu.Cycles - _cpu.EventCycle) : _clock.Cycles;
+
+    // A clock event of this timer at a cycle of its clock, which may have passed by the time a late event schedules it:
+    // it is then served with the others that are due, at its own cycle
+    private ClockEventHandle At(Action action, ulong due)
+    {
+        var ahead = (long)due - (long)_clock.Cycles;
+        return ahead >= 1
+            ? _cpu.ScheduleClockEvent(action, (int)Math.Min(ahead, int.MaxValue), _clock)
+            : _cpu.ScheduleClockEventAt(action, (ulong)((long)_cpu.Cycles + ahead), _clock);
+    }
 
     private void Perform(int slot)
     {
@@ -866,7 +876,7 @@ public class AttinyTimer1Peripheral
     {
         _clockUnits = 0;
         _lastUnit = 0;
-        _prescalerEpoch = _clock.Cycles;
+        _prescalerEpoch = Now;
         _tcnt = 0;
         _tcntNext = 0;
         _tcntUpdated = false;
@@ -909,7 +919,7 @@ public class AttinyTimer1Peripheral
     {
         // A host that looks at Mmio.Data sees the flags that have arrived by the timer's last event
         SettleFlags();
-        var now = _clock.Cycles * _cycleUnits;
+        var now = Now * _cycleUnits;
         var clockNow = false;
         ulong pending = 0;
         var landing = _tcntUpdated && now >= _tcntLandsAt;
@@ -976,7 +986,7 @@ public class AttinyTimer1Peripheral
             // The prescaler is one free-running counter and CS13:0 pick a tap of it: a write to TCCR1 does not
             // restart it, so the next count comes on the next edge of the tap, counted from the last reset
             var epoch = _prescalerEpoch * _cycleUnits;
-            _lastUnit = divider != 0 ? epoch + (_clock.Cycles * _cycleUnits - epoch) / _clockUnits * _clockUnits : 0;
+            _lastUnit = divider != 0 ? epoch + (Now * _cycleUnits - epoch) / _clockUnits * _clockUnits : 0;
             _updateDivider = false;
             // The TCCR1 write that asked for the new divider queued a count of its own: keep one
             _cpu.CancelClockEvent(_countEvent);
@@ -1131,8 +1141,7 @@ public class AttinyTimer1Peripheral
         }
 
         if (unit == ulong.MaxValue) return;
-        var cycles = (long)((unit + _cycleUnits - 1) / _cycleUnits) - (long)_clock.Cycles;
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, (int)Math.Min(cycles, int.MaxValue), _clock);
+        _countEvent = At(_countAction, Math.Max((unit + _cycleUnits - 1) / _cycleUnits, Now + 1));
     }
 
     /// <summary>Applies a new clock source or prescaler tap on the next cycle.</summary>
@@ -1140,7 +1149,7 @@ public class AttinyTimer1Peripheral
     {
         _updateDivider = true;
         _cpu.CancelClockEvent(_countEvent);
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, 0, _clock);
+        _countEvent = At(_countAction, Now + 1);
     }
 
     // Table 13-5: PCK, PCK/2, PCK/4, PCK/8 from the 3-bit prescaler, then CK, CK/2 ... CK/1024 from the 10-bit one. PCK
