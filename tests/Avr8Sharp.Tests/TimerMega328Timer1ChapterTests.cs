@@ -153,6 +153,21 @@ public class TimerMega328Timer1Chapter : AvrTestBase
 		Assert.That (Tcnt1 (), Is.EqualTo (0x1234));
 	}
 
+	[Test (Description = "16.6.1: \"An Input Capture can be triggered by software by controlling the port of the ICP1 pin\": " +
+	                     "ICP1 = PB0 an output, PORTB0 written high with ICES1 set")]
+	public void SoftwareCaptureThroughThePortOfIcp1 ()
+	{
+		Cpu.WriteData (DDRB, 1);
+		Cpu.WriteData (TCCR1B, (1 << 6) | CS1);
+		RunTo (100);
+		Cpu.WriteData (PORTB, 1);
+		RunTo (110);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[TIFR1] & (1 << 5), Is.EqualTo (1 << 5));
+			Assert.That (Cpu.ReadData (ICR1) | Cpu.ReadData (ICR1 + 1) << 8, Is.InRange (100, 104));
+		});
+	}
+
 	[Test (Description = "16.9.1: \"In normal operation the Timer/Counter Overflow Flag (TOV1) will be set in the same timer clock " +
 	                     "cycle as the TCNT1 becomes zero\" (mode 0)")]
 	public void NormalModeTov1WhenTcnt1BecomesZero ()
