@@ -7,7 +7,10 @@ namespace Avr8Sharp.TestKit.Samples;
 /// When an INTn edge sets its flag, chip by chip. Sampled: "The value on the INT0 pin is sampled before detecting edges"
 /// (ATtiny25/45/85, ATtiny24/44/84, ATtiny13A, MCUCR) and "The value on the INT7:4 pins are sampled before detecting
 /// edges" (ATmega2560, EICRB), with "recognition of falling or rising edge interrupts ... requires the presence of an
-/// I/O clock": the flag is set on the cycle PINx shows the level, C + 2 for a write in cycle C. Asynchronous: "Edges on
+/// I/O clock": the edge reaches the synchronised pin on the cycle PINx shows the level, C + 2 for a write in cycle C,
+/// and the edge detector's register one clock later, as the Tn pins' "The synchronized (sampled) signal is then passed
+/// through the edge detector" and the pin change logic's Figure 9-1 (ATtiny24/44/84) have it: the flag is set on C + 3.
+/// Asynchronous: "Edges on
 /// INT3:0 are registered asynchronously" (ATmega2560, EICRA), and the ATmega328P's INT1:0, whose edges are detected
 /// without the I/O clock: the flag is there at the landing, C + 1.
 /// </summary>
@@ -62,7 +65,7 @@ public class IntEdgeSampleTests
             Assert.Multiple(() =>
             {
                 Assert.That(r[0] & p.FlagBit, Is.EqualTo(p.Sampled ? 0 : p.FlagBit), $"{how}: the flag in C + 1");
-                Assert.That(r[1] & p.FlagBit, Is.EqualTo(p.FlagBit), $"{how}: the flag in C + 2");
+                Assert.That(r[1] & p.FlagBit, Is.EqualTo(p.Sampled ? 0 : p.FlagBit), $"{how}: the flag in C + 2");
                 Assert.That(r[2] & p.FlagBit, Is.EqualTo(p.FlagBit), $"{how}: the flag in C + 3");
             });
         }
@@ -71,10 +74,10 @@ public class IntEdgeSampleTests
     [TestCaseSource(nameof(Pins))]
     public void FlagClearedByWritingOneAgainstAnEdgeOnItsWay(Pin p)
     {
-        // The flag written one in C + 1: a sampled edge, due in C + 2, comes after the clear; an asynchronous one was
+        // The flag written one in C + 1: a sampled edge, due in C + 3, comes after the clear; an asynchronous one was
         // there before it and goes
         var flag = $"0x{p.FlagIo:X2}";
-        var r = Run(p, true, $"out {flag}, r17\nin r18, {flag}", $"ldi r17, 0x{p.FlagBit:X2}");
+        var r = Run(p, true, $"out {flag}, r17\nnop\nin r18, {flag}", $"ldi r17, 0x{p.FlagBit:X2}");
         Assert.That(r[1] & p.FlagBit, Is.EqualTo(p.Sampled ? p.FlagBit : 0));
     }
 
