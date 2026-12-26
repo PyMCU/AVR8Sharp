@@ -7,7 +7,7 @@ using AVR8Sharp.Core.Peripherals;
 
 namespace AVR8Sharp.Core;
 
-public unsafe class Cpu
+public unsafe partial class Cpu
 {
 	#region Constants
 	private const int RegisterSpace = 0x100;
