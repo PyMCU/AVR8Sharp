@@ -99,8 +99,16 @@ public class ClockPeripheral
 
     ulong _clockEnabledCycles = 0;
     ClockEventHandle _closeWindowEvent;
+    // A CLKPS write whose division is not active yet (see the CLKPR hook), and the cycle from which it is
+    ClockEventHandle _switchEvent;
+    bool _switchPending;
+    int _switchPrescaler;
+    ulong _switchAt;
+    Action? _switchAction;
     int _prescalerValue = 1;
-    long _cyclesDelta = 0;
+    // Cycles at the current frequency that stand for the time before the last change; fractional, so that a change one cycle
+    // after a write keeps the half cycles of the old period
+    double _cyclesDelta = 0;
     uint _baseFreqHz = 0;
     bool _ckdiv8;
     // What OSCCAL has moved the RC oscillator by, 1 at the calibration value
@@ -213,9 +221,13 @@ public class ClockPeripheral
     /// </summary>
     public uint ResetFrequency => FrequencyOf(_baseFreqHz, Prescalers[_ckdiv8 && !_prescalerDisabled ? Ckdiv8Index : 0], 1);
 
+    /// <summary>
+    /// The division CLKPS selects, as soon as it is written; the CPU clock (<see cref="Frequency"/>) takes it from the end
+    /// of the cycle after the write.
+    /// </summary>
     public int Prescaler
     {
-        get { return _prescalerValue; }
+        get { return _switchPending ? (_prescalerDisabled ? 1 : _switchPrescaler) : _prescalerValue; }
     }
 
     public uint TimeNanos
@@ -271,7 +283,16 @@ public class ClockPeripheral
                 cpu.CancelClockEvent(_closeWindowEvent);
                 var index = clkpr & 0xf;
                 cpu.Mmio.Data[clockConfig.CLKPR] = (byte)index;
-                SetFrequency(_baseFreqHz, Prescalers[index]);
+                // "From the time the CLKPS values are written, it takes between T1 + T2 and T1 + 2*T2 before the new clock
+                // frequency is active. In this interval, 2 active clock edges are produced": the write's cycle ends and one
+                // more cycle runs at the old period T1, the next at T2, the shortest the range allows; the new division is
+                // active from the end of the cycle after the write
+                ApplySwitch();
+                _switchPrescaler = Prescalers[index];
+                _switchAt = cpu.Cycles + 2;
+                _switchPending = true;
+                _switchAction ??= ApplySwitch;
+                _switchEvent = cpu.ScheduleClockEvent(_switchAction, 2);
             }
 
             return true;
@@ -280,6 +301,9 @@ public class ClockPeripheral
         cpu.OnPeripheralReset += () =>
         {
             _clockEnabledCycles = 0;
+            // The CKDIV8 value loaded at reset is active from the release: a switch in progress is dropped
+            _switchPending = false;
+            cpu.CancelClockEvent(_switchEvent);
             // "During reset, this byte is automatically written into the OSCCAL Register": the oscillator is
             // back on its frequency, which SetFrequency has to hear of with the prescaler
             if (clockConfig.OscillatorCurve != null && clockConfig.Osccal != 0)
@@ -337,7 +361,29 @@ public class ClockPeripheral
 
     void SetFrequency(uint baseFreqHz, int prescaler) => SetFrequency(baseFreqHz, prescaler, _oscillatorFactor);
 
-    void SetFrequency(uint baseFreqHz, int prescaler, double oscillatorFactor)
+    void SetFrequency(uint baseFreqHz, int prescaler, double oscillatorFactor) =>
+        SetFrequency(baseFreqHz, prescaler, oscillatorFactor, _cpu.Cycles);
+
+    // The division a CLKPS write selected becomes active at the cycle it was due, also when the event runs later (at the
+    // end of a multi-cycle instruction) or a second write comes first
+    void ApplySwitch()
+    {
+        if (!_switchPending) return;
+        _switchPending = false;
+        _cpu.CancelClockEvent(_switchEvent);
+        SetFrequency(_baseFreqHz, _switchPrescaler, _oscillatorFactor, Math.Min(_switchAt, _cpu.Cycles));
+    }
+
+    /// <summary>
+    /// The CPU cycle from which the frequency last raised by <see cref="FrequencyChanged"/> counts: a CLKPS write's new
+    /// division is active from the end of the cycle after the write, which a listener told later than that can use.
+    /// </summary>
+    public ulong FrequencyChangedAt { get; private set; }
+
+    /// <summary>The cycle from which a CLKPS write not yet active takes effect, or null when none is pending.</summary>
+    public ulong? PendingSwitchAt => _switchPending ? _switchAt : null;
+
+    void SetFrequency(uint baseFreqHz, int prescaler, double oscillatorFactor, ulong at)
     {
         if (_prescalerDisabled) prescaler = 1;
         var oldFrequency = Frequency;
@@ -346,8 +392,9 @@ public class ClockPeripheral
         _oscillatorFactor = oscillatorFactor;
         var newFrequency = Frequency;
         if (newFrequency == oldFrequency) return;
-        // Keep the elapsed time continuous: the cycles counted so far ran at the old frequency
-        _cyclesDelta = (long)(((double)_cpu.Cycles + _cyclesDelta) * ((double)newFrequency / oldFrequency) - _cpu.Cycles);
+        // Keep the elapsed time continuous: the cycles counted up to the change ran at the old frequency
+        _cyclesDelta = ((double)at + _cyclesDelta) * ((double)newFrequency / oldFrequency) - at;
+        FrequencyChangedAt = at;
         FrequencyChanged?.Invoke(newFrequency);
     }
 }

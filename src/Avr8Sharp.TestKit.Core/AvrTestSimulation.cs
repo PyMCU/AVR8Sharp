@@ -266,12 +266,14 @@ public class AvrTestSimulation
     /// </summary>
     public AvrTestSimulation AddClock(ClockConfig config, out ClockPeripheral clock)
     {
-        clock = new ClockPeripheral(Runner.Cpu, Runner.Speed, config);
-        clock.FrequencyChanged += hz =>
+        var created = new ClockPeripheral(Runner.Cpu, Runner.Speed, config);
+        clock = created;
+        created.FrequencyChanged += hz =>
         {
             var old = Runner.Speed;
             Runner.SetSpeed(hz);
-            var now = (long)Runner.Cpu.Cycles;
+            // From the cycle the new frequency counts from: a CLKPS switch is active a cycle after its write
+            var now = (long)Math.Min(created.FrequencyChangedAt, Runner.Cpu.Cycles);
             if (_runTarget > now) _runTarget = now + (long)((_runTarget - now) * (double)hz / old);
         };
         _clock = clock;
@@ -424,6 +426,8 @@ public class AvrTestSimulation
         {
             // shortcut: a CLKPR change inside the last slice overshoots by up to one slice (100 us at the old clock); exact would need the decoder to stop on request
             var slice = _clock == null ? long.MaxValue : Math.Max(1, Runner.Speed / 10_000);
+            // A CLKPS write still to take effect: run up to it, so that the rest of the run is counted at the new frequency
+            if (_clock?.PendingSwitchAt is { } switchAt) slice = Math.Max(1, Math.Min(slice, (long)switchAt - (long)Runner.Cpu.Cycles));
             RunCycles(Math.Min(_runTarget - (long)Runner.Cpu.Cycles, slice));
         }
         return this;

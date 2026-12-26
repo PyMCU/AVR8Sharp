@@ -127,6 +127,7 @@ public class OscillatorCalibrationTests
 		cpu.WriteData (OSCCAL, 160);
 		cpu.WriteData (0x46, 0x80);   // CLKPCE
 		cpu.WriteData (0x46, 0x01);   // divide by 2
+		cpu.Cycles += 2; cpu.Tick (); // the new division is active from the end of the cycle after the write
 
 		Assert.That (clock.Frequency, Is.EqualTo (4_000_000 * 8.6 / 7.5).Within (0.001).Percent);
 	}

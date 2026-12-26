@@ -64,6 +64,7 @@ public class ClockPrescalerChangeEnableTests
         cpu.WriteData(clkpr, CLKPCE);
         Assert.That(cpu.ReadData(clkpr), Is.EqualTo(CLKPCE), "the rewrite does not clear CLKPCE");
         cpu.WriteData(clkpr, 3);
+        cpu.Cycles += 2; cpu.Tick(); // the new division is active from the end of the cycle after the write
         Assert.That(sim.Clock.Frequency, Is.EqualTo(undivided / 8), "the CLKPS write after the rewrite takes effect");
 
         cpu.WriteData(clkpr, CLKPCE);

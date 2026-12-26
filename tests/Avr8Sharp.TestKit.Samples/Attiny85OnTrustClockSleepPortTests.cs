@@ -427,6 +427,7 @@ public class Attiny85OnTrustClockSleepPortTests
         });
         sim.Cpu.WriteData(CLKPR, 0x80);
         sim.Cpu.WriteData(CLKPR, 0x00);
+        sim.Cpu.Cycles += 2; sim.Cpu.Tick(); // the new division is active from the end of the cycle after the write
         Assert.That(sim.Clock!.Frequency, Is.EqualTo(8_000_000u), "any value can be written");
     }
 

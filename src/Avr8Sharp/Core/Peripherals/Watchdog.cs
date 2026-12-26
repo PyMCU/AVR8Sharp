@@ -303,8 +303,10 @@ public class WatchdogPeripheral
     private void RescaleTimeout(uint frequency)
     {
         if (!Enabled || _timeoutFrequency == 0) return;
-        var left = _watchdogTimeout > _cpu.Cycles ? _watchdogTimeout - _cpu.Cycles : 0;
-        _watchdogTimeout = _cpu.Cycles + left * frequency / _timeoutFrequency;
+        // From the cycle the new frequency counts from, which a CLKPS switch puts a cycle after its write
+        var at = Math.Min(_clock.FrequencyChangedAt, _cpu.Cycles);
+        var left = _watchdogTimeout > at ? _watchdogTimeout - at : 0;
+        _watchdogTimeout = at + left * frequency / _timeoutFrequency;
         _timeoutFrequency = frequency;
         _cpu.CancelClockEvent(_checkWatchdogEvent);
         _checkWatchdogEvent = _cpu.ScheduleClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));

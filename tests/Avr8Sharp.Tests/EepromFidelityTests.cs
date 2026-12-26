@@ -76,6 +76,7 @@ public class EepromFidelity : AvrTestBase
 		var eeprom = new EepromPeripheral (Cpu, new EepromMemoryBackend (1024)) { Clock = Clock };
 		Cpu.WriteData (CLKPR, CLKPCE);
 		Cpu.WriteData (CLKPR, 1); // 8 MHz: 3.4 ms are 27,200 cycles
+		Cpu.Cycles += 2; Cpu.Tick (); // the new division is active from the end of the cycle after the write
 
 		Cpu.WriteData (EEARL, 0);
 		Cpu.WriteData (EEDR, 0x42);

@@ -225,7 +225,7 @@ public class Attiny13ClockAndSleepTests
     {
         var sim = new ATtiny13Simulation();
         sim.WithAsm("loop: rjmp loop");
-        if (divider == 8) { sim.Cpu.WriteData(0x46, 0x80); sim.Cpu.WriteData(0x46, 0x03); }
+        if (divider == 8) { sim.Cpu.WriteData(0x46, 0x80); sim.Cpu.WriteData(0x46, 0x03); sim.Cpu.Cycles += 2; sim.Cpu.Tick(); } // the new division is active from the end of the cycle after the write
         if (divider == 0) sim.Cpu.WriteData(0x51, 0x00);
         var hz = (double)sim.Clock!.Frequency;
         if (divider != 1) Assert.That(hz, Is.LessThan(9_600_000), "the CPU clock is slower");

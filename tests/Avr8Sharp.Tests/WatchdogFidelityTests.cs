@@ -324,8 +324,9 @@ public class WatchdogFidelity : AvrTestBase
 		Cpu.Tick ();
 
 		Cpu.WriteData (CLKPR, CLKPCE);
-		Cpu.WriteData (CLKPR, 1); // 8 MHz: 8 ms left are 64,000 cycles
-		Cpu.Cycles += Timeout16Ms / 4 - 1;
+		Cpu.WriteData (CLKPR, 1); // 8 MHz from two cycles on: the 8 ms left less those two cycles are 63,999 cycles
+		Cpu.Cycles += 2; Cpu.Tick (); // the new division is active from the end of the cycle after the write
+		Cpu.Cycles += Timeout16Ms / 4 - 2;
 		Cpu.Tick ();
 		Assert.That (Cpu.Pc, Is.EqualTo (0x10), "not yet");
 		Cpu.Cycles += 1;

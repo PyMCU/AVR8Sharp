@@ -256,7 +256,11 @@ The built-in peripherals expose their gate as `ClockGate` (`TimerPeripheral`,
 effective CPU clock, `BaseFrequency` the oscillator before the prescaler, and
 `FrequencyChanged` is raised with the new CPU frequency whenever CLKPR, a reset or
 `BaseFrequency` changes it. The elapsed time stays continuous: the cycles counted so far ran
-at the old frequency.
+at the old frequency. A CLKPS write takes the switching time of the datasheets ("it takes
+between T1 + T2 and T1 + 2*T2 before the new clock frequency is active"), at its lower bound:
+the cycle after the write keeps the old period, and the new division is active, and
+`FrequencyChanged` raised, from the end of that cycle (`FrequencyChangedAt`). `Prescaler`
+reports the division CLKPS selects as soon as it is written; `Frequency` the CPU clock's.
 
 Everything that converts time to cycles has to follow it. On the presets this is done: the
 TestKit's `RunMilliseconds`, `RunMicroseconds` and the waits built on them, the EEPROM write

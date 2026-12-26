@@ -36,7 +36,7 @@ public class Audit4Attiny84CoreClockPowerResetTests
             var sim = ATtinyX4Simulation.ATtiny84();
             var cpu = sim.Cpu;
             sim.WithAsm("loop: rjmp loop");
-            if (divided) { cpu.WriteData(CLKPR, 0x80); cpu.WriteData(CLKPR, 0x01); }
+            if (divided) { cpu.WriteData(CLKPR, 0x80); cpu.WriteData(CLKPR, 0x01); Pass(cpu, 2); } // the new division is active from the end of the cycle after the write
             cpu.WriteData(TCCR1B, 0x01);
             var start = cpu.Cycles;
             sim.RunMilliseconds(1);
@@ -71,6 +71,7 @@ public class Audit4Attiny84CoreClockPowerResetTests
         cpu.WriteData(CLKPR, 0x80);
         Pass(cpu, cycles);
         cpu.WriteData(CLKPR, 0x03);
+        Pass(cpu, 2); // the new division is active from the end of the cycle after the write
         Assert.Multiple(() =>
         {
             Assert.That(sim.Clock!.Frequency, Is.EqualTo(taken ? 1_000_000u : 8_000_000u));
@@ -93,6 +94,7 @@ public class Audit4Attiny84CoreClockPowerResetTests
         var afterReset = (sim.Cpu.ReadData(CLKPR), sim.Clock!.Frequency);
         sim.Cpu.WriteData(CLKPR, 0x80);
         sim.Cpu.WriteData(CLKPR, (byte)(clkps ^ 0x03));
+        sim.Cpu.Cycles += 2; sim.Cpu.Tick(); // the new division is active from the end of the cycle after the write
         Assert.Multiple(() =>
         {
             Assert.That(afterReset.Item1, Is.EqualTo(clkps), "CLKPS at the reset");

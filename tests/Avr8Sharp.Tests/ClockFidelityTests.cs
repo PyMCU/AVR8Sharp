@@ -23,8 +23,10 @@ public class ClockFidelity : AvrTestBase
 	{
 		Cpu.WriteData (CLKPR, CLKPCE);
 		Cpu.WriteData (CLKPR, 3);
+		Cpu.Cycles += 2; Cpu.Tick (); // the new division is active from the end of the cycle after the write
 		Cpu.WriteData (CLKPR, CLKPCE);
 		Cpu.WriteData (CLKPR, 3); // same factor: no change
+		Cpu.Cycles += 2; Cpu.Tick (); // the new division is active from the end of the cycle after the write
 		Assert.That (_changes, Is.EqualTo (new uint[] { 2_000_000 }));
 	}
 
@@ -38,6 +40,7 @@ public class ClockFidelity : AvrTestBase
 		var cleared = Cpu.ReadData (CLKPR);
 		Cpu.WriteData (CLKPR, CLKPCE);
 		Cpu.WriteData (CLKPR, 3);
+		Cpu.Cycles += 2; Cpu.Tick (); // the new division is active from the end of the cycle after the write
 		Assert.Multiple (() => {
 			Assert.That (lastCycle, Is.EqualTo (CLKPCE));
 			Assert.That (cleared, Is.Zero, "cleared four cycles after the write");
@@ -53,6 +56,7 @@ public class ClockFidelity : AvrTestBase
 		Cpu.WriteData (CLKPR, CLKPCE);
 		var afterRewrite = Cpu.ReadData (CLKPR);
 		Cpu.WriteData (CLKPR, 3);
+		PassCycles (2); // the new division is active from the end of the cycle after the write
 		var divided = Clock.Frequency;
 		Cpu.WriteData (CLKPR, CLKPCE);
 		PassCycles (3);
@@ -71,6 +75,7 @@ public class ClockFidelity : AvrTestBase
 	{
 		Cpu.WriteData (CLKPR, CLKPCE);
 		Cpu.WriteData (CLKPR, 1);
+		Cpu.Cycles += 2; Cpu.Tick (); // the new division is active from the end of the cycle after the write
 		Cpu.Reset ();
 		Assert.Multiple (() => {
 			Assert.That (Clock.Frequency, Is.EqualTo (16_000_000));
@@ -83,7 +88,8 @@ public class ClockFidelity : AvrTestBase
 	{
 		Cpu.WriteData (CLKPR, CLKPCE);
 		Cpu.WriteData (CLKPR, 1);
-		Cpu.Cycles = 8_000_000; // 1 s at 8 MHz
+		Cpu.Cycles += 2; Cpu.Tick (); // the new division is active from the end of the cycle after the write
+		Cpu.Cycles = 8_000_002; // 1 s at 8 MHz after the two cycles at 16 MHz
 		Clock.BaseFrequency = 8_000_000;
 		Assert.Multiple (() => {
 			Assert.That (Clock.BaseFrequency, Is.EqualTo (8_000_000));
@@ -106,6 +112,7 @@ public class ClockFidelity : AvrTestBase
 
 		Cpu.WriteData (CLKPR, CLKPCE);
 		Cpu.WriteData (CLKPR, 0);
+		Cpu.Cycles += 2; Cpu.Tick (); // the new division is active from the end of the cycle after the write
 		Assert.That (Clock.Frequency, Is.EqualTo (16_000_000), "any factor can be written");
 
 		Cpu.Reset ();
@@ -122,6 +129,7 @@ public class ClockFidelity : AvrTestBase
 		var clock = new ClockPeripheral (Cpu, 8_000_000, ClockPeripheral.AttinyClockConfig);
 		Cpu.WriteData (TINY_CLKPR, CLKPCE);
 		Cpu.WriteData (TINY_CLKPR, 3);
+		Cpu.Cycles += 2; Cpu.Tick (); // the new division is active from the end of the cycle after the write
 		Assert.Multiple (() => {
 			Assert.That (clock.Frequency, Is.EqualTo (1_000_000));
 			Assert.That (Cpu.ReadData (TINY_CLKPR), Is.EqualTo (3));
@@ -138,6 +146,7 @@ public class ClockFidelity : AvrTestBase
 
 		runner.Cpu.WriteData (CLKPR, CLKPCE);
 		runner.Cpu.WriteData (CLKPR, 1); // divide by 2
+		runner.Cpu.Cycles += 2; runner.Cpu.Tick (); // the new division is active from the end of the cycle after the write
 
 		Assert.Multiple (() => {
 			Assert.That (clock.Frequency, Is.EqualTo (8_000_000));

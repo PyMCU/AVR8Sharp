@@ -70,7 +70,7 @@ public class BoardClockTests
             out 0x26, r17
             done: rjmp done
         ");
-        tiny.RunInstructions(4);
+        tiny.RunInstructions(5);   // the new division is active from the end of the cycle after the write
         Assert.That(tiny.Timer1.ClockFrequency, Is.EqualTo(4_000_000));
     }
 

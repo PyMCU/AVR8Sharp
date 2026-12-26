@@ -265,7 +265,7 @@ public class Attiny84MemoryClockPowerResetTests
         {
             var sim = ATtinyX4Simulation.ATtiny84();
             var cpu = sim.Cpu;
-            if (clkps != 0) { cpu.WriteData(CLKPR, 0x80); cpu.WriteData(CLKPR, (byte)clkps); }
+            if (clkps != 0) { cpu.WriteData(CLKPR, 0x80); cpu.WriteData(CLKPR, (byte)clkps); cpu.Cycles += 2; cpu.Tick(); } // the new division is active from the end of the cycle after the write
             if (osccal >= 0) cpu.WriteData(OSCCAL, (byte)osccal);
             sim.WithAsm("loop: rjmp loop");
             cpu.WriteData(WDTCSR, 0x40);    // WDIE, 2K cycles: 16 ms
@@ -306,6 +306,7 @@ public class Attiny84MemoryClockPowerResetTests
         {
             sim.Cpu.WriteData(CLKPR, 0x80);
             sim.Cpu.WriteData(CLKPR, (byte)clkps);
+            sim.Cpu.Cycles += 2; sim.Cpu.Tick(); // the new division is active from the end of the cycle after the write
             f.Add(sim.Clock!.Frequency);
         }
         Assert.That(f, Is.EqualTo(Enumerable.Range(0, 9).Select(n => 8_000_000u >> n)));
