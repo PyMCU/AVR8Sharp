@@ -16,6 +16,29 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
         new Span<nuint>(LookupTable, 0x10000).Fill((nuint)undefinedPtr);
         
         BuildTable();
+
+        // The check the runtime's own tests use for Mono (PlatformDetection.IsMonoRuntime)
+        if (Type.GetType("Mono.RuntimeStructs") is not null) UseCompiledCode();
+    }
+
+    /// <summary>
+    /// Replaces every entry of the table with the compiled code of its handler. On Mono, the runtime of
+    /// iOS, Mac Catalyst and Android apps, the address of a method that has not run yet is a trampoline
+    /// that looks the method up again on every call: a call site or a delegate gets patched after the
+    /// first call, an entry in this table does not. Under AOT that costs about 1,900 host instructions
+    /// per emulated instruction instead of 70 (measured on an iPad). The handler of each opcode is read
+    /// from <see cref="LutDecoder"/>, whose delegates name the same methods.
+    /// </summary>
+    internal static void UseCompiledCode()
+    {
+        var table = new Span<nuint>(LookupTable, 0x10000);
+        var code = new Dictionary<nuint, nuint>();
+        for (var i = 0; i < table.Length; i++)
+        {
+            if (!code.TryGetValue(table[i], out var entry))
+                code[table[i]] = entry = (nuint)LutDecoder.Table[i].Method.MethodHandle.GetFunctionPointer();
+            table[i] = entry;
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

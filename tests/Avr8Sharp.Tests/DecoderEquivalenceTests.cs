@@ -85,6 +85,14 @@ public class DecoderEquivalenceTests
 		Assert.That (ticks, Has.All.GreaterThan (10_000));
 	}
 
+	[Test]
+	[Description ("On Mono the native table is rewritten with the compiled code of each handler. The same rewrite here must leave every opcode on its handler")]
+	public void Native_Table_Rewritten_With_Compiled_Code_Still_Agrees ()
+	{
+		NativeLutDecoder.UseCompiledCode ();
+		All_Decoders_Agree_On_Every_Opcode (64, AvrCore.Classic);
+	}
+
 	// Flash filled with a fixed pattern so LPM and ELPM read something other than zero
 	private static ushort[] Flash (int flashKb)
 	{
