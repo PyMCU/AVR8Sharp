@@ -1181,10 +1181,15 @@ public class GpioPort
 	// USISIE as last written, for the USI's pins
 	private bool _usiStartEnabled;
 
-	// "The signal denoted SLEEP in the figure, is set by the MCU Sleep Controller in Power-down mode, Power-save mode,
-	// and Standby mode ... SLEEP is overridden for port pins enabled as external interrupt pins" (Digital Input Enable
-	// and Sleep Modes): the input of a masked external interrupt pin reads 0 meanwhile
-	private static bool ClampsInputs (SleepMode mode) => mode is SleepMode.PowerDown or SleepMode.PowerSave or SleepMode.Standby;
+	// The sleep modes whose SLEEP signal clamps the inputs. Digital Input Enable and Sleep Modes names "Power-down mode,
+	// Power-save mode, and Standby mode" (ATmega328P 14.2.5, ATmega2560 13.2.5); the megas' sleep chapters add extended
+	// standby twice: "This mode is identical to Power-save with the exception that the Oscillator is kept running"
+	// (ATmega328P 10.8, ATmega2560 11.7), and "In sleep modes where both the I/O clock (clkI/O) and the ADC clock
+	// (clkADC) are stopped, the input buffers of the device will be disabled" (Port Pins, 10.10.6 and 11.9.6), which the
+	// clock domain table makes four modes. The list of 14.2.5 is the one left out. The ATtinies have no extended standby
+	// and their own lists (power-down on the ATtiny25/45/85, power-down and standby on the ATtiny24/44/84), within these.
+	private static bool ClampsInputs (SleepMode mode) =>
+		mode is SleepMode.PowerDown or SleepMode.PowerSave or SleepMode.Standby or SleepMode.ExtendedStandby;
 
 	// The pins that read high when the clamp began
 	private byte _highAtClamp;

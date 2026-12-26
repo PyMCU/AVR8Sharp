@@ -64,7 +64,7 @@ public class Audit3M2560C_SleepClampTests
     [TestCase('B', 0, 0x6B, 0x01, 0, PowerDown, 0, Description = "13.2.5: clamped in power-down: the pulse sets no PCIF0")]
     [TestCase('B', 0, 0x6B, 0x01, 0, PowerSave, 0, Description = "13.2.5: clamped in power-save")]
     [TestCase('B', 0, 0x6B, 0x01, 0, Standby, 0, Description = "13.2.5: clamped in standby")]
-    [TestCase('B', 0, 0x6B, 0x01, 0, ExtStandby, 1, Description = "13.2.5 names power-down, power-save and standby; extended standby is not clamped (docs/compat/index.md)")]
+    [TestCase('B', 0, 0x6B, 0x01, 0, ExtStandby, 0, Description = "11.7 (\"identical to Power-save mode\") and 11.9.6 (clkI/O and clkADC stopped): clamped in extended standby too, against the list of 13.2.5")]
     [TestCase('E', 0, 0x6C, 0x01, 1, PowerDown, 0, Description = "Table 13-17 PE0: DIEOE = PCINT8 • PCIE1: clamped in power-down with PCIE1 clear")]
     [TestCase('E', 0, 0x6C, 0x01, 1, Idle, 1, Description = "Table 13-17 PE0: not clamped in idle")]
     [TestCase('J', 3, 0x6C, 0x10, 1, PowerSave, 0, Description = "Table 13-29 PJ3: DIEOE = PCINT12 • PCIE1: clamped in power-save with PCIE1 clear")]

@@ -14,7 +14,7 @@ public class SleepClampCrossTests
 {
     // Uno: INT0 and INT1 vectors return clearing EIMSK; main sets PCMSK2, PCICR, EICRA and EIMSK, sleeps in power-down,
     // then reads PCIFR into r20 and EIFR into r21
-    private static string UnoFirmware(int pcmsk2, int pcicr, int eicra, int eimsk) => $@"
+    private static string UnoFirmware(int pcmsk2, int pcicr, int eicra, int eimsk, int smcr = 0x05) => $@"
             jmp main
             .org 0x04
             clr r17
@@ -38,7 +38,7 @@ public class SleepClampCrossTests
             out 0x1C, r16
             ldi r16, {eimsk}
             out 0x1D, r16
-            ldi r16, 0x05
+            ldi r16, {smcr}
             out 0x33, r16
             sei
             sleep
@@ -149,5 +149,26 @@ public class SleepClampCrossTests
         tiny.RunCycles(300);
         tiny.RunToBreak(1_000_000);
         Assert.That(tiny.Data[20] & 0x20, Is.EqualTo(0x20), "PCIF");
+    }
+
+    // ATmega328P 10.8: extended standby "is identical to Power-save with the exception that the Oscillator is kept
+    // running", and 10.10.6: "In sleep modes where both the I/O clock (clkI/O) and the ADC clock (clkADC) are stopped,
+    // the input buffers of the device will be disabled"
+    [Test(Description = "Uno, extended standby: a pulse on PD2 with PCINT18 set and PCIE2 clear is clamped away, no PCIF2")]
+    public void Uno_ExtendedStandbyClamps()
+    {
+        var uno = new ArduinoUnoSimulation();
+        uno.PortD.SetPinValue(2, false);
+        uno.PortD.SetPinValue(3, true);
+        uno.WithAsm(UnoFirmware(pcmsk2: 0x04, pcicr: 0, eicra: 0, eimsk: 0x02, smcr: 0x0F));
+        uno.RunCycles(300);
+        Assert.That(uno.Cpu.IsSleeping, Is.True, "asleep in extended standby");
+        uno.PortD.SetPinValue(2, true);
+        uno.RunCycles(10);
+        uno.PortD.SetPinValue(2, false);
+        uno.RunCycles(10);
+        uno.PortD.SetPinValue(3, false);   // INT1 low level wakes the chip
+        uno.RunToBreak();
+        Assert.That(uno.Data[20] & 0x04, Is.Zero, "PCIF2");
     }
 }
