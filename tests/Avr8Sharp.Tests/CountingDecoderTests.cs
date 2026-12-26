@@ -25,6 +25,56 @@ public class CountingDecoderTests
         return decoder;
     }
 
+    [Test(Description = "A SLEEP is one execution however long the CPU stays on it, and the time asleep is its cycles; a profiler is told of it once")]
+    public void Sleep_CountsOnce()
+    {
+        var program = new AsmProgram(@"
+                rjmp main
+            .org 0x20
+                reti             ; the vector of the test's interrupt, word 0x10
+            main:
+                sei              ; pc 0x11
+                sleep            ; pc 0x12
+                break            ; pc 0x13
+        ").Compile();
+
+        // Sleeps in idle for some 400 instructions, then an interrupt wakes it
+        AVR8Sharp.Core.Cpu Run(Func<AVR8Sharp.Core.Cpu, IInstructionDecoder> makeDecoder)
+        {
+            var cpu = new AVR8Sharp.Core.Cpu(program.Program);
+            cpu.Mmio.Data[0x53] = 0x01;   // SMCR: SE, idle
+            cpu.Mmio.Data[0x6e] = 1;
+            var request = new AVR8Sharp.Core.InterruptConfig(0x10, 0x6e, 1, 0x35, 1);
+            var decoder = makeDecoder(cpu);
+            for (var i = 0; i < 500 && cpu.Pc != 0x13; i++)
+            {
+                if (i == 400) cpu.SetInterruptFlag(request);
+                decoder.Decode(cpu);
+                cpu.Tick();
+            }
+            Assert.That(cpu.Pc, Is.EqualTo(0x13u), "woken and past the SLEEP");
+            return cpu;
+        }
+
+        // The decoder is a struct: its counters are an object that the copy the loop runs shares
+        ExecutionCounts? counts = null;
+        Run(cpu =>
+        {
+            var decoder = new CountingDecoder(cpu);
+            counts = decoder.Counts;
+            return decoder;
+        });
+        var told = new List<uint>();
+        Run(_ => new ProfilingDecoder((pc, _) => told.Add(pc)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(counts!.PcCount[0x12], Is.EqualTo(1u));
+            Assert.That(counts.PcCycles[0x12], Is.GreaterThan(390UL), "the time asleep");
+            Assert.That(told.Count(pc => pc == 0x12), Is.EqualTo(1));
+        });
+    }
+
     [Test(Description = "ldi/dec/brne loop: body hits == trip count, closing branch taken N-1 and not-taken once")]
     public void Loop_ExactCounts()
     {

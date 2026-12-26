@@ -15,7 +15,8 @@ public sealed class ProfilingDecoder : IInstructionDecoder
 
     public void Decode(Cpu cpu)
     {
-        _onInstruction(cpu.Pc, cpu.Cycles);
+        // A SLEEP or a halted SPM that runs again while the CPU is stopped on it is still the same execution
+        if (!cpu.IsSleeping && cpu._haltedUntil == 0) _onInstruction(cpu.Pc, cpu.Cycles);
         _inner.Decode(cpu);
     }
 }
