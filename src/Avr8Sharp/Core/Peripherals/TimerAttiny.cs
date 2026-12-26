@@ -794,7 +794,14 @@ public class AttinyTimer1Peripheral
     // The cycle of this timer's clock that what runs now belongs to: in a clock event the event's own cycle, which the
     // instruction it fell due in has passed when a two-cycle or longer instruction ran (Cpu.EventCycle); in a register
     // hook and for the host the cycle in progress, from which the synchronisation and the clears are counted
-    private ulong Now => _cpu.Cycles > _cpu.EventCycle ? _clock.Cycles - (_cpu.Cycles - _cpu.EventCycle) : _clock.Cycles;
+    private ulong Now
+    {
+        get
+        {
+            var served = _cpu.ServedEventCycle;
+            return served == ulong.MaxValue ? _clock.Cycles : _clock.Cycles - (_cpu.Cycles - served);
+        }
+    }
 
     // A clock event of this timer at a cycle of its clock, which may have passed by the time a late event schedules it:
     // it is then served with the others that are due, at its own cycle

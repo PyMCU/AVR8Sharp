@@ -149,6 +149,9 @@ public unsafe partial class Cpu
 	/// </summary>
 	public ulong EventCycle => _eventCycle != ulong.MaxValue ? _eventCycle : _instructionWrite ? Cycles + 1 : Cycles;
 
+	/// <summary>The cycle of the clock event being served, <see cref="ulong.MaxValue"/> outside one.</summary>
+	internal ulong ServedEventCycle => _eventCycle;
+
 	/// <summary>True in the hooks of a register write made by an instruction, false in those of a write by the host or by a clock event.</summary>
 	internal bool InInstructionWrite => _instructionWrite;
 
