@@ -208,6 +208,7 @@ public class AttinyTimer1Peripheral
         _clockFrequency = clockFrequency;
         _countAction = () => Count(true);
         _arrivalAction = ArrivalEvent;
+        _clearAction = ClearEvent;
         _inputAction = ServeInputs;
 
         _ovf = new InterruptConfig(
@@ -319,23 +320,18 @@ public class AttinyTimer1Peripheral
         });
 
         // TIFR and TIMSK are shared with Timer0: only touch the TC1 bits.
-        cpu.Mmio.RegisterWrite(_config.TIFR, (value, oldValue, _, _) =>
+        cpu.Mmio.RegisterWrite(_config.TIFR, (value, oldValue, _, mask) =>
         {
             // A hook that ran before this one may have overwritten the whole register. The flags that have come
-            // through the output synchronisation by now count as set before the write
+            // through the output synchronisation by now count as set before the write, those whose clear has come
+            // through as clear
             var mine = _config.TOV1 | _config.OCF1A | _config.OCF1B;
-            var arrived = SettleFlags();
-            _cpu.Mmio.Data[_config.TIFR] = (byte)((_cpu.Mmio.Data[_config.TIFR] & ~mine) | ((oldValue | arrived) & mine));
+            var arrived = SettleFlags(out var cleared);
+            _cpu.Mmio.Data[_config.TIFR] =
+                (byte)((_cpu.Mmio.Data[_config.TIFR] & ~mine) | ((oldValue | arrived) & ~cleared & mine));
             if (Frozen) return true;
-            // shortcut: the flags are "cleared, after synchronization clock cycle, by writing a logic one" (12.3.8) and
-            // Figure 12-2 sends OCF1A, OCF1B and TOV1 through the input synchronisation registers, so the clear should read
-            // back as late as a TCNT1 write does; the text does not say when the interrupt request goes, which decides
-            // whether TIFR = flag followed by SEI takes a stale interrupt, so the clear is immediate, request and all
-            _cpu.ClearInterruptByFlag(_ovf, value);
-            _cpu.ClearInterruptByFlag(_ocfa, value);
-            _cpu.ClearInterruptByFlag(_ocfb, value);
-            // A flag cleared here that is on its way again has to show in the array when it arrives
-            ArrangeArrival();
+            var written = value & mask & mine;
+            if (written != 0) ClearFlags(written);
             return true;
         });
 
@@ -358,8 +354,14 @@ public class AttinyTimer1Peripheral
             // in the output synchronisation requests on the cycle it would have, a cycle after the flag reaches TIFR
             for (var flag = 0; flag < 3; flag++)
             {
-                var enable = Flag(flag).EnableMask;
-                if ((value & ~oldValue & enable) != 0 && _tifrFirst[flag] != ulong.MaxValue) Arrange(3 + flag, _tifrFirst[flag] + 1);
+                if ((value & ~oldValue & Flag(flag).EnableMask) == 0) continue;
+                // A flag whose clear is still on its way requests nothing: the set flag TIFR reads until then is the
+                // one the write cleared
+                if (ClearOnItsWay(flag)) _cpu.ClearInterrupt(Flag(flag), false);
+                // Of the arrivals on their way, the first one the clear leaves alone
+                var arrival = _tifrFirst[flag];
+                if (arrival != ulong.MaxValue && arrival < _clearedFrom[flag]) arrival = _tifrLast[flag];
+                if (arrival != ulong.MaxValue && arrival >= _clearedFrom[flag]) Arrange(3 + flag, arrival + 1);
             }
             return false;
         });
@@ -584,6 +586,8 @@ public class AttinyTimer1Peripheral
         // A request only matters while its interrupt is enabled: a TIMSK write that enables it later finds the
         // flag set and requests then (Cpu.UpdateInterruptEnable), so a disabled one needs no event
         var config = Flag(flag);
+        // A flag set before a clear written to TIFR reaches the counter is cleared by it: no request
+        if (cycle < _lastLanding && cycle < _clearLanding[flag]) return;
         if ((_cpu.Mmio.Data[config.EnableRegister] & config.EnableMask) != 0) Arrange(3 + flag, cycle + (ulong)RequestDelay);
     }
 
@@ -600,6 +604,8 @@ public class AttinyTimer1Peripheral
 
     private void ArriveInTifr(int flag, ulong cycle)
     {
+        // Counted late, a flag that would have arrived before a clear that has already come through: cleared
+        if (cycle < _lastLanding && cycle < _clearedBefore[flag]) return;
         if (cycle <= _clock.Cycles)
         {
             SetTifrBit(flag);
@@ -643,16 +649,124 @@ public class AttinyTimer1Peripheral
         ArrangeArrival();
     }
 
+    // A one written to a flag reaches the counter through the input synchronisation registers and comes back through
+    // the output ones (Figure 12-2: OCF1A_SI, OCF1B_SI, TOV1_SI, then OCF1A_SO, OCF1B_SO, TOV1_SO): "The read back values
+    // are delayed for the Timer/Counter1 (TCNT1) register and flags (OCF1A, OCF1B, and TOV1), because of the input and
+    // output synchronization" (12.2), and a flag "is cleared, after synchronization clock cycle, by writing a logic one"
+    // (12.3.8). The clear is in the counter when a TCNT1 written in the same cycle would be, and TIFR reads it as late
+    // as TCNT1 reads that write back: on CK from the fourth cycle after the hook, on PCK from the second. A flag the
+    // counter sets from the cycle the clear reaches it on stays set. Clears on their way, in order
+    private const int ClearCapacity = 8;
+    private readonly byte[] _clearMask = new byte[ClearCapacity];
+    private readonly ulong[] _clearAt = new ulong[ClearCapacity];
+    private int _clearHead;
+    private int _clearCount;
+    // Per flag: the cycle the last clear written reaches the counter on (a flag set before it requests nothing), the
+    // cycle TIFR reads it from, and that of the last one to have come through (an arrival before it was cleared)
+    private readonly ulong[] _clearLanding = new ulong[3];
+    private readonly ulong[] _clearedFrom = new ulong[3];
+    private readonly ulong[] _clearedBefore = new ulong[3];
+    // The latest of those cycles, so that a flag set later than every clear needs no look at them
+    private ulong _lastLanding;
+    private bool _clearPending;
+    private ClockEventHandle _clearEvent;
+    private readonly Action _clearAction;
+
+    private void ClearFlags(int written)
+    {
+        var now = _clock.Cycles;
+        var landing = now + (ulong)InputDelay + 1;
+        var at = landing + (ulong)ReadDelay;
+        // A clear never overtakes the one before it, even across a change of clock that shortens the delay
+        if (_clearCount > 0) at = Math.Max(at, _clearAt[(_clearHead + _clearCount - 1) & (ClearCapacity - 1)]);
+        // shortcut: more clears on their way than any program makes; the oldest comes through early
+        if (_clearCount == ClearCapacity)
+        {
+            _clearAt[_clearHead] = now;
+            SettleFlags();
+        }
+        var tail = (_clearHead + _clearCount) & (ClearCapacity - 1);
+        _clearMask[tail] = (byte)written;
+        _clearAt[tail] = at;
+        _clearCount++;
+        for (var flag = 0; flag < 3; flag++)
+        {
+            var config = Flag(flag);
+            if ((written & config.FlagMask) == 0) continue;
+            _clearLanding[flag] = landing;
+            _lastLanding = at;
+            _clearedFrom[flag] = at;
+            // A choice: the text gives the interrupt request no timing, and a routine that clears a flag and then sets I
+            // must not take the interrupt it has just cancelled. So the request goes at once, and until the clear comes
+            // through TIFR reads a flag that requests nothing
+            _cpu.ClearInterrupt(config, false);
+            var slot = 3 + flag;
+            if (_flagPending[slot])
+            {
+                _cpu.CancelClockEvent(_flagEvents[slot]);
+                _flagPending[slot] = false;
+            }
+        }
+        if (!_clearPending)
+        {
+            _clearPending = true;
+            _clearEvent = _cpu.ScheduleClockEvent(_clearAction, (int)(_clearAt[_clearHead] - now), _clock);
+        }
+    }
+
+    private bool ClearOnItsWay(int flag) => _clearCount > 0 && _clearedFrom[flag] > _clock.Cycles;
+
+    // A host reads TIFR from the data array: the clear is put there on its cycle
+    private void ClearEvent()
+    {
+        _clearPending = false;
+        SettleFlags();
+        ArrangeArrival();
+        if (_clearCount == 0) return;
+        _clearPending = true;
+        var now = _clock.Cycles;
+        var due = _clearAt[_clearHead];
+        _clearEvent = _cpu.ScheduleClockEvent(_clearAction, (int)(due > now ? due - now : 0), _clock);
+    }
+
     private void SetTifrBit(int flag)
     {
         var config = Flag(flag);
         _cpu.Mmio.Data[config.FlagRegister] |= (byte)config.FlagMask;
     }
 
-    // Puts in TIFR the flags whose cycle has come; returns their bits
-    private int SettleFlags()
+    // With no clear on its way, only the arrivals: the case on every count of a PWM
+    private int SettleFlags() => _clearCount == 0 ? SettleArrivals(_clock.Cycles) : SettleFlags(out _);
+
+    // Puts in TIFR the flags whose cycle has come, and takes out those whose clear has; returns the bits set, and in
+    // cleared those cleared and not set again since
+    private int SettleFlags(out int cleared)
     {
-        var now = _clock.Cycles;
+        cleared = 0;
+        var arrived = 0;
+        while (_clearCount > 0 && _clearAt[_clearHead] <= _clock.Cycles)
+        {
+            var at = _clearAt[_clearHead];
+            var mask = _clearMask[_clearHead];
+            _clearHead = (_clearHead + 1) & (ClearCapacity - 1);
+            _clearCount--;
+            // What arrived before the clear came through, then the clear, then what arrives with it or after
+            arrived |= SettleArrivals(at - 1);
+            _cpu.Mmio.Data[_config.TIFR] &= (byte)~mask;
+            arrived &= ~mask;
+            cleared |= mask;
+            for (var flag = 0; flag < 3; flag++)
+            {
+                if ((mask & Flag(flag).FlagMask) != 0) _clearedBefore[flag] = at;
+            }
+        }
+        var later = SettleArrivals(_clock.Cycles);
+        cleared &= ~later;
+        return arrived | later;
+    }
+
+    private int SettleArrivals(ulong now)
+    {
         // Nothing on its way has arrived yet: the case on every count of a PWM
         if (_tifrNext > now) return 0;
         var arrived = 0;
@@ -773,6 +887,12 @@ public class AttinyTimer1Peripheral
         _inputCount = 0;
         _beforeNowUnit = ulong.MaxValue;
         Array.Clear(_flagPending);
+        _clearCount = 0;
+        _clearPending = false;
+        Array.Clear(_clearLanding);
+        Array.Clear(_clearedBefore);
+        _lastLanding = 0;
+        Array.Clear(_clearedFrom);
         Array.Fill(_tifrFirst, ulong.MaxValue);
         _tifrNext = ulong.MaxValue;
         _arrivalPending = false;

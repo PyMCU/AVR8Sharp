@@ -124,7 +124,7 @@ public class TimerAttinySynchronisation : AvrTestBase
         Assert.That(Cpu.Pc, Is.EqualTo(3), "COMPA taken");
     }
 
-    [Test(Description = "A one written to TIFR clears the flag at once, and a request still on its way is dropped. The text has the flags \"cleared, after synchronization clock cycle\" and Figure 12-2 a way in through the input synchronisation, but nothing on the request in those cycles: the model clears at once")]
+    [Test(Description = "A one written to TIFR stops the request at once, also one still on its way, a choice: the text gives the request no timing. The flag itself reads back cleared only after the delay: \"The read back values are delayed for the Timer/Counter1 (TCNT1) register and flags\" (12.2)")]
     public void ClearingTheFlagStopsTheRequest()
     {
         Cpu.WriteData(OCR1C, 99);
@@ -136,9 +136,13 @@ public class TimerAttinySynchronisation : AvrTestBase
         Cpu.Mmio.Data[SREG] = 0x80;
         Step(match + 1);
         Cpu.WriteData(TIFR, OCF1A);
-        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.Zero);
+        Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.EqualTo(OCF1A), "the clear reads back later");
         Step(match + 5);
-        Assert.That(Cpu.Pc, Is.Zero, "no interrupt");
+        Assert.Multiple(() =>
+        {
+            Assert.That(Cpu.Pc, Is.Zero, "no interrupt");
+            Assert.That(Cpu.Mmio.Data[TIFR] & OCF1A, Is.Zero, "the clear is through by W + 4");
+        });
     }
 
     [Test(Description = "On PCK a write reaches the counter from W + 2, TCNT1 reads without delay and a request comes a cycle after the flag")]

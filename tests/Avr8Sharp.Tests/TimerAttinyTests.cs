@@ -232,7 +232,13 @@ public class TimerAttiny : AvrTestBase
         RunTo(3);
         Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1));
         Cpu.WriteData(TIFR, TOV1);
-        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero);
+        // "The read back values are delayed for the Timer/Counter1 (TCNT1) register and flags" (12.2): the clear reads
+        // back four cycles after the write, as a TCNT1 write does
+        var w = Cpu.Cycles;
+        Step(w + 3);
+        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.EqualTo(TOV1), "the clear on its way in W + 3");
+        Step(w + 4);
+        Assert.That(Cpu.Mmio.Data[TIFR] & TOV1, Is.Zero, "through in W + 4");
     }
 
     // ── Register layout and normal mode ───────────────────────────────────────

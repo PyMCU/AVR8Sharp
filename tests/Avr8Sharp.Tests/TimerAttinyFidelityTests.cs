@@ -96,6 +96,8 @@ public class TimerAttinyFidelity : AvrTestBase
         var pins = Cpu.Mmio.Data[PINB];
         log.Append($"start pins={pins:x2};");
         var steps = 0;
+        // Per TIFR bit, the cycle from which the clear this loop wrote reads back
+        var clearing = new ulong[8];
         while (Cpu.Cycles < 3000)
         {
             Cpu.Cycles += (ulong)c.Step;
@@ -109,11 +111,19 @@ public class TimerAttinyFidelity : AvrTestBase
                 Cpu.Mmio.Data[SPH] = 0x10;
             }
 
-            var flags = Cpu.Mmio.Data[TIFR] & TC1Flags;
+            // "The read back values are delayed for the Timer/Counter1 (TCNT1) register and flags (OCF1A, OCF1B, and
+            // TOV1), because of the input and output synchronization" (12.2): a flag this loop clears reads set until
+            // the clear has come through, four cycles after the write on CK as a TCNT1 write does. It is not logged
+            // again before then, so the log keeps the cycle at which each flag first appears
+            var flags = Cpu.Mmio.Data[TIFR] & TC1Flags & ~ClearingFlags(clearing, Cpu.Cycles);
             if (flags != 0)
             {
                 log.Append($"{Cpu.Cycles}:f{flags:x2};");
                 Cpu.WriteData(TIFR, (byte)flags);
+                for (var bit = 0; bit < 8; bit++)
+                {
+                    if ((flags & (1 << bit)) != 0) clearing[bit] = Cpu.Cycles + 4;
+                }
             }
 
             if (Cpu.Mmio.Data[PINB] != pins)
@@ -129,6 +139,16 @@ public class TimerAttinyFidelity : AvrTestBase
         }
 
         return log.ToString();
+    }
+
+    private static int ClearingFlags(ulong[] clearing, ulong now)
+    {
+        var mask = 0;
+        for (var bit = 0; bit < 8; bit++)
+        {
+            if (clearing[bit] > now) mask |= 1 << bit;
+        }
+        return mask;
     }
 
     private static string Digest(string text)
@@ -277,6 +297,7 @@ public class TimerAttinyFidelity : AvrTestBase
         var lazy = new Board(false, attiny15);
         var eager = new Board(true, attiny15);
         ushort[] registers = [TCCR1, GTCCR, OCR1A, OCR1B, OCR1C, TCNT1, TIFR, TIMSK, SREG, PLLCSR, DTPS1, DT1A, DT1B];
+        var tifrReads = 0;
         for (var step = 0; step < 50_000; step++)
         {
             var cycles = (ulong)(rng.Next(8) == 0 ? rng.Next(1, 40) : rng.Next(1, 4));
@@ -294,16 +315,24 @@ public class TimerAttinyFidelity : AvrTestBase
                 if ((register == OCR1A || register == OCR1B) && rng.Next(2) == 0) value = (byte)rng.Next(20);
                 lazy.Cpu.WriteData(register, value);
                 eager.Cpu.WriteData(register, value);
+                // Then TIFR is read in this cycle and one, two and three cycles later
+                if (register == TIFR) tifrReads = 4;
             }
 
             if (rng.Next(10) == 0)
             {
                 Assert.That(lazy.Cpu.ReadData(TCNT1), Is.EqualTo(eager.Cpu.ReadData(TCNT1)), $"TCNT1 read at step {step}");
             }
+            // TIFR read through its hook in the steps after a write of it, while a clear may be on its way
+            if (tifrReads > 0)
+            {
+                tifrReads--;
+                Assert.That(lazy.Cpu.ReadData(TIFR), Is.EqualTo(eager.Cpu.ReadData(TIFR)), $"TIFR read at step {step}");
+            }
 
             foreach (var board in new[] { lazy, eager })
             {
-                board.Cpu.Cycles += cycles;
+                board.Cpu.Cycles += tifrReads > 0 ? 1 : cycles;
                 board.Cpu.Tick();
                 if ((board.Cpu.Mmio.Data[SREG] & 0x80) == 0 && board.Cpu.Pc != 0)
                 {

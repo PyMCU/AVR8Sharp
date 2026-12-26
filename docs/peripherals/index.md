@@ -280,9 +280,12 @@ synchronisation registers the datasheet draws. On the system clock a write is in
 from the third cycle after the `OUT`, and TCNT1 and the flags read one cycle late: `OUT TCNT1`
 followed by `IN` sees the old count, three cycles between them see the written one, and an
 interrupt request comes two cycles after the counter clock. On the PLL clock a write takes
-effect a cycle later and reads have no whole-cycle delay. A flag is cleared at once by
-writing a one to it: the datasheet has it "cleared, after synchronization clock cycle" and
-does not say what the interrupt request does meanwhile.
+effect a cycle later and reads have no whole-cycle delay. A one written to a flag takes the
+same way in and out as a TCNT1 write: the flag reads back cleared from the fourth cycle after
+the `OUT` on the system clock and from the second on the PLL clock, and a flag the counter
+sets from the cycle the clear reaches it on stays set. Its interrupt request goes at once
+(the datasheet gives the request no timing), so for those cycles TIFR reads a flag that
+requests nothing.
 
 A software write that leaves TCNT1 equal to OCR1C is no compare match: the counter is not
 cleared and TOV1 is not set, and it runs on to $FF and wraps there. What decides is how the
