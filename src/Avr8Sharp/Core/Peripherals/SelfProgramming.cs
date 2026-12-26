@@ -873,10 +873,13 @@ public class SelfProgrammingPeripheral
     // "During reset, this byte is automatically written into the OSCCAL Register"; the clock model does not read OSCCAL
     private void LoadCalibration()
     {
-        if (_config.Osccal == 0 || SignatureRow.Length <= 1) return;
-        _cpu.Mmio.Data[_config.Osccal] = SignatureRow[1];
+        // ATtiny85: "In ATtiny15 compatibility mode the calibration data for 6.4 MHz operation is used instead",
+        // the byte at address 0x03 of the signature row
+        var index = Attiny15Mode ? 3 : 1;
+        if (_config.Osccal == 0 || SignatureRow.Length <= index) return;
+        _cpu.Mmio.Data[_config.Osccal] = SignatureRow[index];
         // The clock model takes the same byte as the value at which the oscillator is on its frequency
-        if (_cpu._clock != null) _cpu._clock.OscillatorCalibration = SignatureRow[1];
+        if (_cpu._clock != null) _cpu._clock.OscillatorCalibration = SignatureRow[index];
     }
 
     private void Start(byte command, uint page)
@@ -1100,7 +1103,7 @@ public class SelfProgrammingConfig
     public byte ExtendedFuse { get; set; }
     public byte LockBits { get; set; }
     public byte[] SignatureRow { get; set; } = [];
-    /// <summary>Data address of OSCCAL, which a reset loads with <c>SignatureRow[1]</c>; 0 for none.</summary>
+    /// <summary>Data address of OSCCAL, which a reset loads with <c>SignatureRow[1]</c> (<c>SignatureRow[3]</c> in the ATtiny85's ATtiny15 compatibility mode); 0 for none.</summary>
     public ushort Osccal { get; set; }
     /// <summary>The SPMCSR bits the chip has; the others are reserved and read as zero.</summary>
     public byte SpmcsrBits { get; set; } = 0xff;

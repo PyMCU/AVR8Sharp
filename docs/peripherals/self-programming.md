@@ -75,7 +75,8 @@ WDTON, which keeps the watchdog on in reset mode, and SUT and CKSEL in the low f
 the start-up time from power-down (`Cpu.OscillatorStartUpCycles`) by the tables of each
 datasheet: 16K CK for the crystal of an Uno, 6 CK for an internal oscillator. The others only
 describe the chip to the firmware: the frequency of the clock comes from `WithFrequency`. After
-a reset OSCCAL holds the calibration byte, and on the ATtinies, while the low fuse selects the
+a reset OSCCAL holds the calibration byte (on the ATtiny85 in ATtiny15 compatibility mode, the
+6.4 MHz one at address 0x03 of the signature row), and on the ATtinies, while the low fuse selects the
 internal oscillator, a write to OSCCAL moves the clock (see
 [Sleep, clocks and power](power.md#clock-prescaler)).
 

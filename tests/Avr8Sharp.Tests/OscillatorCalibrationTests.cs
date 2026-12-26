@@ -65,6 +65,26 @@ public class OscillatorCalibrationTests
 		Assert.That (clock.Frequency, Is.EqualTo (8_000_000 * 7.5 / 8.6).Within (0.001).Percent);
 	}
 
+	[Test (Description = "ATtiny25/45/85 20.3.2 Calibration Bytes: \"In ATtiny15 compatibility mode the calibration data for 6.4 MHz operation is used instead\" (Table 20-6: the byte at address 0x03 of the signature row)")]
+	public void Attiny15ModeLoadsThe64MHzCalibrationByte ()
+	{
+		var (cpu, clock) = Build (ClockPeripheral.Attiny85ClockConfig, 6_400_000);
+		var spm = new SelfProgrammingPeripheral (cpu, SelfProgrammingPeripheral.Attiny85Config, 6_400_000);
+		spm.SignatureRow[1] = 0x80;   // 8.0 MHz
+		spm.SignatureRow[3] = 0x5a;   // 6.4 MHz
+		spm.LowFuse = 0xe3;           // CKSEL = 0011
+		cpu.Reset ();
+		var attiny15 = (cpu.Mmio.Data[OSCCAL], clock.OscillatorCalibration, clock.Frequency);
+
+		spm.LowFuse = 0xe2;           // the 8 MHz RC oscillator
+		cpu.Reset ();
+		Assert.Multiple (() => {
+			Assert.That (attiny15, Is.EqualTo (((byte)0x5a, (byte)0x5a, 6_400_000u)), "OSCCAL, the calibration point, the frequency");
+			Assert.That (cpu.Mmio.Data[OSCCAL], Is.EqualTo (0x80), "out of the mode, the 8 MHz byte");
+			Assert.That (clock.OscillatorCalibration, Is.EqualTo (0x80));
+		});
+	}
+
 	[Test (Description = "A reset brings OSCCAL, and the frequency, back, and says so: the time that has passed does not jump")]
 	public void ResetRestoresTheCalibration ()
 	{
