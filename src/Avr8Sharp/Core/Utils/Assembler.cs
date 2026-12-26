@@ -248,7 +248,7 @@ public partial class AvrAssembler
 			return ZeroPad (r);
 		}},
 		{ "FMUL", (a, b, _, _) => {
-			var r = 0x0308 | DestRIndex(a) | SrcRIndex(b);
+			var r = 0x0308 | (DestRIndex(a, 16, 23) & 0x70) | (SrcRIndex(b, 16, 23) & 0x7);
 			return ZeroPad (r);
 		}},
 		{ "FMULS", (a, b, _, _) => {
@@ -362,6 +362,9 @@ public partial class AvrAssembler
 			return ZeroPad (r);
 		}},
 		{ "MOVW", (a, b, _, _) => {
+			// MOVW Rd+1:Rd, Rr+1:Rr takes even registers: d/2 and r/2 in four bits each
+			if ((DestRIndex(a) & 0x10) != 0 || (DestRIndex(b) & 0x10) != 0)
+				throw new Exception("MOVW needs even registers");
 			var r = 0x0100 | ((DestRIndex(a) >> 1) & 0xf0) | ((DestRIndex(b) >> 5) & 0xf);
 			return ZeroPad (r);
 		}},
@@ -1780,7 +1783,12 @@ public partial class AvrAssembler
 	/// </summary>
 	private static int StldYzQ (string yzq)
 	{
-		var (baseReg, q) = LineParser.ParseYzDisplacement(yzq);
+		// The displacement takes the number syntax of every operand (hexadecimal, binary, a symbol, an expression), and
+		// the encoding has six bits: 0 to 63
+		if (yzq.Length < 3 || yzq[1] != '+')
+			throw new Exception("Invalid Y/Z displacement format");
+		var baseReg = char.ToUpperInvariant(yzq[0]);
+		var q = ConstValue(yzq[2..].Trim(), 0, 63);
 		var r = 0x8000;
 		switch (baseReg) {
 			case 'Y':
@@ -1790,9 +1798,6 @@ public partial class AvrAssembler
 				break;
 			default:
 				throw new Exception("Not Y or Z with q");
-		}
-		if (q < 0 || q > 64) {
-			throw new Exception("q is out of range");
 		}
 		r |= ((q & 0x20) << 8) | ((q & 0x18) << 7) | (q & 0x7);
 		return r;
