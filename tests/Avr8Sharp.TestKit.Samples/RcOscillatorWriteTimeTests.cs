@@ -1,3 +1,4 @@
+using AVR8Sharp.Core.Peripherals;
 using Avr8Sharp.TestKit.Boards;
 
 namespace Avr8Sharp.TestKit.Samples;
@@ -133,23 +134,70 @@ loop:   RJMP loop
         Assert.That(cycles, Is.EqualTo(29_720).Within(30));
     }
 
-    [Test(Description = "The megas' OSCCAL moves nothing (the presets run on crystals): the EEPROM write is 3.4 ms of the CPU clock")]
-    public void MegaEepromWriteIgnoresOsccal()
+    public static IEnumerable<TestCaseData> Megas()
     {
-        var uno = new ArduinoUnoSimulation();
-        uno.WithAsm(@"
-        LDI r16, 0x20
+        // The typical curve at 25 °C: OSCCAL 0x00 against the calibration byte 0x80, 4.25 / 6.3 MHz on the ATmega328P
+        // (Figure 31-370) and 4.3 / 7.2 MHz on the ATmega2560 (Figure 32-39)
+        yield return new TestCaseData(new Func<AvrTestSimulation>(() => new ArduinoUnoSimulation()), 4.25 / 6.3).SetName("ATmega328P");
+        yield return new TestCaseData(new Func<AvrTestSimulation>(() => new ArduinoMegaSimulation()), 4.3 / 7.2).SetName("ATmega2560");
+    }
+
+    private static SelfProgrammingPeripheral SelfProgrammingOf(AvrTestSimulation sim) =>
+        sim is ArduinoUnoSimulation uno ? uno.SelfProgramming : ((ArduinoMegaSimulation)sim).SelfProgramming;
+
+    [TestCaseSource(nameof(Megas))]
+    [Description("ATmega328P 8.4 and 9.12.1, ATmega2560 8.3.1 and 10.13.1: \"The calibrated Oscillator is used to time the EEPROM " +
+                 "accesses\", \"Note that this oscillator is used to time EEPROM and Flash write accesses, and these write times will be " +
+                 "affected accordingly\": on the presets' crystal, OSCCAL = 0x00 slows the oscillator and stretches the EEPROM write and the " +
+                 "page erase by the curve's ratio, and leaves the CPU clock alone")]
+    public void MegaWritesFollowOsccal(Func<AvrTestSimulation> create, double ratio)
+    {
+        var sim = create();
+        var frequency = sim.Clock!.Frequency;
+        var eeprom = Measure(sim, @"
+        LDI r16, 0
         STS 0x66, r16
+        OUT 0x21, r16
+        OUT 0x20, r16
+        SBI 0x1f, 2
+        SBI 0x1f, 1
+loop:   RJMP loop
+", 0x3f, 0x02);
+
+        var spmSim = create();
+        var spm = SelfProgrammingOf(spmSim);
+        spmSim.Cpu.WriteData(0x66, 0);
+        // From the boot section: ldi r30, 0; ldi r31, 1; ldi r16, PGERS | SPMEN; out SPMCSR, r16; spm; rjmp .-2
+        ushort[] erase = [0xE0E0, 0xE0F1, 0xE003, 0xBF07, 0x95E8, 0xCFFF];
+        for (var i = 0; i < erase.Length; i++) spmSim.Cpu.ProgramMemory[spm.BootStart + i] = erase[i];
+        spmSim.Cpu.Pc = spm.BootStart;
+        spmSim.RunUntil(s => (s.Data[0x57] & 0x01) != 0, 100);
+        var started = spmSim.Cpu.Cycles;
+        spmSim.RunUntil(s => (s.Data[0x57] & 0x01) == 0, 200_000);
+        var erased = (long)(spmSim.Cpu.Cycles - started);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(sim.Clock.Frequency, Is.EqualTo(frequency), "the CPU clock stays on the crystal");
+            Assert.That(sim.Clock.RcOscillatorFactor, Is.EqualTo(ratio).Within(0.001));
+            Assert.That(eeprom, Is.EqualTo(EepromSeconds * frequency / ratio).Within(20), "the EEPROM write");
+            Assert.That(erased, Is.EqualTo(SpmSeconds * frequency / ratio).Within(20), "the page erase");
+        });
+    }
+
+    [TestCaseSource(nameof(Megas))]
+    [Description("At the calibration byte the megas' writes take their nominal time: 3.4 ms of the 16 MHz crystal")]
+    public void MegaWritesAtTheCalibrationByte(Func<AvrTestSimulation> create, double ratio)
+    {
+        var sim = create();
+        var cycles = Measure(sim, @"
         LDI r16, 0
         OUT 0x21, r16
         OUT 0x20, r16
         SBI 0x1f, 2
         SBI 0x1f, 1
 loop:   RJMP loop
-");
-        uno.RunUntil(s => (s.Data[0x3f] & 0x02) != 0, 100);
-        var started = uno.Cpu.Cycles;
-        uno.RunUntil(s => (s.Data[0x3f] & 0x02) == 0, 200_000);
-        Assert.That((long)(uno.Cpu.Cycles - started), Is.EqualTo(54_400).Within(20));
+", 0x3f, 0x02);
+        Assert.That(cycles, Is.EqualTo(54_400).Within(20));
     }
 }

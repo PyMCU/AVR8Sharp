@@ -153,7 +153,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         AddUsart(UsartPeripheral.Mega2560Usart2Config, out var s2); Serial2 = s2;
         AddUsart(UsartPeripheral.Mega2560Usart3Config, out var s3); Serial3 = s3;
 
-        AddClock(ClockPeripheral.ClockConfig, out var clock);
+        AddClock(ClockPeripheral.Mega2560ClockConfig, out var clock);
         AddEeprom(EepromPeripheral.Mega2560EepromConfig, out var eeprom, EepromSize); Eeprom = eeprom;
 
         AddSpi(SpiPeripheral.Mega2560SpiConfig, out var spi); Spi = spi;

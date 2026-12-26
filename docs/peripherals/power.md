@@ -279,11 +279,12 @@ overlapping ranges, relative to the frequency at the calibration byte
 (`ClockPeripheral.OscillatorCalibration`, which OSCCAL holds after a reset). `Frequency` and
 `FrequencyChanged` report the result, and timed runs follow it. With a crystal or an external
 clock selected by the low fuse, or `InternalOscillator` cleared, OSCCAL does not move the CPU
-clock; so it is on the megas, whose presets have a crystal, and there it moves nothing at all.
-The ATtinies time their EEPROM and flash writes with the RC oscillator whatever the clock is
-("these write times will be affected accordingly"): on the oscillator a write lasts the same
-number of CPU cycles at any OSCCAL, and on an external clock it lasts longer as OSCCAL slows the
-oscillator (`ClockPeripheral.RcOscillatorFactor`).
+clock; nor does it on the megas, whose presets have a crystal and whose clock is the board's
+whatever CKSEL says. Every chip times its EEPROM and flash writes with the RC oscillator,
+whatever the clock is ("these write times will be affected accordingly"): on the oscillator a
+write lasts the same number of CPU cycles at any OSCCAL, and on a crystal or an external clock
+it lasts longer as OSCCAL slows the oscillator (`ClockPeripheral.RcOscillatorFactor`, from each
+chip's typical curve, the megas' included).
 
 `UsartPeripheral.BaudRate`, `SpiPeripheral.SpiFrequency` and `TwiPeripheral.SclFrequency` follow
 the clock on the presets; the timing of all three is in cycles and does not depend on it.

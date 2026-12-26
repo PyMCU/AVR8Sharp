@@ -367,8 +367,7 @@ var eeprom = new EepromPeripheral(sim.Cpu, backend, EepromPeripheral.EepromConfi
 
 The last argument is the CPU frequency in Hz, which sets the write time. When
 `EepromPeripheral.Clock` is set, the write time is taken from the clock's frequency when each
-write starts instead, so it follows CLKPR, and on the ATtinies OSCCAL, whose RC oscillator times
-the write; the presets and `AddEeprom` after `AddClock` set it.
+write starts instead, so it follows CLKPR and OSCCAL, whose RC oscillator times the write; the presets and `AddEeprom` after `AddClock` set it.
 
 While a write is in progress EEAR and the EEPM bits keep their values whatever is written to
 them, and a reset does not cut the write short: it goes on for its programming time, and EECR
