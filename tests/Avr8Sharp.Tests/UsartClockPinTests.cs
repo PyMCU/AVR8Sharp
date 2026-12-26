@@ -250,8 +250,8 @@ public class UsartClockPins : AvrTestBase
 
 	// ── Synchronous master ───────────────────────────────────────────────────
 
-	[TestCase (false, Description = "Synchronous master, UCPOL = 0: XCK idles low, TXD changes on the rising edge, a bit is 2 (UBRR + 1) cycles, TXC at the end of the stop bit")]
-	[TestCase (true, Description = "Synchronous master, UCPOL = 1: XCK idles high, TXD changes on the falling edge, a bit is 2 (UBRR + 1) cycles, TXC at the end of the stop bit")]
+	[TestCase (false, Description = "Synchronous master, UCPOL = 0: XCK starts low, TXD changes on the rising edge, a bit is 2 (UBRR + 1) cycles, TXC at the end of the stop bit")]
+	[TestCase (true, Description = "Synchronous master, UCPOL = 1: XCK starts high, TXD changes on the falling edge, a bit is 2 (UBRR + 1) cycles, TXC at the end of the stop bit")]
 	public void SyncMaster_FrameOnTxdAndXck (bool ucpol)
 	{
 		Cpu.WriteData (DDRD, 1 << XCK);
@@ -259,16 +259,17 @@ public class UsartClockPins : AvrTestBase
 		Cpu.WriteData (UCSR0C, (byte)(UMSEL_SYNC | UCSZ_8BIT | UPM1 | (ucpol ? UCPOL : 0)));
 		Cpu.WriteData (UCSR0B, TXEN);
 		RecordPins ();
-		Run (3);
-		var start = Cpu.Cycles;
+		Run (1);
+		// XCK runs from the UCSR0C write on (Figure 20-2): the frame starts on its next leading edge, one cycle on
+		var start = Cpu.Cycles + 1;
 
 		Cpu.WriteData (UDR0, 0x35); // wire: 0 1010 1100, even parity 0, stop 1
-		Run (43);
+		Run (44);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero);
 		Run (1);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC));
 
-		var expected = Enumerable.Range (0, 22).Select (e => (start + (ulong)(2 * e), ((e & 1) == 0) != ucpol));
+		var expected = Enumerable.Range (0, 23).Select (e => (start + (ulong)(2 * e), ((e & 1) == 0) != ucpol));
 		Assert.That (_xck, Is.EqualTo (expected));
 		Assert.That (_txd, Is.EqualTo (new[] {
 			(start, false), (start + 4, true), (start + 8, false), (start + 12, true), (start + 16, false),
@@ -306,11 +307,12 @@ public class UsartClockPins : AvrTestBase
 		var received = new List<(int, int)> ();
 		while ((Cpu.Mmio.Data[UCSR0A] & RXC) != 0) received.Add ((Cpu.Mmio.Data[UCSR0A] & (FE | UPE), Cpu.ReadData (UDR0)));
 		Assert.That (received, Is.EqualTo (new[] { (0, 0xA5), (UPE, 0x0F), (FE, 0x81) }));
-		Assert.That (rxcAt[0], Is.EqualTo (start + 42), "RXC on the sampling edge of the stop bit");
+		// XCK runs from the UCSR0C write: its first leading edge, where the slave sets up the start bit, is at start + 2
+		Assert.That (rxcAt[0], Is.EqualTo (start + 44), "RXC on the sampling edge of the stop bit");
 	}
 
-	[Test (Description = "Synchronous master with nothing listening to the port: one event per frame and XCK stays idle, as before")]
-	public void SyncMaster_NotObserved_OneEventPerFrame ()
+	[Test (Description = "Synchronous master with nothing listening to the port: XCK runs all the same (Figure 20-2), and the frame ends on the leading edge after its stop bit")]
+	public void SyncMaster_NotObserved_XckRuns ()
 	{
 		Cpu.WriteData (DDRD, 1 << XCK);
 		Cpu.WriteData (UBRR0L, 1);
@@ -321,11 +323,11 @@ public class UsartClockPins : AvrTestBase
 
 		Cpu.WriteData (UDR0, 0x00);
 		var xckHigh = 0;
-		for (var i = 0; i < 39; i++) {
+		for (var i = 0; i < 41; i++) {
 			Run (1);
 			xckHigh |= Cpu.Mmio.Data[PIND] & (1 << XCK);
 		}
-		Assert.That (xckHigh, Is.Zero);
+		Assert.That (xckHigh, Is.Not.Zero);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero);
 		Run (1);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC));
@@ -423,14 +425,15 @@ public class UsartClockPins : AvrTestBase
 		Run (100);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero, "waiting for the clock");
 
+		// XCK starts running: the frame goes out from its first leading edge, two cycles on
 		Cpu.WriteData (DDRD, 1 << XCK);
-		Run (39);
+		Run (41);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero);
 		Run (1);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC));
 
 		Cpu.WriteData (UDR0, 0x66);
-		Run (40);
+		Run (44);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & (TXC | UDRE), Is.EqualTo (TXC | UDRE));
 	}
 
@@ -501,7 +504,7 @@ public class UsartClockPins : AvrTestBase
 		_portD.AddListener ((_, _) => edges++);
 		Allocations.AssertNoAllocations (() => {
 			Cpu.WriteData (UDR0, 0x55);
-			Run (40);
+			Run (44);
 		});
 		Assert.That (edges, Is.GreaterThanOrEqualTo (20 * 1064));
 

@@ -225,6 +225,11 @@ public class UsartPeripheral
     private ClockEventHandle _xckEvent;
     private ulong _xckStart;
     private int _xckEdge;
+    // A synchronous master's XCK runs on its own, an edge per tick of the baud rate generator; the next one is due then
+    private bool _xckFree;
+    private bool _xckLevel;
+    private ulong _xckDue;
+    private readonly Action _xckFreeAction;
     // The frame clocked on XCK, first bit in bit 0: how many bits are on TXD and how many were sampled
     private bool _shiftLoaded;
     private bool _shiftFromPin;
@@ -408,10 +413,14 @@ public class UsartPeripheral
         _rxdEdgeAction = RxdEdge;
         _rxSampleAction = RxSample;
         _xckEdgeAction = XckEdge;
+        _xckFreeAction = FreeXckEdge;
         _xckPinAction = XckPinEdge;
         _xckDdrWrite = (value, oldValue, _, mask) =>
         {
-            if (((value ^ oldValue) & mask & (1 << _config.XckPin)) != 0) ClockSourceChanged();
+            if (((value ^ oldValue) & mask & (1 << _config.XckPin)) == 0) return false;
+            // DDR_XCKn selects between xcko and xcki in synchronous mode (Figure 20-2)
+            if (SyncMode) UpdateXck();
+            ClockSourceChanged();
             return false;
         };
 
@@ -429,8 +438,11 @@ public class UsartPeripheral
             UpdateCalculatedValues();
         };
         
+        // "The current state of the peripheral is frozen and the I/O registers can not be read or written" (Power
+        // Reduction Register): with PRUSARTn set a write changes nothing and a read takes nothing from the FIFO
         cpu.Mmio.RegisterWrite(_config.UCSRA, (value, oldValue, _, _) =>
         {
+            if (_clock.PowerReduced) return true;
             // RXC, TXC, UDRE, FE, DOR and UPE are read-only to firmware (datasheet 19.10.2),
             // so a write to UCSRA leaves them as they were. Only U2X and MPCM are writable.
             // TXC is the one flag a write can affect, and only by writing a ONE to it, which
@@ -454,6 +466,7 @@ public class UsartPeripheral
 
         cpu.Mmio.RegisterWrite(_config.UCSRB, (value, oldValue, _, _) =>
         {
+            if (_clock.PowerReduced) return true;
             _cpu.UpdateInterruptEnable(_rxc, value);
             _cpu.UpdateInterruptEnable(_udre, value);
             _cpu.UpdateInterruptEnable(_txc, value);
@@ -492,8 +505,11 @@ public class UsartPeripheral
 
         cpu.Mmio.RegisterWrite(_config.UCSRC, (value, oldValue, _, _) =>
         {
+            if (_clock.PowerReduced) return true;
             _cpu.Mmio.Data[_config.UCSRC] = value;
             UpdateCalculatedValues();
+            // The figure does not say how xcko follows a change of UCPOL: the clock starts again at the new idle level
+            if (((value ^ oldValue) & UCSRC_UCPOL) != 0) _xckFree = false;
             UpdateXck();
             if (((value ^ oldValue) & UCSRC_UMSEL_MASK) != 0)
             {
@@ -509,6 +525,7 @@ public class UsartPeripheral
         {
             if (_rxCount == 0) return 0;
             var result = _rxData0 & _cachedRxMask & 0xFF;
+            if (_clock.PowerReduced) return (byte)result;
             _rxData0 = _rxData1;
             _rxStatus0 = _rxStatus1;
             _rxCount--;
@@ -519,6 +536,7 @@ public class UsartPeripheral
 
         cpu.Mmio.RegisterWrite(_config.UDR, (value, _, _, _) =>
         {
+            if (_clock.PowerReduced) return true;
             _cpu.ClearInterrupt(_txc);
             // Written while UDRE is clear: ignored by the transmitter (19.10.1)
             if (_txBufferFull) return false;
@@ -538,7 +556,9 @@ public class UsartPeripheral
 
         cpu.Mmio.RegisterWrite(_config.UBRRH, (value, _, _, _) =>
         {
-            _cpu.Mmio.Data[_config.UBRRH] = value;
+            if (_clock.PowerReduced) return true;
+            // Bits 15:12 are reserved and read-only: "a 12-bit register" (UBRRnL and UBRRnH)
+            _cpu.Mmio.Data[_config.UBRRH] = (byte)(value & 0x0F);
             UpdateCalculatedValues();
             OnConfigurationChange?.Invoke();
             return true;
@@ -546,11 +566,13 @@ public class UsartPeripheral
 
         cpu.Mmio.RegisterWrite(_config.UBRRL, (value, _, _, _) =>
         {
+            if (_clock.PowerReduced) return true;
             // The down-counter "is loaded with the UBRRn value each time the counter has counted down to zero or
             // when the UBRRnL Register is written" (Internal Clock Generation - The Baud Rate Generator)
             _baudPhase = _clock.Cycles;
             _cpu.Mmio.Data[_config.UBRRL] = value;
             UpdateCalculatedValues();
+            if (_xckFree) ScheduleFreeXck(_baudPhase + (ulong)(UBRR + 1));
             OnConfigurationChange?.Invoke();
             return true;
         });
@@ -590,8 +612,9 @@ public class UsartPeripheral
         _txFrameEnd = start + (ulong)_cachedCyclesPerChar;
         var xck = _xckPort != null && (SyncMode || MasterSpiMode);
         // "The Data Direction Register for the XCKn pin (DDR_XCKn) controls whether the clock source is internal
-        // (Master mode) or external (Slave mode)" (Clock Generation): a slave's frame waits for edges on XCK
-        if (xck && !_xckPort!.IsDdrOutput(_config.XckPin))
+        // (Master mode) or external (Slave mode)" (Clock Generation): a slave's frame waits for edges on XCK, and a
+        // synchronous master's for those of its own running clock
+        if (xck && (_xckFree || !_xckPort!.IsDdrOutput(_config.XckPin)))
         {
             if (announce) StartFrame(_txShift);
             LoadShift(_txShift, true);
@@ -601,9 +624,9 @@ public class UsartPeripheral
         _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, (int)((long)_txFrameEnd - (long)_clock.Cycles), _clock);
         if (_txdDriven && !xck && _txdPort!.HasListeners) StartTxdFrame(start, _txShift);
         if (announce) StartFrame(_txShift);
-        // A master clocks XCK bit by bit while a host watches the port, or while its receiver needs the samples of RXD
+        // Master SPI mode clocks XCK bit by bit while a host watches the port, or while its receiver needs the samples of RXD
         if (xck && (_xckPort!.HasListeners || (_txdPort?.HasListeners ?? false) || (_rxdPort?.HasListeners ?? false) ||
-                    (RxEnable && (SyncMode || OnSpiTransfer == null))))
+                    (RxEnable && OnSpiTransfer == null)))
         {
             LoadShift(_txShift, false);
             StartXck(start);
@@ -616,7 +639,7 @@ public class UsartPeripheral
     // baud rate generator ends on it.
     private void ClockSourceChanged()
     {
-        if (!_shiftLoaded || !_shiftFromPin) return;
+        if (!_shiftLoaded || !_shiftFromPin || _xckFree) return;
         if (_xckPort != null && (SyncMode || MasterSpiMode) && !_xckPort.IsDdrOutput(_config.XckPin)) return;
         _shiftLoaded = false;
         ClockShift(_clock.Cycles, false);
@@ -843,10 +866,40 @@ public class UsartPeripheral
             // DDRx is the address below PORTx on these chips; the port's own hook has stored the value by now
             _cpu.Mmio.RegisterWrite((ushort)(_config.XckPort - 1), _xckDdrWrite);
         }
+        // Figure 20-2: xcko comes from the baud rate generator whenever UMSELn selects synchronous mode and DDR_XCKn
+        // makes XCK an output, whatever the transmitter and the receiver do. A rewrite of UCSRnC leaves it running.
+        var free = SyncMode && _xckPort.IsDdrOutput(_config.XckPin);
+        if (free && _xckFree) return;
+        _xckFree = free;
         var pin = (byte)(1 << _config.XckPin);
         _cpu.CancelClockEvent(_xckEvent);
-        _xckPort.SetAlternateValue(_config.XckPin, XckIdleHigh);
+        _xckLevel = XckIdleHigh;
+        _xckPort.SetAlternateValue(_config.XckPin, _xckLevel);
         _xckPort.OverridePins(pin, 0, 0, SyncMode || MasterSpiMode ? pin : (byte)0);
+        if (!free) return;
+        // The generator ticks every UBRR + 1 cycles from the last UBRRnL write; the level it starts from is not given
+        var now = _clock.Cycles;
+        var period = (ulong)(UBRR + 1);
+        ScheduleFreeXck(now + period - (now - _baudPhase) % period);
+    }
+
+    private void ScheduleFreeXck(ulong due)
+    {
+        _cpu.CancelClockEvent(_xckEvent);
+        _xckDue = due;
+        var now = _clock.Cycles;
+        _xckEvent = _cpu.ScheduleClockEvent(_xckFreeAction, due > now ? (int)(due - now) : 0, _clock);
+    }
+
+    // "The down-counter ... is loaded with the UBRRn value each time the counter has counted down to zero" (The Baud
+    // Rate Generator): the half period after this edge is the UBRR of now
+    private void FreeXckEdge()
+    {
+        _xckLevel = !_xckLevel;
+        _xckPort!.SetAlternateValue(_config.XckPin, _xckLevel);
+        ScheduleFreeXck(_xckDue + (ulong)(UBRR + 1));
+        // Synchronous mode changes data on the leading edge, the one away from the UCPOL level (Figure 20-3)
+        ShiftEdge(_xckLevel != XckIdleHigh);
     }
 
     private bool XckIdleHigh => (_cpu.Mmio.Data[_config.UCSRC] & UCSRC_UCPOL) != 0;
@@ -919,6 +972,13 @@ public class UsartPeripheral
     {
         if (setUp)
         {
+            // A synchronous master's frame has been "shifted out" (TXCn) when its last stop bit is over, on the edge
+            // that would set up the next bit; the next frame starts on that edge
+            if (_xckFree && _shiftLoaded && _shiftFromPin && _shiftSampled == _shiftLength)
+            {
+                _txFrameEnd = _clock.Cycles;
+                TxFrameEnd();
+            }
             if (!_shiftLoaded || _shiftSetUp == _shiftLength) return;
             var high = ((_shiftFrame >> _shiftSetUp++) & 1) != 0;
             _txdPort?.SetAlternateValue(_config.TxdPin, high);
@@ -933,7 +993,7 @@ public class UsartPeripheral
         {
             _spiRxByte |= (byte)(SpiDataOrder == SpiDataOrder.LsbFirst ? 1 << _shiftSampled : 0x80 >> _shiftSampled);
         }
-        if (++_shiftSampled == _shiftLength && _shiftFromPin)
+        if (++_shiftSampled == _shiftLength && _shiftFromPin && !_xckFree)
         {
             // A slave's frame is out when its last bit is sampled; the next one waits for the next edges
             _txFrameEnd = _clock.Cycles;

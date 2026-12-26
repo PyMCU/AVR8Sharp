@@ -168,8 +168,9 @@ public class TwiPeripheral
     private byte _driveLow;
     private bool _applying;
     private bool _applyAgain;
-    // Between a START and a STOP seen on the pins
+    // Between a START and a STOP seen on the pins, and the TWI clock cycle of that START
     private bool _busBusy;
+    private ulong _busStartAt;
 
     // What the master drives on the pins for the event in flight
     private enum Wire : byte { None, Start, RepeatedStart, Stop, Address, Write, Read }
@@ -347,8 +348,18 @@ public class TwiPeripheral
             SlaveAddressChanged?.Invoke(0x7f);
         };
 
+        // "The current state of the peripheral is frozen and the I/O registers can not be read or written" (Power
+        // Reduction Register): with PRTWI set a write changes nothing. TWBR and TWAMR have no other hook.
+        cpu.Mmio.RegisterWrite(_config.TWBR, (_, _, _, _) => _clock.PowerReduced);
+        cpu.Mmio.RegisterWrite(_config.TWAMR, (value, _, _, _) =>
+        {
+            // Bit 0 "is an unused bit ... and will always read as zero" (TWAMR)
+            if (!_clock.PowerReduced) _cpu.Mmio.Data[_config.TWAMR] = (byte)(value & TWAR_TWA_MASK);
+            return true;
+        });
         cpu.Mmio.RegisterWrite(_config.TWAR, (value, _, _, _) =>
         {
+            if (_clock.PowerReduced) return true;
             _cpu.Mmio.Data[_config.TWAR] = value;
             SlaveAddressChanged?.Invoke((byte)((value & TWAR_TWA_MASK) >> 1));
             return true;
@@ -357,12 +368,14 @@ public class TwiPeripheral
         // Only the prescaler bits are writable: "TWS[7:3]" are read-only (TWSR)
         cpu.Mmio.RegisterWrite(_config.TWSR, (value, oldValue, _, _) =>
         {
+            if (_clock.PowerReduced) return true;
             _cpu.Mmio.Data[_config.TWSR] = (byte)((oldValue & ~TWSR_TWPS_MASK) | (value & TWSR_TWPS_MASK));
             return true;
         });
 
         cpu.Mmio.RegisterWrite(_config.TWDR, (value, _, _, _) =>
         {
+            if (_clock.PowerReduced) return true;
             // "The TWWC bit is set when attempting to write to ... TWDR when TWINT is low" (TWCR)
             if ((_cpu.Mmio.Data[_config.TWCR] & TWCR_TWINT) == 0)
             {
@@ -376,9 +389,11 @@ public class TwiPeripheral
 
         cpu.Mmio.RegisterWrite(_config.TWCR, (value, _, _, _) =>
         {
-            // TWINT is cleared by writing a one; writing zero must not drop a pending flag. TWWC is read-only.
+            if (_clock.PowerReduced) return true;
+            // TWINT is cleared by writing a one; writing zero must not drop a pending flag. TWWC is read-only, and
+            // bit 1 "is a reserved bit and will always read as zero" (TWCR).
             const int kept = TWCR_TWINT | TWCR_TWWC;
-            _cpu.Mmio.Data[_config.TWCR] = (byte)((value & ~kept) | (_cpu.Mmio.Data[_config.TWCR] & kept));
+            _cpu.Mmio.Data[_config.TWCR] = (byte)((value & ~(kept | 0x02)) | (_cpu.Mmio.Data[_config.TWCR] & kept));
             var clearInt = (value & TWCR_TWINT) != 0;
             if (clearInt)
             {
@@ -749,7 +764,7 @@ public class TwiPeripheral
     public bool SimulateIncomingData (byte data)
     {
         BusOnPins = false;
-        if (IsClockStretched || _slaveRole is not (SlaveRole.Receiver or SlaveRole.GeneralCallReceiver))
+        if (IsClockStretched || _clock.PowerReduced || _slaveRole is not (SlaveRole.Receiver or SlaveRole.GeneralCallReceiver))
             return false;
 
         var ack = (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEA) != 0;
@@ -779,7 +794,7 @@ public class TwiPeripheral
     public void SimulateIncomingStop ()
     {
         BusOnPins = false;
-        if (!IsClockStretched)
+        if (!IsClockStretched && !_clock.PowerReduced)
             BusStop ();
     }
 
@@ -810,7 +825,7 @@ public class TwiPeripheral
     public void SimulateIncomingAck (bool ack)
     {
         BusOnPins = false;
-        if (!IsClockStretched && _slaveRole == SlaveRole.Transmitter)
+        if (!IsClockStretched && !_clock.PowerReduced && _slaveRole == SlaveRole.Transmitter)
             TransmitAcked (ack);
     }
 
@@ -935,8 +950,10 @@ public class TwiPeripheral
         switch (wire)
         {
             case Wire.Start:
-                // "if the bus is not free, the TWI waits until a STOP condition is detected" (TWCR, TWSTA)
-                if (sample && _busBusy)
+                // "if the bus is not free, the TWI waits until a STOP condition is detected" (TWCR, TWSTA). A START
+                // on this very cycle is another master that initiated "a transmission at the same time" (Multi-master
+                // Bus Systems): both go on and arbitration sorts them out
+                if (sample && _busBusy && _busStartAt != ClockNow)
                 {
                     // Nothing in flight meanwhile: the slave keeps answering, and a TWCR write may withdraw it
                     _wire = Wire.None;
@@ -1168,6 +1185,7 @@ public class TwiPeripheral
         // SDA moving while SCL is high is a START (falling) or a STOP (rising)
         if (!_pinsTaken || !BusOnPins || _clock.PowerReduced || !SclLevel) return;
         _busBusy = !high;
+        if (!high) _busStartAt = ClockNow;
         if (_wire != Wire.None) return;
         if (InsideFrame && _clock.Running)
         {
@@ -1203,6 +1221,16 @@ public class TwiPeripheral
             var now = ClockNow;
             if (now > _wireDue) _wireDue = now;
             MasterRise();
+            return;
+        }
+        // "all masters listen to the SCL line, effectively starting to count their SCL high and low time-out periods
+        // when the combined SCL line goes high or low" (Multi-master Bus Systems): another master that pulls SCL low
+        // in this one's high period starts its low period now
+        if (!high && _wireSamples && !_masterSclLow && _wireStage is 2 or 10 && _wire != Wire.None && _clock.Running)
+        {
+            _cpu.CancelClockEvent(_wireEvent);
+            _wireDue = ClockNow;
+            WireStep();
             return;
         }
         if (_wire != Wire.None || !BusOnPins || _clock.PowerReduced) return;

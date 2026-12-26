@@ -168,7 +168,10 @@ public class SpiPeripheral
 		_ssEdgeAction = SsEdge;
 		_sckEdgeAction = SckEdge;
 		
+		// "The current state of the peripheral is frozen and the I/O registers can not be read or written" (Power
+		// Reduction Register): with PRSPI set a write changes nothing and a read is no step of the SPSR-SPDR sequence
 		cpu.Mmio.RegisterWrite(_config.SPDR, (value,_ ,_ ,_ ) => {
+			if (_clock.PowerReduced) return true;
 			if ((_cpu.Mmio.Data[_config.SPCR] & SPCR_SPE) == 0) {
 				// SPI not enabled, ignore write
 				return true;
@@ -205,6 +208,7 @@ public class SpiPeripheral
 		// SPIF and WCOL are cleared by reading SPSR with the flag set and then accessing SPDR (datasheet SPSR).
 		cpu.Mmio.RegisterRead(_config.SPSR, _ => {
 			var value = _cpu.Mmio.Data[_config.SPSR];
+			if (_clock.PowerReduced) return value;
 			_spsrReadWithSpif = (value & SPSR_SPIF) != 0;
 			_spsrReadWithWcol = (value & SPSR_WCOL) != 0;
 			return value;
@@ -212,11 +216,12 @@ public class SpiPeripheral
 
 		cpu.Mmio.RegisterRead(_config.SPDR, _ => {
 			var value = _cpu.Mmio.Data[_config.SPDR];
-			ClearFlagsSeenInSpsr ();
+			if (!_clock.PowerReduced) ClearFlagsSeenInSpsr ();
 			return value;
 		});
 
 		cpu.Mmio.RegisterWrite(_config.SPCR, (value, _, _, _) => {
+			if (_clock.PowerReduced) return true;
 			_cpu.Mmio.Data[_config.SPCR] = value;
 			_cpu.UpdateInterruptEnable (_spi, value);
 			// With SPE cleared the SPI is off: the byte being shifted is lost and SPIF is not set
@@ -235,6 +240,7 @@ public class SpiPeripheral
 
 		cpu.Mmio.RegisterWrite(_config.SPSR, (value, _, _, _) =>
 		{
+			if (_clock.PowerReduced) return true;
 			// SPIF and WCOL are read-only; only SPI2X is writable (datasheet SPSR).
 			_cpu.Mmio.Data[_config.SPSR] = (byte)((_cpu.Mmio.Data[_config.SPSR] & ~SPSR_SPI2X) | (value & SPSR_SPI2X));
 			return true;
@@ -415,10 +421,10 @@ public class SpiPeripheral
 	/// datasheet, SPI overview). SPIF is set, and the SPI interrupt fires if SPIE is set.
 	/// The caller models the SS pin: it calls this only while it holds this slave selected.
 	/// </summary>
-	/// <returns>False, with <paramref name="slaveByte"/> 0xFF, when the device is not an enabled slave.</returns>
+	/// <returns>False, with <paramref name="slaveByte"/> 0xFF, when the device is not an enabled slave or PRSPI stops it.</returns>
 	public bool SimulateMasterTransfer (byte masterByte, out byte slaveByte)
 	{
-		if ((_cpu.Mmio.Data[_config.SPCR] & SPCR_SPE) == 0 || IsMaster) {
+		if ((_cpu.Mmio.Data[_config.SPCR] & SPCR_SPE) == 0 || IsMaster || _clock.PowerReduced) {
 			slaveByte = 0xFF;
 			return false;
 		}
