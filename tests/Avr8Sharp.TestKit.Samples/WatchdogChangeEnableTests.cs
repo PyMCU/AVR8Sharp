@@ -22,12 +22,12 @@ public class WatchdogChangeEnableTests
     }
 
     [TestCaseSource(nameof(Chips))]
-    [Description("WDCE reads one for the four cycles the timed sequence lasts, then hardware clears it and WDE can no longer be cleared")]
+    [Description("WDCE reads one through the fourth cycle after the write, then hardware clears it and WDE can no longer be cleared")]
     public void WdceReadsOneForItsFourCycles(Func<AvrTestSimulation> create, ushort wdtcr)
     {
         var cpu = create().Cpu;
         cpu.WriteData(wdtcr, WDCE | WDE);
-        cpu.Cycles += 3;
+        cpu.Cycles += 4;
         cpu.Tick();
         var lastCycle = cpu.ReadData(wdtcr);
         cpu.Cycles += 1;

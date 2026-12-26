@@ -1049,7 +1049,8 @@ public class SelfProgrammingPeripheral
         int bits;
         if ((value & bods) != 0 && (value & bodse) != 0)
         {
-            _bodsWindowEnd = _cpu.Cycles + 4;
+            // "within four clock cycles": a write in the fourth cycle after this one is taken
+            _bodsWindowEnd = _cpu.Cycles + 5;
             bits = (oldValue & bods) | bodse;
         }
         else if ((value & bods) != 0 && _cpu.Cycles < _bodsWindowEnd)
@@ -1058,7 +1059,8 @@ public class SelfProgrammingPeripheral
             bits = bods;
             _cpu.CancelClockEvent(_clearBodsEvent);
             _clearBodsAction ??= () => _cpu.Mmio.Data[_config.BodControl] &= (byte)~_config.Bods;
-            _clearBodsEvent = _cpu.ScheduleClockEvent(_clearBodsAction, 3);
+            // "automatically cleared after three clock cycles": it reads one through the third cycle after the write
+            _clearBodsEvent = _cpu.ScheduleClockEvent(_clearBodsAction, 4);
         }
         else
         {
@@ -1086,7 +1088,8 @@ public class SelfProgrammingPeripheral
         {
             _jtdArmed = true;
             _jtdPending = desired;
-            _jtdWindowEnd = _cpu.Cycles + 4;
+            // "twice within four cycles": the second write may come in the fourth cycle after the first
+            _jtdWindowEnd = _cpu.Cycles + 5;
         }
         var data = _cpu.Mmio.Data;
         data[address] = (byte)((data[address] & ~jtd) | next);
@@ -1097,7 +1100,9 @@ public class SelfProgrammingPeripheral
     // Holds interrupts each cycle until IVCE clears: "If IVSEL is not written, interrupts remain disabled for four cycles"
     private void IvceTick()
     {
-        if (_cpu.Cycles >= _ivceAt + 4)
+        // "IVCE is cleared by hardware four cycles after it is written": it is set through the fourth cycle after the write,
+        // in which an IVSEL write is still taken, and interrupts stay held until it clears
+        if (_cpu.Cycles >= _ivceAt + 5)
         {
             _cpu.Mmio.Data[_config.Mcucr] &= unchecked((byte)~IVCE);
             return;

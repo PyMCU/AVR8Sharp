@@ -64,6 +64,12 @@ public class JtagPinsTests
         Assert.That(Run(WithJtag(), "OUT 0x35, r16\nOUT 0x35, r16"), Is.EqualTo((0x80, 0xFF, 0xFF, 0xFF)));
     }
 
+    [Test(Description = "\"write this bit to the desired value twice within four cycles\": the second write in the fourth cycle after the first is taken")]
+    public void JtdWrittenAgainInTheFourthCycle()
+    {
+        Assert.That(Run(WithJtag(), "OUT 0x35, r16\nNOP\nNOP\nNOP\nOUT 0x35, r16"), Is.EqualTo((0x80, 0xFF, 0xFF, 0xFF)));
+    }
+
     [Test(Description = "JTD written twice, the second time five cycles after the first, does not change")]
     public void JtdWrittenTooLate()
     {

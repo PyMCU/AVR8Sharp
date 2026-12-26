@@ -62,13 +62,13 @@ public class BodSleep
 		var (cpu, register, bods, bodse) = Chip (chip);
 		cpu.WriteData ((ushort)register, (byte)(bods | bodse));
 		Assert.That (cpu.ReadData ((ushort)register) & (bods | bodse), Is.EqualTo (bodse), "after the first write: BODSE set, BODS not yet");
-		Pass (cpu, 3);
+		Pass (cpu, 4);
 		cpu.WriteData ((ushort)register, (byte)bods);
-		Assert.That (cpu.ReadData ((ushort)register) & (bods | bodse), Is.EqualTo (bods), "BODS set by the second write");
-		Pass (cpu, 2);
-		Assert.That (cpu.ReadData ((ushort)register) & bods, Is.EqualTo (bods), "two cycles later");
+		Assert.That (cpu.ReadData ((ushort)register) & (bods | bodse), Is.EqualTo (bods), "BODS set by the second write, in the fourth cycle");
+		Pass (cpu, 3);
+		Assert.That (cpu.ReadData ((ushort)register) & bods, Is.EqualTo (bods), "through the third cycle after it was set");
 		Pass (cpu, 1);
-		Assert.That (cpu.ReadData ((ushort)register) & bods, Is.Zero, "cleared three cycles after it was set");
+		Assert.That (cpu.ReadData ((ushort)register) & bods, Is.Zero, "cleared at the end of the third cycle");
 	}
 
 	[TestCase ("m328")]
@@ -80,9 +80,9 @@ public class BodSleep
 		Assert.That (cpu.ReadData ((ushort)register) & bods, Is.Zero, "BODS alone");
 
 		cpu.WriteData ((ushort)register, (byte)(bods | bodse));
-		Pass (cpu, 4);
+		Pass (cpu, 5);
 		cpu.WriteData ((ushort)register, (byte)bods);
-		Assert.That (cpu.ReadData ((ushort)register) & (bods | bodse), Is.Zero, "BODS four cycles after BODS and BODSE");
+		Assert.That (cpu.ReadData ((ushort)register) & (bods | bodse), Is.Zero, "BODS five cycles after BODS and BODSE");
 	}
 
 	[Test (Description = "ATmega328P: PUD and IVSEL keep their own rules beside the sequence")]
@@ -105,7 +105,7 @@ public class BodSleep
 		cpu.WriteData (MCUCR, (byte)(bods | bodse | se | powerDown | isc));
 		cpu.WriteData (MCUCR, (byte)(bods | se | powerDown | isc));
 		Assert.That (cpu.ReadData (MCUCR), Is.EqualTo (bods | se | powerDown | isc));
-		Pass (cpu, 3);
+		Pass (cpu, 4);
 		Assert.That (cpu.ReadData (MCUCR), Is.EqualTo (se | powerDown | isc));
 	}
 }

@@ -215,9 +215,11 @@ public class WatchdogPeripheral
             }
             if (opensWindow)
             {
-                _changeEnabledCycles = _cpu.Cycles + 4;
+                // "Within the next four clock cycles": a write in the fourth cycle after this one is taken, and WDCE
+                // reads one through it; the bit is cleared at the end of that cycle
+                _changeEnabledCycles = _cpu.Cycles + 5;
                 _cpu.CancelClockEvent(_closeWindowEvent);
-                _closeWindowEvent = _cpu.ScheduleClockEvent(_closeWindowAction, 4);
+                _closeWindowEvent = _cpu.ScheduleClockEvent(_closeWindowAction, 5);
             }
             // "Once written to one, hardware will clear this bit after four clock cycles": it reads one while the window is open
             value = (byte)(_cpu.Cycles < _changeEnabledCycles ? value | WDTCSR_WDCE : value & ~WDTCSR_WDCE);

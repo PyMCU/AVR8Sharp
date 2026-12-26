@@ -119,7 +119,9 @@ public class EepromPeripheral
 
             if ((eecr & EEMPE) != 0)
             {
-                var eempeCycles = 4;
+                // "Within four clock cycles after setting EEMPE, write a logical one to EEPE": an EEPE write in the fourth
+                // cycle after this one is taken, and EEMPE reads one through it; the bit is cleared at the end of that cycle
+                var eempeCycles = 5;
                 _writeEnabledCycles = cpu.Cycles + (ulong)eempeCycles;
                 cpu.ScheduleClockEvent(() => { cpu.Mmio.Data[_config.EECR] &= ~EEMPE & 0xFF; }, eempeCycles);
             }
