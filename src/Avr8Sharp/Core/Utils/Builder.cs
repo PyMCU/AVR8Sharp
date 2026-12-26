@@ -84,6 +84,17 @@ public class AvrBuilder (AvrRunner @base, int flashSize = 0x8000)
 		return this;
 	}
 	
+	/// <summary>
+	/// Adds the system clock prescaler (CLKPR). The runner's <see cref="AvrRunner.Speed"/> follows it, so a
+	/// host that converts time to cycles with it keeps the right pace when the firmware divides the clock.
+	/// </summary>
+	public AvrBuilder AddClock(ClockConfig config, out ClockPeripheral clock)
+	{
+		clock = new ClockPeripheral (@base.Cpu, @base.Speed, config);
+		clock.FrequencyChanged += @base.SetSpeed;
+		return this;
+	}
+
 	public AvrBuilder AddWatchdog(WatchdogConfig config, ClockPeripheral clock, out WatchdogPeripheral watchdog)
 	{
 		watchdog = new WatchdogPeripheral (@base.Cpu, config, clock);

@@ -89,4 +89,21 @@ public class ClockFidelity : AvrTestBase
 			Assert.That (Cpu.ReadData (TINY_CLKPR), Is.EqualTo (3));
 		});
 	}
+
+	[Test (Description = "A machine built with AddClock: the runner's speed follows the prescaler")]
+	public void BuilderClockSetsTheRunnerSpeed ()
+	{
+		var runner = AVR8Sharp.Core.AvrBuilder.Create ()
+			.SetSpeed (16_000_000)
+			.AddClock (ClockPeripheral.ClockConfig, out var clock)
+			.Build ();
+
+		runner.Cpu.WriteData (CLKPR, CLKPCE);
+		runner.Cpu.WriteData (CLKPR, 1); // divide by 2
+
+		Assert.Multiple (() => {
+			Assert.That (clock.Frequency, Is.EqualTo (8_000_000));
+			Assert.That (runner.Speed, Is.EqualTo (8_000_000));
+		});
+	}
 }

@@ -41,3 +41,11 @@ jobs:
           -c Release
           --no-build
           --logger "console;verbosity=normal"
+
+      # ── Test: board presets with compiled firmware ────────────────────────────
+      - name: Test the TestKit samples
+        run: >
+          dotnet test tests/Avr8Sharp.TestKit.Samples/Avr8Sharp.TestKit.Samples.csproj
+          -c Release
+          --no-build
+          --logger "console;verbosity=normal"
