@@ -332,7 +332,6 @@ public class Mega328InstructionSetSummaryTests<TDecoder> where TDecoder : struct
         foreach (var pc in new uint[] { 0x0000, Here, 0x2000, 0x3FFF })
         for (var k = 0; k < 0x1000; k++)
         {
-            if (b == 0xD000 && pc == 0x3FFF) continue; // the return address past the end: CallFromTheLastWord_PushesTheUnwrappedReturnAddress
             SetWord(Ref.Spl, _rng.Next(0x104, 0x8FD));
             Run((ushort)(b | k), -1, pc);
         }
@@ -495,8 +494,8 @@ public class Mega328InstructionSetSummaryTests<TDecoder> where TDecoder : struct
         Finish();
     }
 
-    [Test(Description = "Choice: a call from the last words of the flash pushes PC + 1 (or + 2) without wrapping it to the 14 bits of the PC (8.2), so the stack holds 0x4000; the datasheet gives the stacked bits above the PC's width no value. RET drops them: the program counter wraps to 0x0000")]
-    public void CallFromTheLastWord_PushesTheUnwrappedReturnAddress()
+    [Test(Description = "8.2 \"the Program Counter (PC) is 14 bits wide, thus addressing the 16K program memory locations\", 7.1 \"the return address Program Counter (PC) is stored on the Stack\": a call in the last word of the flash stores the 14-bit PC, 0x0000")]
+    public void CallFromTheLastWord_StoresTheWrappedReturnAddress()
     {
         SetWord(Ref.Spl, 0x8FF);
         _cpu.ProgramMemory[0x3FFF] = 0xD000; // RCALL .+0
@@ -506,7 +505,7 @@ public class Mega328InstructionSetSummaryTests<TDecoder> where TDecoder : struct
         {
             Assert.That(_cpu.Pc, Is.EqualTo(0));
             Assert.That(_cpu.Mmio.Data[0x8FF], Is.EqualTo(0x00), "PCL");
-            Assert.That(_cpu.Mmio.Data[0x8FE], Is.EqualTo(0x40), "PCH");
+            Assert.That(_cpu.Mmio.Data[0x8FE], Is.EqualTo(0x00), "PCH");
         });
         _cpu.ProgramMemory[0] = 0x9508; // RET
         _decoder.Decode(_cpu);

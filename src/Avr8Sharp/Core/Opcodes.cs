@@ -124,8 +124,12 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void CALL(Cpu cpu, ushort opcode)
     {
-        var k = (uint)(cpu.ProgramMemory[(int)(cpu.Pc + 1)] | ((opcode & 1) << 16) | ((opcode & 0x1f0) << 13));
+        var k = (uint)(cpu._flash[(cpu.Pc + 1) & (uint)((int)(cpu.Pc + 1 - cpu._flashWords) >> 31)] | ((opcode & 1) << 16) | ((opcode & 0x1f0) << 13));
+        // The program counter is as wide as the flash is long ("the Program Counter (PC) is 14 bits wide, thus
+        // addressing the 16K program memory locations"): the word after the last one is word 0, for the second word
+        // of an instruction and for the return address a call stores
         var ret = cpu.Pc + 2;
+        if (ret >= cpu._flashWords) ret -= cpu._flashWords;
         var sp = cpu.GetReg16(93);
         if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
@@ -218,6 +222,7 @@ public static unsafe class Opcodes
     {
         RequireEind(cpu, opcode, "EICALL");
         var retAddr = cpu.Pc + 1;
+        if (retAddr == cpu._flashWords) retAddr = 0; // the word after the last one is word 0
         var sp = cpu.GetReg16(93);
         var eind = cpu._data[0x5c];
         if (sp - 2 < cpu.StackLowLimit)
@@ -325,6 +330,7 @@ public static unsafe class Opcodes
     public static void ICALL(Cpu cpu, ushort opcode)
     {
         var retAddr = cpu.Pc + 1;
+        if (retAddr == cpu._flashWords) retAddr = 0; // the word after the last one is word 0
         var sp = cpu.GetReg16(93);
         if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
@@ -371,7 +377,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void JMP(Cpu cpu, ushort opcode)
     {
-        cpu.Pc = (uint)(cpu.ProgramMemory[(int)(cpu.Pc + 1)] | (opcode & 1) << 16 | (opcode & 0x1f0) << 13) - 1;
+        cpu.Pc = (uint)(cpu._flash[(cpu.Pc + 1) & (uint)((int)(cpu.Pc + 1 - cpu._flashWords) >> 31)] | (opcode & 1) << 16 | (opcode & 0x1f0) << 13) - 1;
         cpu.Cycles += 2;
     }
 
@@ -420,7 +426,7 @@ public static unsafe class Opcodes
     public static void LDS(Cpu cpu, ushort opcode)
     {
         cpu.Cycles++;
-        var value = cpu.ReadData(cpu.ProgramMemory[(int)(cpu.Pc + 1)]);
+        var value = cpu.ReadData(cpu._flash[(cpu.Pc + 1) & (uint)((int)(cpu.Pc + 1 - cpu._flashWords) >> 31)]);
         cpu._data[(opcode & 0x1f0) >> 4] = value;
         cpu.Pc++;
     }
@@ -671,6 +677,7 @@ public static unsafe class Opcodes
     {
         var k = (opcode & 0x7ff) - ((opcode & 0x800) != 0 ? 0x800 : 0);
         var retAddr = cpu.Pc + 1;
+        if (retAddr == cpu._flashWords) retAddr = 0; // the word after the last one is word 0
         var sp = cpu.GetReg16(93);
         if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
@@ -829,7 +836,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SkipNextInstruction(Cpu cpu)
     {
-        var nextOpcode = cpu.ProgramMemory[(int)(cpu.Pc + 1)];
+        var nextOpcode = cpu._flash[(cpu.Pc + 1) & (uint)((int)(cpu.Pc + 1 - cpu._flashWords) >> 31)];
         var skipSize = IsTwoWordInstruction(nextOpcode) ? 2 : 1;
         cpu.Pc += (ushort)skipSize;
         cpu.Cycles += (ulong)skipSize;
@@ -850,7 +857,7 @@ public static unsafe class Opcodes
     public static void STS(Cpu cpu, ushort opcode)
     {
         var value = cpu._data[(opcode & 0x1f0) >> 4];
-        var addr = cpu.ProgramMemory[(int)(cpu.Pc + 1)];
+        var addr = cpu._flash[(cpu.Pc + 1) & (uint)((int)(cpu.Pc + 1 - cpu._flashWords) >> 31)];
         cpu.WriteDataSreg(addr, value);
         cpu.Pc++;
         cpu.Cycles++;
@@ -1069,6 +1076,10 @@ public static unsafe class Opcodes
     private static int ShiftFlags(int old, int R, int c) =>
         (old & 0x20) | (R == 0 ? 1 : 0) << 1 | R >> 7 << 2 | (R >> 7 ^ c) << 3 | c << 4 | c;
 
+    // The second word of an instruction is read as _flash[(Pc + 1) & (uint)((int)(Pc + 1 - _flashWords) >> 31)]: the
+    // word after the last one is word 0 ("the Program Counter (PC) is 14 bits wide, thus addressing the 16K program
+    // memory locations"). The index is wrapped without a branch on purpose: SwitchDecoder inlines every handler into
+    // one method, and a conditional at these five places made it 17 % slower on every instruction.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsTwoWordInstruction(ushort opcode)
     {
