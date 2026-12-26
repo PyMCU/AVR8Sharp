@@ -54,6 +54,18 @@ public unsafe class MmioController
         chain.Count++;
     }
 
+    /// <summary>
+    /// Declares which bits of the I/O register at <paramref name="address"/> exist. The others read as zero
+    /// and ignore writes, whoever handles the register: every write is masked before its hooks see it.
+    /// The stored byte is masked at once.
+    /// </summary>
+    public void SetImplementedBits(ushort address, byte bits)
+    {
+        EnsureHookCapacity(address);
+        _writeHookChains[address].Reserved = (byte)~bits;
+        if (address < Data.Length) Data[address] &= bits;
+    }
+
     // Raises _hookLimit to cover address, growing both tables first when it lies beyond them.
     private void EnsureHookCapacity(ushort address)
     {
@@ -90,6 +102,8 @@ public unsafe class MmioController
     private void WriteHooked(ushort address, byte value, byte mask)
     {
         ref var chain = ref _writeHookChains[address];
+        // Bits the register does not have: neither the hooks nor the store below see them
+        value = (byte)(value & ~chain.Reserved);
         // A hooked address beyond Data (external memory) has no old value; if no hook takes the write, the store below throws
         var oldValue = address < Data.Length ? Data[address] : (byte)0;
 
@@ -120,10 +134,13 @@ public unsafe class MmioController
 }
 
 /// <summary>
-/// Holds up to 4 write hooks for a single MMIO address without heap-allocating closures.
+/// Holds up to 4 write hooks for a single MMIO address without heap-allocating closures,
+/// and the bits the register does not have.
 /// </summary>
 internal struct WriteHookChain
 {
     public Func<byte, byte, ushort, byte, bool>? H0, H1, H2, H3;
     public int Count;
+    // Kept here, beside the hooks, so a write loads it from a line it touches anyway
+    public byte Reserved;
 }
