@@ -31,6 +31,13 @@ and the other API changes are in `CHANGELOG.md`.
 - **ADC.** The input is read at the sample-and-hold moment, not when the conversion starts. An
   auto-triggered conversion takes 13.5 ADC clocks, not 13. The first conversion after the ADC
   is enabled takes 25.
+- **An ADC conversion starts on the ADC clock**, whose prescaler starts with ADEN, not at the
+  write to ADSC: it begins up to one ADC clock after the write. Free-running conversions sample
+  1.5 ADC clocks after the one before (2.5 before), and an auto-triggered one ends three CPU
+  cycles later than it did.
+- **Synchronous USART.** As a master XCK runs all the time, a frame starts on its next leading
+  edge and TXC comes on the edge after the stop bit; as a slave the USART acts on an XCK edge
+  two CPU clocks after it reaches the pin.
 - **Watchdog.** The timeout is exact; it was short by up to 10%.
 - **EEPROM.** The write time scales with the CPU clock and, on the presets, follows CLKPR.
 - **Timed runs follow CLKPR.** `RunMilliseconds`, `RunMicroseconds` and the waits built on
@@ -51,6 +58,11 @@ and the other API changes are in `CHANGELOG.md`.
   of an ATtiny or on INT7:4 of the Mega from idle only (the low level wakes it from any mode).
 - **The deeper sleep modes stop the peripheral clocks.** In power-down the timers stand still
   and the Timer0 overflow no longer wakes the chip.
+- **A peripheral stopped by PRR takes no register write** and a read of its registers changes
+  nothing: set it up after `power_xxx_enable()`, not before.
+- **Timer/Counter2 on its crystal** does not compare while a write of TCNT2 or OCR2x is in
+  transfer, and sleeping again within one crystal period of its interrupt wakes the chip again:
+  write a register and wait for its busy flag before the next SLEEP, as the datasheet says.
 - **PRR stops peripherals.** `power_timer0_disable()` and the other PRR bits freeze the
   peripheral they name.
 

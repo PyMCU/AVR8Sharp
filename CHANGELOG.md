@@ -621,6 +621,43 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   only and the ATtiny13 has no SPH; the missing bits read as zero (`Cpu.StackPointerBits`).
 - **No brown-out reset.** `WatchdogPeripheral.BrownOutReset()` resets the CPU with BORF set in
   MCUSR; every reset by the host used to be an external one.
+- **A peripheral stopped by PRR still took writes.** "The current state of the peripheral is
+  frozen and the I/O registers can not be read or written": while its power reduction bit is
+  set, a write to a register of a timer, the USART, the SPI, the TWI, the ADC or the USI changes
+  nothing, a one written to a flag does not clear it, and a read has no side effect. In a
+  shared register only the stopped peripheral's bits are frozen.
+- **XCK stood still between frames.** In synchronous master mode XCK is the baud rate generator
+  and runs for as long as the mode is on (the clock generation figure has no gate on it), so a
+  master now receives without transmitting, and a frame starts on the next leading edge.
+- **A synchronous slave acted on an XCK edge at once.** "This process introduces a two CPU clock
+  period delay": TXD changes and the receiver takes its bit two clocks after the edge reaches
+  the pin.
+- **Two TWI masters of different speeds did not synchronise their clocks.** "All masters listen
+  to the SCL line, effectively starting to count their SCL high and low time-out periods when
+  the combined SCL line goes high or low": a master whose SCL is pulled low by another starts
+  its low period then. Two STARTs on the same cycle both go ahead.
+- **Reserved bits of UBRRnH (15:12), TWCR (bit 1) and TWAMR (bit 0) took what was written**;
+  they read as zero.
+- **Timer/Counter2 on its crystal compared during a write.** "The Output Compare function is
+  disabled during writing to OCR2x or TCNT2": no compare match while the busy flag of TCNT2 or
+  of that channel's OCR2x is set. "TCNT2 will read as the previous value (before entering sleep)
+  until the next rising TOSC1 edge" after a wake-up, and "if re-entering sleep mode within the
+  TOSC1 cycle, the interrupt will immediately occur and the device wake up again".
+- **ADC conversions were timed from the write to ADSC.** "The prescaler starts counting from the
+  moment the ADC is switched on ... the conversion starts at the following rising edge of the ADC
+  clock cycle": conversions now run on the grid of the ADC clock, an auto trigger resets the
+  prescaler after the "three additional CPU clock cycles" of its synchronisation, and
+  free-running conversions sample 1.5 clocks after the one before (they sampled at 2.5; the
+  ATtiny24/44/84 alone has 2.5 and 14 clocks, from its own table). The channel is latched when
+  the conversion starts, not at the write to ADSC.
+- **Differential conversions of the ATmega2560 ignored CKADC2**: started while it is high, one
+  takes 14 ADC clocks, as every free-running one after the first does.
+- **REFS and ADLAR.** On the ATtiny85 and ATtiny24/44/84 "whenever these bits are changed, the
+  next conversion will take 25 ADC clock cycles", and on every chip "changing the ADLAR bit will
+  affect the ADC Data Register immediately".
+- **A USIDR write and a clock on the same cycle both took effect.** "If a serial clock occurs at
+  the same cycle the register is written, the register will contain the value written and no
+  shift is performed."
 
 ### New: fidelity additions
 
@@ -629,7 +666,11 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   than an internal one), XMM releasing the top address pins, a 64 KB memory a host can preload
   or two callbacks for a host that models the device, the pins the interface owns, and a stack
   placed in external memory, with its extra cycles. The Mega preset mounts it as
-  `ExternalMemory`. Not modelled: the bus cycles on the pins.
+  `ExternalMemory`. The bus cycle is on the pins as the timing figures draw it, at whole-cycle
+  resolution: the address with ALE, then RD or WR with the data, one cycle longer per wait
+  state, the bus keeper of XMBK, and the address with an ALE pulse for an access to the internal
+  SRAM. A read takes what a host drives on AD7:0 while RD is low, so a latch and a memory can
+  be modelled from the pins alone.
 - `TwiPinBus` in the TestKit wires SDA and SCL of several chips as the bus does, low while any
   of them pulls a line low.
 - `UsartConfig.XckPort` and `XckPin`; `TwiConfig` names SDA and SCL. `TwiPeripheral.BusOnPins`

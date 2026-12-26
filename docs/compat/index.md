@@ -46,14 +46,12 @@ Known limitations:
   so: a reserved opcode and `DES` do nothing, and a data address beyond the internal RAM,
   without external memory, stops the run with an exception, as a stack that leaves the RAM
   does.
-- The serial peripherals run on their pins (see
-  [Serial interfaces on the pins](../peripherals/serial-pins.md)), with what a whole CPU cycle
-  can show: the spike filter and the slew-rate limiter of the TWI are not there.
+- Levels change on whole CPU clocks. What the datasheets give in nanoseconds has nothing to
+  act on at that resolution: the 50 ns spike filter and the slew-rate limiter of the TWI, the
+  delay on SDA in front of the USI's start detector, the set-up and hold times of the buses.
 - The fuses that act are BOOTRST, BOOTSZ, the boot lock bits, SELFPRGEN, CKDIV8, WDTON, and SUT
   with CKSEL for the start-up time; the frequency of the clock is the board's
   (`WithFrequency`), whatever CKSEL says.
-- The external memory interface of the ATmega2560 is a memory, not a bus: ALE, RD, WR and the
-  address lines do not move during an access.
 - Each peripheral section of the [Peripherals](../peripherals/index.md) page lists what it
   does not model.
 - No ELF loading, and no state snapshot in C#. The EEPROM image of an `.eep` file loads through

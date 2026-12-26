@@ -10,21 +10,22 @@ adds them through the `AvrTestSimulation` builder API, or constructs the ones it
 | Peripheral | Status | Modelled | Not modelled |
 |---|---|---|---|
 | GPIO (I/O ports) | ✅ | Pin-change and external interrupts (an INTn edge sets INTFn while EIMSK masks it); PUD; DIDR; open-drain lines; input listeners; the host drives and releases input pins, at once or on a given cycle; the serial peripherals and the timer outputs take their pins over through the port; the input synchroniser in front of PINx and the pin change flags | A delay of the INTn edge flags: the datasheets give none (most are detected without a clock) |
-| USART | ✅ | Asynchronous, synchronous (master and slave) and master SPI mode; a two-level receive FIFO plus the shift register; MPCM; 9-bit frames; TXD, RXD and XCK on the port, bit by bit | XCK between frames in synchronous master mode |
-| Timer 0/2 (8-bit) | ✅ | Normal, CTC, fast PWM, phase-correct PWM; compare outputs drive their pins; one free-running prescaler shared by the timers, GTCCR (PSRSYNC, PSRASY, TSM); Timer/Counter2 on a watch crystal (ASSR) | Asynchronous Timer2: the compare function being disabled while a write is in transfer, the crystal start-up time, and a write while its busy flag is set (the newer value is latched) |
+| USART | ✅ | Asynchronous, synchronous (master and slave) and master SPI mode; a two-level receive FIFO plus the shift register; MPCM; 9-bit frames; TXD, RXD and XCK on the port, bit by bit; XCK free-running in synchronous master mode and delayed two clocks in slave mode | |
+| Timer 0/2 (8-bit) | ✅ | Normal, CTC, fast PWM, phase-correct PWM; compare outputs drive their pins; one free-running prescaler shared by the timers, GTCCR (PSRSYNC, PSRASY, TSM); Timer/Counter2 on a watch crystal (ASSR), with no compare while a write is in transfer and TCNT2 held after a wake-up | On the crystal, what the datasheet leaves open: the start-up time of the crystal ("might take as long as one second"), a write while its busy flag is set, a switch of AS2 ("might be corrupted") |
 | Timer 1/3/4/5 (16-bit) | ✅ | As above, plus input capture from the ICPn pin (Uno and Mega) or from the analog comparator (ACIC), the noise canceller (ICNCn), and ICRn as TOP | |
 | ATtiny85 TC1 (8-bit) | ✅ | Normal, CTC1, PWM1A/PWM1B with OCR1C as TOP, prescalers /1 to /16384 on a free-running prescaler; the PLL (PLLCSR, PCK at 64 or 32 MHz); the inverted outputs with dead time (`AttinyTimer1Peripheral`) | The synchronisation delays of the flags and of TCNT1 |
 | SPI | ✅ | Master and slave; SCK, MOSI, MISO and SS on the port; mode fault; the byte-level calls | The delay of the first SCK edge after the SPDR write and MOSI keeping its last bit when idle are not taken from the datasheet |
-| TWI (I²C) | ✅ | Master and slave, by bytes or on SDA and SCL: clock stretching, arbitration, bus errors, the address match in every sleep mode; TWWC | The spike filter and slew-rate limiter; two masters of different speeds synchronising their clocks |
-| ADC | ✅ | The ATmega328P, ATmega2560 (with the differential channels) and ATtiny layouts; single, free running and auto-triggered conversions; the sample-and-hold moment; the ADCL/ADCH lock; inputs in volts | The extra clock of a differential conversion on the ATmega2560, and the phase of the ADC prescaler |
-| Analog comparator | ✅ | ACSR, the band gap input, the multiplexed negative input, the interrupt edges, ACIC | The interrupt that changing ACD or ACIS can cause, and the settling time of the band gap |
+| TWI (I²C) | ✅ | Master and slave, by bytes or on SDA and SCL: clock stretching, arbitration, the clock synchronisation of masters of different speeds, bus errors, the address match in every sleep mode; TWWC | |
+| ADC | ✅ | The ATmega328P, ATmega2560 (with the differential channels) and ATtiny layouts; single, free running and auto-triggered conversions on the grid of the ADC clock, which starts with ADEN; the sample-and-hold moment; CKADC2 for the differential channels of the ATmega2560; the ADCL/ADCH lock; inputs in volts | |
+| Analog comparator | ✅ | ACSR, the band gap input, the multiplexed negative input, the interrupt edges, ACIC | What the datasheet leaves open: the interrupt that changing ACD or ACIS "can" cause, and the output while the band gap starts up |
 | EEPROM | ✅ | Read, write, erase, EE_RDY interrupt; the write time follows the CPU clock; the host loads and reads the contents | |
 | USI | ✅ | Three-wire and two-wire mode on its pins; the start condition detector; clocks from USCK, USITC and Timer0 compare match (ATtiny85 and ATtiny24/44/84) | No shift when a clock and a USIDR write land on the same cycle; the SDA delay; the input synchroniser |
 | Watchdog | ✅ | Prescaler, reset and interrupt mode, WDRF holding WDE, the timeout in 128 kHz periods; MCUSR with its four reset causes (the host raises a brown-out reset with `BrownOutReset()`) | |
 | Clock prescaler (CLKPR) | ✅ | CLKPR, the CKDIV8 fuse, `FrequencyChanged` | |
 | Sleep modes | ✅ | All six modes, with the clocks each one stops | |
-| Power reduction (PRR) | ✅ | Each bit stops one peripheral's clock | Access to the registers of a stopped peripheral is not blocked |
+| Power reduction (PRR) | ✅ | Each bit stops one peripheral's clock and freezes its registers: a write changes nothing, a read changes nothing | |
 | Self-programming (SPM) | ✅ | SPM, SPMCSR, the boot section, BOOTRST, IVSEL, fuses, lock bits, signature, on all five chip families; the CKDIV8 and WDTON fuses act; the boot lock bits disable interrupts and refuse LPM across sections as the datasheet says; a blocked RWW section reads 0xFF to LPM and to the fetch; an EEPROM write loses a loaded page | |
+| External memory (ATmega2560) | ✅ | XMCRA and XMCRB: the two sectors and their wait states, XMM, the bus keeper; a 64 KB memory or two callbacks; the bus cycle on AD7:0, A15:8, ALE, RD and WR at whole-cycle resolution; a stack in external memory | Bus activity of stack instructions on the internal SRAM |
 | USB | ❌ | | Not modelled |
 
 What each preset mounts:
@@ -204,7 +205,12 @@ timers halted until it is cleared.
 With AS2 set in ASSR, Timer/Counter2 counts the 32,768 Hz crystal on TOSC1 instead of the CPU
 clock, as a real-time clock does (EXCLK selects an external clock there). Writes to TCNT2,
 OCR2x and TCCR2x go through the temporary registers and their busy flags in ASSR, and the timer
-keeps running in power-save and ADC noise reduction, where its interrupts wake the CPU.
+keeps running in power-save and ADC noise reduction, where its interrupts wake the CPU. While
+a write of TCNT2 or of a channel's OCR2x is in transfer that channel does not compare, so
+firmware that sleeps before the busy flag clears misses its wake-up, as the datasheet warns.
+After a wake-up TCNT2 reads the value from before the sleep until the next edge of the
+crystal, and sleeping again within one crystal period of the interrupt raises it again: wait
+for a busy flag to clear first, which is the datasheet's procedure.
 
 The timer needs two frequencies. `CrystalFrequency` is the one on TOSC1, 32,768 Hz by default.
 `ClockFrequency` is the CPU clock, which converts crystal periods into CPU cycles; a timer
@@ -298,8 +304,21 @@ by pin: on the ATtiny85 and ATtiny13, ADC0 is PB5, ADC1 PB2, ADC2 PB4 and ADC3 P
 tiny.Adc.ChannelValues[1] = 1.2;   // 1.2 V on PB2 (ADC1) of an ATtiny85
 ```
 
-Not modelled: the extra ADC clock of a differential conversion on the ATmega2560, and the
-phase of the ADC prescaler.
+**Conversion timing.** The ADC prescaler starts when ADEN is set and counts only while the
+clock of the ADC runs. A conversion started by ADSC, or by entering idle or ADC noise
+reduction, begins at the next rising edge of the ADC clock, 1 to N CPU cycles after the
+write for a division by N; it samples 1.5 ADC clocks later and ends 13 clocks after that edge
+(13.5 and 25 for the first conversion after ADEN). An auto trigger resets the prescaler three
+CPU cycles after its flag rises and samples two ADC clocks later. Free-running conversions
+sample 1.5 clocks after the one before ends and take 13 clocks, except on the ATtiny24/44/84,
+whose datasheet gives 2.5 and 14. The differential conversions of the ATmega2560 follow
+CKADC2, half the ADC clock: one started by the firmware while CKADC2 is high takes 14 clocks
+and samples at 2.5, as does every free-running one after the first. On the ATtiny85 and
+ATtiny24/44/84 a change of the REFS bits makes the next conversion an extended one of 25
+clocks, and on every chip a change of ADLAR rearranges the result that is already in ADCL and
+ADCH. The datasheets do not say on which count the prescaler's output rises or what a change
+of ADPS does to a conversion in progress: here the clock rises N/2 cycles after the reset of
+the prescaler, and a running conversion keeps its timing.
 
 ## Analog comparator
 
@@ -330,9 +349,56 @@ noise canceller and edge select, and switching the source can cause a capture, a
 datasheet warns. The ATtiny85 and ATtiny13 have no ACIC. ACI can also start an ADC conversion
 as its auto trigger.
 
-Not modelled: the interrupt that changing ACD or ACIS can cause, and the settling time of the
-band gap. The ATtiny13 and ATmega2560 configurations take their bits and vectors from the
+The datasheets say only that changing ACD or ACIS "can" cause an interrupt, and they give no
+output while the band gap starts up (40 µs typically): neither is modelled, because neither is
+a behaviour. The ATtiny13 and ATmega2560 configurations take their bits and vectors from the
 avr-libc headers; their behaviour is assumed to match the other chips.
+
+## External memory (ATmega2560)
+
+`ExternalMemoryPeripheral` (`ExternalMemory` on the Mega preset) is the external memory
+interface. With SRE set in XMCRA, loads and stores above the internal SRAM (0x2200 and up) go
+to `Memory`, a 64 KB array a host can fill beforehand, or to the `ReadExternal` and
+`WriteExternal` callbacks of a host that models the device. Each byte costs one cycle more
+than an internal one plus the wait states of its sector (SRL splits the range, SRW sets the
+wait states), and XMM hands the top address pins back to port C.
+
+The interface drives its pins as the timing figures of the datasheet show, at whole-cycle
+resolution. With SRE set it owns AD7:0 (port A), A15:8 (port C, less the pins XMM releases),
+WR, RD and ALE (PG0 to PG2), whatever DDRx says. T1 is the first cycle of the instruction. In
+T2 the address is on A15:8 and AD7:0 with ALE high; from T3 ALE is low and the strobe is low,
+one cycle longer per wait state, with the written data on AD7:0. Afterwards A15:8 keep the
+address, RD and WR are high and AD7:0 are released; with XMBK set the bus keeper holds the
+last byte on them, with or without SRE. A read takes the levels a host drives on AD7:0 at the
+rising edge of RD, and `ReadExternal` or `Memory` for the pins it leaves alone, so a latch and
+a memory can be modelled from the pins alone:
+
+```csharp
+const int PINA = 0x20, PINC = 0x26;
+var mega = new ArduinoMegaSimulation();
+var sram = new byte[0x8000];
+byte latch = 0;
+int Address() => (mega.Data[PINC] & 0x7f) << 8 | latch;
+// ALE falling: a 74x573 latches the low address
+mega.PortG.AddPinInputListener(2, high => { if (!high) latch = mega.Data[PINA]; });
+// WR rising: the memory stores the byte on AD7:0
+mega.PortG.AddPinInputListener(0, high => { if (high) sram[Address()] = mega.Data[PINA]; });
+// RD low: the memory drives AD7:0; RD high: it releases them
+mega.PortG.AddPinInputListener(1, high =>
+{
+    var value = sram[Address()];
+    for (byte pin = 0; pin < 8; pin++)
+    {
+        if (high) mega.PortA.ReleasePin(pin);
+        else mega.PortA.SetPinValue(pin, (value & 1 << pin) != 0);
+    }
+});
+```
+
+Loads and stores to the internal SRAM show the address and an ALE pulse without the strobes,
+as the datasheet says an internal access does. Stack instructions on the internal SRAM, and
+accesses to the registers and the I/O space, show nothing. With nobody listening on ports A,
+C and G only the final levels are set, which is all PINx can see.
 
 ## SPI and TWI with the firmware as the slave
 

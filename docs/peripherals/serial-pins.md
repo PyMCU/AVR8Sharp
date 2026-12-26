@@ -31,19 +31,25 @@ configuration that names none leaves the port alone, as before.
 
 **XCK.** `UsartConfig` also names the clock pin (`XckPort`, `XckPin`: PD4 on the ATmega328P;
 PE2, PD5, PH2 and PJ2 on the ATmega2560). In synchronous mode (UMSEL = 01) the direction of XCK
-selects the role, as on the chip: as an output the USART clocks it at fosc / (2 (UBRR + 1)) and
-shifts TXD and RXD with it; as an input it shifts on the edges it sees. UCPOL selects the edge
-data changes on and the edge it is sampled on. In master SPI mode (UMSEL = 11) XCK is the
-clock, TXD is MOSI and RXD is MISO, with UCPOL, UCPHA and UDORD; with no `OnSpiTransfer`
-handler the byte comes from RXD.
+selects the role, as on the chip. As an output the pin carries the baud rate generator at
+fosc / (2 (UBRR + 1)) for as long as the mode is on, with the transmitter and the receiver
+enabled or not, as the clock generation figure of the datasheet draws it: a frame starts on
+the next leading edge, and the receiver samples RXD on every sampling edge, so a master
+receives without transmitting. As an input the USART acts on an edge two CPU clocks after it
+reaches the pin, the "two CPU clock period delay" of the synchronisation register and the edge
+detector, which is why an external XCK has to stay below a quarter of the CPU clock; the
+receiver takes the level RXD had when the edge was on the pin, a choice where the datasheet
+does not say. UCPOL selects the edge data changes on and the edge it is sampled on. In master
+SPI mode (UMSEL = 11) XCK is the clock, TXD is MOSI and RXD is MISO, with UCPOL, UCPHA and
+UDORD; XCK runs only during a frame there and idles at the level of UCPOL, and with no
+`OnSpiTransfer` handler the byte comes from RXD.
 
 Two chips wired through XCK, in synchronous or in master SPI mode, have to be stepped in slices
 shorter than half a period of XCK (UBRR + 1 cycles): the slave's answer to a clock edge reaches
 the master one slice late, and a dated edge cannot go back in time.
 
-Not modelled: XCK between frames in synchronous master mode (it runs while a frame shifts, so
-a master receives only while it transmits), and the limit of a quarter of the CPU clock on an
-external XCK.
+An external XCK faster than a quarter of the CPU clock is outside what the datasheet allows
+and outside the model.
 
 ### Measuring TX
 
@@ -232,8 +238,14 @@ Each chip sees the other's edges at once, so the slice only shifts the moment a 
 64 cycles is short against a bit at 100 kHz (160 cycles) and at 400 kHz (40 cycles, where the
 clock stretching absorbs it).
 
-Not modelled: the spike filter and the slew-rate limiter of the pins, and two masters whose
-clocks differ synchronising them.
+Masters with different bit rates synchronise SCL as the datasheet describes: a master whose
+SCL is pulled low by another starts its low period at once and counts its high period from
+the moment the line really rises, so the clock on the bus has the shorter high period and the
+longer low period. Two masters whose STARTs fall on the same cycle both go ahead, and
+arbitration decides between them. The datasheet forbids arbitration between a repeated START
+or a STOP and a data bit and does not say what happens; nor does the emulator. The 50 ns spike
+filter and the slew-rate limiter of the pins have nothing to act on here: a level lasts at
+least one CPU clock, which is never shorter than 50 ns.
 
 ## USI on the ATtinies
 

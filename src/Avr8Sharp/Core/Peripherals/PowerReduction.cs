@@ -4,8 +4,9 @@ namespace AVR8Sharp.Core.Peripherals;
 /// The power reduction register. "The Power Reduction Register, PRR, provides a method to stop the clock
 /// to individual peripherals to reduce power consumption. The current state of the peripheral is frozen"
 /// (datasheet, Power Reduction Register). Each bit stops the clock of one peripheral, which then stands
-/// still, raises no flag and wakes nothing, until the bit is cleared. That the registers of a stopped
-/// peripheral cannot be read or written is not modelled.
+/// still, raises no flag and wakes nothing, until the bit is cleared. "... and the I/O registers can not
+/// be read or written": each peripheral looks at <see cref="ClockGate.PowerReduced"/> in its register
+/// hooks and, while it is set, takes no write and lets a read change nothing.
 /// </summary>
 public sealed class PowerReductionPeripheral
 {

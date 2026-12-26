@@ -113,8 +113,14 @@ The power reduction register (PRR; PRR0 and PRR1 on the ATmega2560) stops the cl
 peripherals. `power_timer0_disable()` and its siblings now work, which matters beyond power
 figures: `LowPower.idle()` with the timers switched off relies on PRR to keep Timer0 from waking
 the CPU every millisecond. A set bit freezes the peripheral, as a sleep mode does; clearing it
-lets it carry on, and a reset clears the register. That the registers of a stopped peripheral
-cannot be read or written is not modelled.
+lets it carry on, and a reset clears the register. "The current state of the peripheral is
+frozen and the I/O registers can not be read or written": while the bit is set a write to a
+register of the peripheral changes nothing (a one written to a flag does not clear it), and a
+read returns what the register holds without a side effect (UDR does not advance, the 16-bit
+TEMP latch and the ADCL lock do not move). So set a peripheral up after `power_xxx_enable()`,
+not before. In a register that two peripherals share only the bits of the stopped one are
+frozen: TIMSK and TIFR of the ATtiny85, ACME in ADCSRB, and GTCCR, whose prescaler bits are not
+part of a timer.
 
 Both mechanisms work through `ClockGate`, the clock of one peripheral. A host that writes a
 peripheral of its own uses it to get the same behaviour without code of its own:
