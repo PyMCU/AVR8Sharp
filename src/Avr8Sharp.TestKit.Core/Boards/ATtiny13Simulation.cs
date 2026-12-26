@@ -1,3 +1,4 @@
+using AVR8Sharp.Core.Utils;
 using AVR8Sharp.Core;
 using AVR8Sharp.Core.Peripherals;
 
@@ -109,5 +110,6 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
         _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Attiny13Prr, adc.ClockGate, t0.ClockGate);
         SelfProgramming = new SelfProgrammingPeripheral(Cpu, SelfProgrammingPeripheral.Attiny13Config, Frequency);
         clock.FrequencyChanged += hz => SelfProgramming.FrequencyHz = hz;
+        ReservedBits.Apply(Cpu.Mmio, ReservedBits.ATtiny13A);
     }
 }

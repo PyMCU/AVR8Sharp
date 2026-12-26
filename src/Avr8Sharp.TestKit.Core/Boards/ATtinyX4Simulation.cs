@@ -1,3 +1,4 @@
+using AVR8Sharp.Core.Utils;
 using AVR8Sharp.Core;
 using AVR8Sharp.Core.Peripherals;
 
@@ -153,6 +154,10 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
         };
         SelfProgramming = new SelfProgrammingPeripheral(Cpu, spm, Frequency);
         clock.FrequencyChanged += hz => SelfProgramming.FrequencyHz = hz;
+        ReservedBits.Apply(Cpu.Mmio, ReservedBits.ATtiny84);
+        // EEAR8 (and EEAR7 on the 24) "is reserved and will always read zero" in the parts with less EEPROM
+        Cpu.Mmio.SetImplementedBits(0x3E, (byte)(flash / 16 - 1));
+        Cpu.Mmio.SetImplementedBits(0x3F, (byte)((flash / 16 - 1) >> 8));
     }
 
     /// <summary>ATtiny84 — 8 KB flash, 512 B SRAM, 512 B EEPROM.</summary>

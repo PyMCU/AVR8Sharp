@@ -1,3 +1,4 @@
+using AVR8Sharp.Core.Utils;
 using AVR8Sharp.Core.Peripherals;
 using Avr8Sharp.TestKit.Probes;
 
@@ -134,5 +135,6 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
             spi.FrequencyHz = hz;
             twi.FrequencyHz = hz;
         };
+        ReservedBits.Apply(Cpu.Mmio, ReservedBits.ATmega328P);
     }
 }

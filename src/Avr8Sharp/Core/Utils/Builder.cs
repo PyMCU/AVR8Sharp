@@ -108,6 +108,13 @@ public class AvrBuilder (AvrRunner @base, int flashSize = 0x8000)
 		return this;
 	}
 
+	/// <summary>Masks writes to each register of <paramref name="table"/> to the bits it has, e.g. <see cref="ReservedBits.ATmega328P"/>.</summary>
+	public AvrBuilder WithReservedBits((ushort Address, string Name, byte Bits)[] table)
+	{
+		ReservedBits.Apply (@base.Cpu.Mmio, table);
+		return this;
+	}
+
 	public AvrBuilder UseLutDecoder()
 	{
 		@base.SetDecoder(DecoderType.Lut);

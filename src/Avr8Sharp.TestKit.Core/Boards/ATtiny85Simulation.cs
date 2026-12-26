@@ -1,3 +1,4 @@
+using AVR8Sharp.Core.Utils;
 using AVR8Sharp.Core;
 using AVR8Sharp.Core.Peripherals;
 
@@ -156,5 +157,6 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         // PRR: PRADC, PRUSI, PRTIM0, PRTIM1
         _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Attiny85Prr,
             adc.ClockGate, Usi.ClockGate, t0.ClockGate, Timer1.ClockGate);
+        ReservedBits.Apply(Cpu.Mmio, ReservedBits.ATtiny85);
     }
 }
