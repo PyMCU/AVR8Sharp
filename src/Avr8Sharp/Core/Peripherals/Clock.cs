@@ -114,6 +114,12 @@ public class ClockPeripheral
     public event Action<uint>? FrequencyChanged;
 
     /// <summary>
+    /// Raised when OSCCAL, a reset or <see cref="InternalOscillator"/> may have moved the RC oscillator
+    /// (<see cref="RcOscillatorFactor"/>), whether or not it is the CPU clock: the ATtiny85's PLL runs from it.
+    /// </summary>
+    public event Action? RcOscillatorChanged;
+
+    /// <summary>
     /// Effective CPU clock: <see cref="BaseFrequency"/>, moved by OSCCAL where the chip runs from its
     /// calibrated RC oscillator, divided by the CLKPR prescaler.
     /// </summary>
@@ -279,6 +285,7 @@ public class ClockPeripheral
             if (clockConfig.OscillatorCurve != null && clockConfig.Osccal != 0)
                 cpu.Mmio.Data[clockConfig.Osccal] = _oscillatorCalibration;
             ResetPrescaler(1);
+            RcOscillatorChanged?.Invoke();
         };
     }
 
@@ -304,6 +311,7 @@ public class ClockPeripheral
         if (curve == null || _config.Osccal == 0) return;
         var factor = _internalOscillator && _config.OsccalMovesClock ? RcOscillatorFactor : 1;
         SetFrequency(_baseFreqHz, _prescalerValue, factor);
+        RcOscillatorChanged?.Invoke();
     }
 
     // Between two points of the figure the frequency grows by a constant ratio per step, as the curves do

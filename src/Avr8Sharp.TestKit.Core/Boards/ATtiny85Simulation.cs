@@ -164,6 +164,17 @@ public sealed class ATtiny85Simulation : AvrTestSimulation
         // CKSEL = 0001, the PLL as system clock, keeps PLLE set
         Timer1.PllSystemClock = SelfProgramming.PllSystemClock;
         SelfProgramming.PllSystemClockChanged += pll => Timer1.PllSystemClock = pll;
+        // The PLL runs from the RC oscillator, which OSCCAL moves (6.1.5). On that oscillator the CPU clock is it divided
+        // by CLKPR, so PCK is eight CPU cycles' worth of the undivided clock; with the PLL as system clock the CPU runs
+        // at PCK / 4 (Table 6-4), so the oscillator is half the undivided clock; on another clock source OSCCAL moves
+        // only the PLL
+        void UpdateRcOscillator() => Timer1.RcOscillatorFrequency = clock.InternalOscillator
+            ? (uint)((ulong)clock.Frequency * (ulong)clock.Prescaler / (SelfProgramming.PllSystemClock ? 2UL : 1UL))
+            : (uint)Math.Round(8_000_000 * clock.RcOscillatorFactor);
+        UpdateRcOscillator();
+        clock.FrequencyChanged += _ => UpdateRcOscillator();
+        clock.RcOscillatorChanged += UpdateRcOscillator;
+        SelfProgramming.PllSystemClockChanged += _ => UpdateRcOscillator();
         // PRR: PRADC, PRUSI, PRTIM0, PRTIM1
         _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.Attiny85Prr,
             adc.ClockGate, Usi.ClockGate, t0.ClockGate, Timer1.ClockGate);

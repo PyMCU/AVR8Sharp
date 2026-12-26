@@ -850,6 +850,26 @@ public class AttinyTimer1Peripheral
         }
     }
 
+    private uint _rcOscillatorFrequency = 8_000_000;
+
+    /// <summary>
+    /// The RC oscillator the PLL is locked on, in Hz (8 MHz by default): "adjusting the RC oscillator via OSCCAL register
+    /// will adjust the fast peripheral clock at the same time" (6.1.5). PCK is eight times it, four times with LSM
+    /// (Figure 6-2). shortcut: "the fast peripheral clock frequency saturates at 85 MHz (worst case)" above an 8 MHz
+    /// oscillator is not modelled; the PLL is taken as locked at any OSCCAL.
+    /// </summary>
+    public uint RcOscillatorFrequency
+    {
+        get => _rcOscillatorFrequency;
+        set
+        {
+            if (value == _rcOscillatorFrequency) return;
+            Count(false);
+            _rcOscillatorFrequency = value;
+            if ((Pllcsr & PCKE) != 0) UpdateDivider();
+        }
+    }
+
     public int DebugTCNT
     {
         get
@@ -958,8 +978,9 @@ public class AttinyTimer1Peripheral
             }
             else if ((Pllcsr & PCKE) != 0 && _clockFrequency != 0)
             {
-                // "fast 64 MHz (or 32 MHz in Low Speed Mode) PCK clock is used as Timer/Counter1 clock source"
-                var pck = (Pllcsr & LSM) != 0 ? 32_000_000UL : 64_000_000UL;
+                // "fast 64 MHz (or 32 MHz in Low Speed Mode) PCK clock is used as Timer/Counter1 clock source": eight
+                // times the RC oscillator, or eight times half of it with LSM
+                var pck = (ulong)_rcOscillatorFrequency * ((Pllcsr & LSM) != 0 ? 4UL : 8UL);
                 var gcd = Gcd(pck, _clockFrequency);
                 _cycleUnits = pck / gcd;
                 clockUnits = _clockFrequency / gcd;
