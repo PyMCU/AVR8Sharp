@@ -134,4 +134,85 @@ public class ExternalMemoryFirmwareTests
             Assert.That(mega.Data.Length, Is.EqualTo(0x2200));
         });
     }
+    // avr-gcc 8.5 -Os for the ATmega2560 (the Figure 9-7 layout: a 32 KB SRAM without A15, which XMM0 releases):
+    //   void xram(void) __attribute__((naked, used, section(".init3")));
+    //   void xram(void) { XMCRA = _BV(SRE) | _BV(SRL2) | _BV(SRW11) | _BV(SRW00); XMCRB = _BV(XMBK) | _BV(XMM0); }
+    //   int main(void) {
+    //       uint8_t errors = 0;
+    //       volatile uint8_t *low = (volatile uint8_t *)0x2200;   /* lower sector, one wait state */
+    //       volatile uint8_t *high = (volatile uint8_t *)0x9000;  /* upper sector, two wait states */
+    //       for (uint16_t i = 0; i < 256; i++) { low[i] = (uint8_t)(i * 7 + 3); high[i] = (uint8_t)(i ^ 0x5A); }
+    //       for (uint16_t i = 0; i < 256; i++) {
+    //           if (low[i] != (uint8_t)(i * 7 + 3)) errors++;
+    //           if (high[i] != (uint8_t)(i ^ 0x5A)) errors++;
+    //       }
+    //       GPIOR1 = PINA;
+    //       GPIOR0 = errors == 0 ? 0xA5 : errors;
+    //       for (;;) ;
+    //   }
+    private const string SramOnThePins = """
+        :100000000C9472000C9484000C9484000C94840072
+        :100010000C9484000C9484000C9484000C94840050
+        :100020000C9484000C9484000C9484000C94840040
+        :100030000C9484000C9484000C9484000C94840030
+        :100040000C9484000C9484000C9484000C94840020
+        :100050000C9484000C9484000C9484000C94840010
+        :100060000C9484000C9484000C9484000C94840000
+        :100070000C9484000C9484000C9484000C948400F0
+        :100080000C9484000C9484000C9484000C948400E0
+        :100090000C9484000C9484000C9484000C948400D0
+        :1000A0000C9484000C9484000C9484000C948400C0
+        :1000B0000C9484000C9484000C9484000C948400B0
+        :1000C0000C9484000C9484000C9484000C948400A0
+        :1000D0000C9484000C9484000C9484000C94840090
+        :1000E0000C94840011241FBECFEFD1E2DEBFCDBF40
+        :1000F00000E00CBF89EC8093740081E88093750068
+        :100100000E9486000C94B2000C940000E0E0F2E241
+        :1001100083E02AE58083DF01B2599E2F92279C93CA
+        :10012000895F3196E11593E2F907A1F793E0E0E0EA
+        :10013000F2E280E03AE540812E2F49138F5FDF0124
+        :10014000B2594C91232742138F5F3196995FE11585
+        :1001500023E2F20781F790B19ABD811101C085EACF
+        :080160008EBBFFCFF894FFCF26
+        :00000001FF
+        """;
+
+    private const int PINA = 0x20;
+    private const int PINC = 0x26;
+
+    [Test(Description = "A 32 KB SRAM and its 74x573 latch (Figure 9-2) modelled from the pins alone: the low address latched when ALE falls, the byte stored when WR rises, the byte driven on AD7:0 while RD is low")]
+    public void SramModelledFromThePins()
+    {
+        var mega = new ArduinoMegaSimulation();
+        var xmem = mega.ExternalMemory;
+        var sram = new byte[0x8000];
+        byte latch = 0;
+        var asked = 0;
+        // Nothing reaches the memory of the interface: the pins are the only way in and out
+        xmem.WriteExternal = (_, _) => { };
+        xmem.ReadExternal = _ => { asked++; return 0xee; };
+        int Address() => (mega.Data[PINC] & 0x7f) << 8 | latch;
+        mega.PortG.AddPinInputListener(2, high => { if (!high) latch = mega.Data[PINA]; });
+        mega.PortG.AddPinInputListener(0, high => { if (high) sram[Address()] = mega.Data[PINA]; });
+        mega.PortG.AddPinInputListener(1, high => {
+            var value = sram[Address()];
+            for (byte pin = 0; pin < 8; pin++) {
+                if (high) mega.PortA.ReleasePin(pin);
+                else mega.PortA.SetPinValue(pin, (value & 1 << pin) != 0);
+            }
+        });
+        mega.WithHex(SramOnThePins);
+
+        mega.RunMilliseconds(5);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(mega.Data[GPIOR0], Is.EqualTo(0xA5), "the firmware read back what it wrote");
+            Assert.That(sram[0x2200 + 5], Is.EqualTo(5 * 7 + 3));
+            Assert.That(sram[0x1000 + 5], Is.EqualTo(5 ^ 0x5A), "0x9005 with A15 released: 0x1005 on the bus");
+            Assert.That(mega.Data[GPIOR1], Is.EqualTo(0xA5), "the bus keeper holds the last byte read, 255 ^ 0x5A");
+            Assert.That(asked, Is.Zero);
+            Assert.That(xmem.Memory.All(b => b == 0), Is.True);
+        });
+    }
 }

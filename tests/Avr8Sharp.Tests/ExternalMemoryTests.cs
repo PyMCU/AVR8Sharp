@@ -387,6 +387,310 @@ public class ExternalMemoryTests<TDecoder> : AvrTestBase where TDecoder : struct
 		Cpu.Pc = 1;
 		Assert.Throws<AVR8Sharp.Core.AvrStackUnderflowException> (() => _decoder.Decode (Cpu));
 	}
+
+	// ── The bus on the pins: Figures 9-3 to 9-6 ─────────────────────────────
+
+	const int PINA = 0x20;
+	const int PING = 0x32;
+
+	// Every change on ports A, C and G, with the cycle Cpu.EventCycle gives it: "AD=45" or "AD=Z" for AD7:0 driven
+	// or released, "A=23" for A15:8, "ALE=1", "RD=0", "WR=1"
+	private List<string> Listen ()
+	{
+		var log = new List<string> ();
+		var lastG = (byte)0x03;
+		var lastAdDriven = false;
+		_portA.AddListener ((value, _) => {
+			var driven = _portA.GetPinState (0) is PinState.High or PinState.Low;
+			if (!driven && !lastAdDriven) return;
+			lastAdDriven = driven;
+			log.Add ($"{Cpu.EventCycle}: AD={(driven ? value.ToString ("X2") : "Z")}");
+		});
+		_portC.AddListener ((value, _) => log.Add ($"{Cpu.EventCycle}: A={value:X2}"));
+		_portG.AddListener ((value, _) => {
+			string[] names = ["WR", "RD", "ALE"];
+			for (var bit = 0; bit < 3; bit++) {
+				if (((value ^ lastG) & (1 << bit)) != 0) log.Add ($"{Cpu.EventCycle}: {names[bit]}={(value >> bit) & 1}");
+			}
+			lastG = value;
+		});
+		return log;
+	}
+
+	// Runs the instruction at pc from cycle 0; returns its cycles
+	private ulong RunAt (int pc)
+	{
+		Cpu.Pc = (uint)pc;
+		Cpu.Cycles = 0;
+		_decoder.Decode (Cpu);
+		return Cpu.Cycles;
+	}
+
+	[TestCase (0, TestName = "A read without wait states: the address and ALE in T2, RD low in T3 (Figure 9-3)")]
+	[TestCase (1, TestName = "A read with one wait state: RD low for two cycles (Figure 9-4)")]
+	[TestCase (2, TestName = "A read with two wait states: RD low for three cycles (Figure 9-5)")]
+	[TestCase (3, TestName = "A read with SRWn1:0 = 11: RD low for three cycles, and one more before the next address (Figure 9-6)")]
+	public void ReadCycleOnThePins (int wait)
+	{
+		Load ("lds r16, 0x8345");
+		Cpu.WriteData (XMCRA, (byte)(SRE | wait << 2));
+		_xmem.Memory[0x8345] = 0x5a;
+		var log = Listen ();
+		var cycles = RunAt (0);
+		var rise = 3 + (wait == 3 ? 2 : wait);
+		Assert.Multiple (() => {
+			Assert.That (log, Is.EqualTo (new[] {
+				"1: A=83", "1: AD=45", "1: ALE=1",
+				"2: ALE=0", "2: AD=Z", "2: RD=0",
+				$"{rise}: RD=1",
+			}));
+			Assert.That (cycles, Is.EqualTo ((ulong)(3 + wait)));
+			Assert.That (Cpu.Mmio.Data[16], Is.EqualTo (0x5a));
+		});
+	}
+
+	[TestCase (0, TestName = "A write without wait states: the data from T3, WR low in T3, AD7:0 released after T4 (Figure 9-3)")]
+	[TestCase (1, TestName = "A write with one wait state: WR low for two cycles (Figure 9-4)")]
+	[TestCase (2, TestName = "A write with two wait states: WR low for three cycles (Figure 9-5)")]
+	[TestCase (3, TestName = "A write with SRWn1:0 = 11: WR low for three cycles, the data held through the extra cycle (Figure 9-6)")]
+	public void WriteCycleOnThePins (int wait)
+	{
+		Load ("sts 0x8345, r16");
+		Cpu.WriteData (XMCRA, (byte)(SRE | wait << 2));
+		Cpu.Mmio.Data[16] = 0xc3;
+		var log = Listen ();
+		var cycles = RunAt (0);
+		var rise = 3 + (wait == 3 ? 2 : wait);
+		Assert.Multiple (() => {
+			Assert.That (log, Is.EqualTo (new[] {
+				"1: A=83", "1: AD=45", "1: ALE=1",
+				"2: ALE=0", "2: AD=C3", "2: WR=0",
+				$"{rise}: WR=1",
+				$"{3 + wait + 1}: AD=Z",
+			}));
+			Assert.That (cycles, Is.EqualTo ((ulong)(3 + wait)));
+			Assert.That (_xmem.Memory[0x8345], Is.EqualTo (0xc3));
+		});
+	}
+
+	[Test (Description = "Each sector has its own wait states (Table 9-2, 9-3): SRL = 010 puts the limit at 0x4000, one wait state below and two above")]
+	public void TheSectorChoosesTheStrobeLength ()
+	{
+		Load ("ld r16, X", "st X, r16");
+		Cpu.WriteData (XMCRA, SRE | 2 << 4 | 2 << 2 | 1);
+		_xmem.Memory[0x3fff] = 0xff;
+		var log = Listen ();
+		Cpu.Mmio.DataView.SetUint16 (26, 0x3fff, true);
+		RunAt (0);
+		Assert.That (log, Has.Member ("4: RD=1"), "lower sector, one wait state");
+		log.Clear ();
+		Cpu.Mmio.DataView.SetUint16 (26, 0x4000, true);
+		RunAt (1);
+		Assert.That (log, Is.EqualTo (new[] {
+			"1: A=40", "1: AD=00", "1: ALE=1",
+			"2: ALE=0", "2: AD=FF", "2: WR=0",
+			"5: WR=1", "6: AD=Z",
+		}), "upper sector, two wait states; ST writes the 0xff the load took");
+	}
+
+	[Test (Description = "Pins XMM releases are port pins (Table 9-4): with XMM1 the address goes out on PC5:0 only, PC7:6 keep PORTC")]
+	public void XmmLeavesTheReleasedPinsAlone ()
+	{
+		Load ("sts 0xe345, r16");
+		Cpu.WriteData (DDRC, 0xc0);
+		Cpu.WriteData (PORTC, 0x40);
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.WriteData (XMCRB, XMM1);
+		var log = Listen ();
+		RunAt (0);
+		Assert.Multiple (() => {
+			Assert.That (log[0], Is.EqualTo ("1: A=63"), "A13:8 = 0x23, PC7:6 = 01 from PORTC");
+			Assert.That (Cpu.ReadData (PINC), Is.EqualTo (0x63));
+			Assert.That (_xmem.Memory[0x6345], Is.EqualTo (Cpu.Mmio.Data[16]));
+		});
+	}
+
+	[Test (Description = "\"also an internal access will cause activity on address, data and ALE ports, but the RD and WR strobes will not toggle during internal access\"")]
+	public void AnInternalAccessShowsTheAddressWithoutStrobes ()
+	{
+		Load ("lds r16, 0x0345", "sts 0x1234, r16");
+		Cpu.WriteData (XMCRA, SRE);
+		var log = Listen ();
+		RunAt (0);
+		Assert.That (log, Is.EqualTo (new[] { "1: A=03", "1: AD=45", "1: ALE=1", "2: ALE=0", "2: AD=Z" }));
+		log.Clear ();
+		RunAt (2);
+		Assert.That (log, Is.EqualTo (new[] { "1: A=12", "1: AD=34", "1: ALE=1", "2: ALE=0", "2: AD=Z" }));
+	}
+
+	[Test (Description = "Back-to-back accesses: the high address stays (\"Prev. addr.\") and a second load starts its own ALE pulse in its T1, the T4 of the first")]
+	public void BackToBackAccesses ()
+	{
+		Load ("lds r16, 0x8345", "lds r17, 0x8346");
+		Cpu.WriteData (XMCRA, SRE);
+		var log = Listen ();
+		RunAt (0);
+		_decoder.Decode (Cpu);
+		Assert.That (log, Is.EqualTo (new[] {
+			"1: A=83", "1: AD=45", "1: ALE=1", "2: ALE=0", "2: AD=Z", "2: RD=0", "3: RD=1",
+			"4: AD=46", "4: ALE=1", "5: ALE=0", "5: AD=Z", "5: RD=0", "6: RD=1",
+		}));
+	}
+
+	[Test (Description = "The bytes a call pushes to a stack in external memory each have their own bus cycle, one after the other")]
+	public void ACallPushesByteAfterByte ()
+	{
+		Load ("rcall sub", "sub: ret");
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.Mmio.Data[93] = 0x00;
+		Cpu.Mmio.Data[94] = 0x80;
+		var log = Listen ();
+		RunAt (0);
+		var strobes = log.Where (entry => entry.EndsWith ("WR=0")).ToList ();
+		Assert.That (strobes, Is.EqualTo (Cpu.Pc22Bits
+			? new[] { "2: WR=0", "5: WR=0", "8: WR=0" }
+			: new[] { "2: WR=0", "5: WR=0" }));
+	}
+
+	[TestCase (false, TestName = "PINA, PINC and PING read the bus after an access, with nobody listening")]
+	[TestCase (true, TestName = "PINA, PINC and PING read the bus after an access, with a listener")]
+	public void PinRegistersReadTheBus (bool listening)
+	{
+		Load ("sts 0x9876, r16", "lds r17, 0xa001");
+		Cpu.WriteData (PORTA, 0x0f);
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.Mmio.Data[16] = 0xc3;
+		_xmem.Memory[0xa001] = 0x5a;
+		if (listening) Listen ();
+		RunAt (0);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (PINC), Is.EqualTo (0x98), "\"Address\" stays on A15:8");
+			Assert.That (Cpu.ReadData (PING) & 7, Is.EqualTo (0x03), "ALE low, RD and WR high");
+			Assert.That (Cpu.ReadData (PINA), Is.EqualTo (0x0f), "AD7:0 released, PORTA's pull-ups (PUOV)");
+		});
+		_decoder.Decode (Cpu);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[17], Is.EqualTo (0x5a));
+			Assert.That (Cpu.ReadData (PINC), Is.EqualTo (0xa0));
+			Assert.That (Cpu.ReadData (PINA), Is.EqualTo (0x0f));
+		});
+	}
+
+	[TestCase (false, TestName = "The bus keeper holds the last byte on AD7:0, with nobody listening")]
+	[TestCase (true, TestName = "The bus keeper holds the last byte on AD7:0, with a listener")]
+	public void TheBusKeeperHoldsTheLastByte (bool listening)
+	{
+		Load ("sts 0x9876, r16", "lds r17, 0xa001", "lds r18, 0x0300");
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.WriteData (XMCRB, XMBK);
+		Cpu.Mmio.Data[16] = 0xc3;
+		_xmem.Memory[0xa001] = 0x5a;
+		if (listening) Listen ();
+		RunAt (0);
+		Assert.That (Cpu.ReadData (PINA), Is.EqualTo (0xc3), "\"AD7:0 will keep the last driven value on the lines\": the written byte");
+		_decoder.Decode (Cpu);
+		Assert.That (Cpu.ReadData (PINA), Is.EqualTo (0x5a), "the byte the memory drove");
+		_decoder.Decode (Cpu);
+		Assert.That (Cpu.ReadData (PINA), Is.EqualTo (0x00), "the low address of the internal access");
+		Cpu.WriteData (XMCRB, 0);
+		Assert.That (Cpu.ReadData (PINA), Is.EqualTo (0x00), "without the keeper the lines float: PORTA = 0, no pull-up");
+	}
+
+	[Test (Description = "\"XMBK is not qualified with SRE, so even if the XMEM interface is disabled, the bus keepers are still activated as long as XMBK is one\"")]
+	public void TheBusKeeperWorksWithoutTheInterface ()
+	{
+		Cpu.WriteData (XMCRB, XMBK);
+		Cpu.WriteData (DDRA, 0xff);
+		Cpu.WriteData (PORTA, 0x96);
+		Cpu.WriteData (DDRA, 0x00);
+		Cpu.WriteData (PORTA, 0x00);
+		Assert.That (Cpu.ReadData (PINA), Is.EqualTo (0x96));
+		_portA.SetPinValue (0, false);
+		_portA.ReleasePin (0);
+		Assert.That (Cpu.ReadData (PINA), Is.EqualTo (0x96 & ~1), "the keeper holds what the outside world left");
+		Cpu.WriteData (XMCRB, 0);
+		Assert.That (Cpu.ReadData (PINA), Is.Zero);
+	}
+
+	[Test (Description = "A device on the pins answers a read: AD7:0 driven from a listener of RD low are what the load takes at RD high; ReadExternal is not asked")]
+	public void ADeviceOnThePinsAnswersARead ()
+	{
+		Load ("lds r16, 0x8345");
+		Cpu.WriteData (XMCRA, SRE | 1 << 2);
+		_xmem.Memory[0x8345] = 0x11;
+		var asked = 0;
+		_xmem.ReadExternal = _ => { asked++; return 0x11; };
+		byte latched = 0;
+		ulong? strobe = null;
+		_portG.AddPinInputListener (2, high => { if (!high) latched = Cpu.Mmio.Data[PINA]; });
+		_portG.AddPinInputListener (1, high => {
+			if (!high) {
+				strobe = Cpu.EventCycle;
+				var answer = latched == 0x45 ? 0xa7 : 0;
+				for (byte pin = 0; pin < 8; pin++) _portA.SetPinValue (pin, (answer & 1 << pin) != 0);
+			} else {
+				for (byte pin = 0; pin < 8; pin++) _portA.ReleasePin (pin);
+			}
+		});
+		RunAt (0);
+		Assert.Multiple (() => {
+			Assert.That (latched, Is.EqualTo (0x45), "the low address on AD7:0 when ALE falls");
+			Assert.That (strobe, Is.EqualTo (2));
+			Assert.That (Cpu.Mmio.Data[16], Is.EqualTo (0xa7));
+			Assert.That (asked, Is.Zero);
+			Assert.That (_portA.GetPinState (0), Is.EqualTo (PinState.Input));
+		});
+	}
+
+	[Test (Description = "Pins the host drives give their level, the others the device behind ReadExternal")]
+	public void HostDrivenPinsAndTheCallbackShareAByte ()
+	{
+		Load ("lds r16, 0x8345");
+		Cpu.WriteData (XMCRA, SRE);
+		_xmem.ReadExternal = _ => 0x3c;
+		for (byte pin = 0; pin < 4; pin++) _portA.SetPinValue (pin, pin == 0);
+		RunAt (0);
+		Assert.That (Cpu.Mmio.Data[16], Is.EqualTo (0x31));
+	}
+
+	[Test (Description = "A device on the pins stores a write: the address latched on ALE, the data on AD7:0 when WR rises")]
+	public void ADeviceOnThePinsStoresAWrite ()
+	{
+		Load ("sts 0x8345, r16");
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.Mmio.Data[16] = 0x77;
+		byte latched = 0;
+		var stored = new List<(int, byte)> ();
+		_portG.AddPinInputListener (2, high => { if (!high) latched = Cpu.Mmio.Data[PINA]; });
+		_portG.AddPinInputListener (0, high => { if (high) stored.Add ((Cpu.Mmio.Data[PINC] << 8 | latched, Cpu.Mmio.Data[PINA])); });
+		RunAt (0);
+		Assert.That (stored, Is.EqualTo (new[] { (0x8345, (byte)0x77) }));
+	}
+
+	[Test (Description = "While SRE holds them, writes to PORTx and DDRx do not reach the pins; with SRE cleared \"the normal pin and data direction settings are used\"")]
+	public void PortWritesWaitUntilSreIsCleared ()
+	{
+		Load ("sts 0x9876, r16");
+		Cpu.WriteData (XMCRA, SRE);
+		RunAt (0);
+		Cpu.WriteData (DDRC, 0xff);
+		Cpu.WriteData (PORTC, 0x55);
+		Cpu.WriteData (DDRA, 0xff);
+		Cpu.WriteData (PORTA, 0x00);
+		Cpu.WriteData (0x34, 0x00); // PORTG
+		Cpu.WriteData (0x33, 0x07); // DDRG
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (PINC), Is.EqualTo (0x98));
+			Assert.That (_portA.GetPinState (0), Is.EqualTo (PinState.Input));
+			Assert.That (Cpu.ReadData (PING) & 7, Is.EqualTo (0x03));
+		});
+		Cpu.WriteData (XMCRA, 0);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (PINC), Is.EqualTo (0x55));
+			Assert.That (_portA.GetPinState (0), Is.EqualTo (PinState.Low));
+			Assert.That (Cpu.ReadData (PING) & 7, Is.Zero);
+		});
+	}
 }
 
 /// <summary>An address above the data array, on a CPU without the external memory interface.</summary>

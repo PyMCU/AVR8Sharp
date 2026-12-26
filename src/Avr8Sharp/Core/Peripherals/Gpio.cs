@@ -603,16 +603,45 @@ public class GpioPort
 		UpdatePinRegister (ddr, NextCycle);
 	}
 
-	internal void SetAlternateValue (byte pin, bool high)
+	internal void SetAlternateValue (byte pin, bool high) => SetAlternateValues ((byte)(1 << pin), high ? (byte)0xff : (byte)0);
+
+	// The levels of several pins in one change, as a bus puts a byte on them
+	internal void SetAlternateValues (byte pins, byte levels)
 	{
-		var bitMask = 1 << pin;
-		var value = (byte)(high ? _altValue | bitMask : _altValue & ~bitMask);
+		var value = (byte)((_altValue & ~pins) | (levels & pins));
 		if (value == _altValue) return;
 		_altValue = value;
-		if ((_altValueMask & bitMask) == 0) return;
+		if ((_altValueMask & pins) == 0) return;
 		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
 		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
 		UpdatePinRegister (ddr, NextCycle);
+	}
+
+	// Pins driven by a device outside the chip that a peripheral models, as SetPinValue and ReleasePin do for one pin
+	internal byte DrivenPins => (byte)_driven;
+
+	internal void DriveInputs (byte pins, byte levels)
+	{
+		_pinValue = (_pinValue & ~pins) | (levels & pins);
+		_driven |= pins;
+		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
+	}
+
+	internal void ReleaseInputs (byte pins)
+	{
+		_driven &= ~pins;
+		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
+	}
+
+	private byte _keeper;
+
+	/// <summary>Input pins with a bus keeper (XMBK on AD7:0): undriven and without pull-up, they keep their last level.</summary>
+	internal byte Keeper {
+		get => _keeper;
+		set {
+			_keeper = value;
+			UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
+		}
 	}
 
 	internal bool ReadPin (byte pin) => (_cpu.Mmio.Data[_portConfig.PIN] & (1 << pin)) != 0;
@@ -859,7 +888,7 @@ public class GpioPort
 	{
 		ddr = EffectiveDdr (ddr);
 		var pullUps = (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) != 0 ? 0 : _cpu.Mmio.Data[_portConfig.PORT];
-		var pulled = pullUps & ~_driven;
+		var pulled = (pullUps | (_lastPin & _keeper)) & ~_driven;
 		// An open-drain output that is not pulling low reads the line: the outside drive, or high from the bus pull-up
 		var released = OpenCollector & ddr & _lastValue;
 		var outside = (_pinValue & _driven) | ~_driven;
