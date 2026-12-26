@@ -219,8 +219,10 @@ START (tSU;STA) and the hold time after a START or a repeated START (tHD;STA) ar
 period, and the bus free time between a STOP and the next START (tBUF) is two, counted from
 the last STOP on the bus, the master's own or another master's. The two megas differ in the
 low and high periods of SCL. On the ATmega328P they are a half period each, as the frequency
-formula has them (its Table 29-14 has no note on them; at 400 kHz the low period, 1.25 µs, is
-under the table's 1.3 µs). On the ATmega2560 the low period is two CPU cycles shorter than half
+formula has them: no edition of its datasheet that we found (Atmel 7810D, Atmel 42735B, Microchip
+DS40002061B) has the ATmega2560's notes on the low period, and the formula and the table's 1.3 µs
+minimum for the low period disagree only between 384.6 and 400 kHz, at 16 MHz at TWBR 12 alone
+(1.25 µs), which is left so. On the ATmega2560 the low period is two CPU cycles shorter than half
 the period and the high period two cycles longer, which is what notes 6 and 7 of its Table 31-7
 give ("fCK must be greater than 6MHz for the low time requirement to be strictly met at fSCL =
 100kHz", "not be strictly met for fSCL > 308kHz when fCK = 8MHz"); at TWBR 0, a period of 16

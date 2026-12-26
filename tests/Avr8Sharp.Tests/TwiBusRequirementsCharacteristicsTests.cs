@@ -72,6 +72,22 @@ public class TwiBusRequirementsCharacteristics
         return (low, hold);
     }
 
+    // Every edition of the ATmega328P's datasheet found (Atmel 7810D-AVR-01/15 automotive ATmega328P, Atmel 42735B ATmega328/P
+    // 11/2016, Microchip DS40002061B) has the row's notes 1 to 5 only, without the ATmega2560's notes 6 and 7 on the low
+    // period: the low period is half the period, as the bit rate formula gives it, and the row's 1.3 us minimum is not met
+    // between 384.6 and 400 kHz, at 16 MHz at TWBR 12 alone (1.25 us). A choice, written down in the docs.
+    [Test(Description = "ATmega328P Table 29-14, tLOW, fSCL > 100 kHz: 1.3 us min; at 400 kHz (TWBR 12) the low half is 20 cycles, 1.25 us, the one setting at 16 MHz where the formula and the row disagree; at TWBR 13 it is 21 cycles, 1.3125 us")]
+    public void Mega328_SclLowPeriodAt400kHz()
+    {
+        Run(false, 12);
+        var (low, _) = Measure(12);
+        Assert.That(low, Has.Count.GreaterThan(10));
+        Assert.That(low.Min(), Is.EqualTo(20UL), "half the period");
+        Run(false, 13);
+        (low, _) = Measure(13);
+        Assert.That(low.Min() * NsPerCycle, Is.GreaterThanOrEqualTo(1300.0));
+    }
+
     [TestCase(false, 152, 3450.0, Description = "ATmega328P Table 29-14, tHD;DAT \"Data hold time\", fSCL <= 100 kHz: 3.45 us max (55.2 cycles); fSCL = 50 kHz (TWBR 152): the emulator moves SDA 80 cycles (5 us) after SCL falls")]
     [TestCase(false, 32, 900.0, Description = "ATmega328P Table 29-14, tHD;DAT, fSCL > 100 kHz: 0.9 us max (14.4 cycles); fSCL = 200 kHz (TWBR 32): the emulator moves SDA 20 cycles (1.25 us) after SCL falls")]
     [TestCase(true, 152, 3450.0, Description = "ATmega2560 Table 31-7, tHD;DAT, fSCL <= 100 kHz: 3.45 us max; fSCL = 50 kHz (TWBR 152): 80 cycles")]
