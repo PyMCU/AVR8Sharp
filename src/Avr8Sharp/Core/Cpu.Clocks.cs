@@ -87,8 +87,12 @@ public sealed class ClockGate
 		} else {
 			_stoppedCycles += at - _stopStart;
 			_cpu.ResumeClockEvents (this, at);
+			Resumed?.Invoke ();
 		}
 	}
+
+	// The clock runs again: for a peripheral whose phase is kept by a clock this one does not stop
+	internal Action? Resumed;
 
 	// A CPU reset dropped every clock event; the clock itself keeps its count
 	internal void Reset ()

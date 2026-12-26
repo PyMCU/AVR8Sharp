@@ -439,8 +439,15 @@ public class TimerPeripheral
     // _lastCycle, _prescalerEpoch and _divider are in timer time, see Now: CPU cycles unless Timer2 runs from TOSC1
     private ulong _lastCycle = 0;
 
-    // The prescaler runs free from this cycle (CPU reset or prescaler reset), whatever the clock select
+    // The prescaler runs free from this cycle (CPU reset or prescaler reset), whatever the clock select. On the
+    // synchronous clock it is a cycle of _prescalerClock: the prescaler is not part of the timer's module, and a PRTIMn
+    // that stops the counter leaves it running ("Timer/Counter0 and Timer/Counter1 share the same prescaler module",
+    // "The prescaler is free running"), so a timer stopped by its power reduction bit counts again in its phase
     private ulong _prescalerEpoch;
+    private readonly ClockGate _prescalerClock;
+    private ulong _prescalerOffsetSeen;
+    // Prescaler time less timer time: the cycles PRTIMn has kept the counter stopped
+    private ulong PrescalerOffset => _async ? 0 : _prescalerClock.Cycles - _clock.Cycles;
     // TSM keeps the prescaler reset asserted: the timer is halted
     private bool _prescalerHeld;
 
@@ -629,6 +636,8 @@ public class TimerPeripheral
         _cpu = cpu;
         _config = config;
         _clock = cpu.CreateClockGate(SynchronousKind);
+        _prescalerClock = cpu.CreateClockGate(SynchronousKind);
+        _clock.Resumed = PowerReductionReleased;
 
         _max = config.Bits == 16 ? 0xffff : 0xff;
         _hasOcrC = config.OCRC != 0;
@@ -830,7 +839,7 @@ public class TimerPeripheral
             });
         }
 
-        _prescalerEpoch = _clock.Cycles;
+        _prescalerEpoch = _prescalerClock.Cycles;
         cpu.OnPeripheralReset += ResetFromCpu;
         TryAttachIcp();
         TryAttachTn();
@@ -944,7 +953,8 @@ public class TimerPeripheral
         _timeBase = _async ? _clock.Cycles : 0;
         _timeScale = _async ? _crystalFrequency : 1UL;
         _prescalerTick = _async ? _clockFrequency : 1UL;
-        _prescalerEpoch = Now;
+        _prescalerEpoch = Now + PrescalerOffset;
+        _prescalerOffsetSeen = PrescalerOffset;
         _divider = 0;
         _lastCycle = 0;
         _updateDivider = true;
@@ -1003,7 +1013,7 @@ public class TimerPeripheral
     // for clk/N goes over N clocks after the landing, so that "The number of system clock cycles from when the timer is
     // enabled to the first count occurs can be from 1 to N+1 system clock cycles". The landing is EventCycle: the cycle
     // after an instruction's write, the cycle itself for a host's
-    private void ResetPrescaler(bool hold) => ResetPrescaler(hold, Now + (_cpu.EventCycle - _cpu.Cycles) * _timeScale);
+    private void ResetPrescaler(bool hold) => ResetPrescaler(hold, Now + PrescalerOffset + (_cpu.EventCycle - _cpu.Cycles) * _timeScale);
 
     private void ResetPrescaler(bool hold, ulong epoch)
     {
@@ -1021,7 +1031,7 @@ public class TimerPeripheral
         _prescalerEpoch = epoch;
         _prescalerHeld = hold;
         _updateDivider = true;
-        if (epoch > Now)
+        if (epoch > Now + PrescalerOffset)
         {
             // An instruction's write: the clock of the landing is the write's, not a count of the old prescaler phase.
             // The new phase applies now, from the landing
@@ -1049,7 +1059,8 @@ public class TimerPeripheral
         _timeScale = 1;
         _prescalerTick = 1;
         _clock.Kind = SynchronousKind;
-        _prescalerEpoch = _clock.Cycles;
+        _prescalerEpoch = _prescalerClock.Cycles;
+        _prescalerOffsetSeen = PrescalerOffset;
         _comparatorCapture = false;
         // Cpu.Reset() dropped the events that served them
         _tnLine.Clear();
@@ -1474,7 +1485,8 @@ public class TimerPeripheral
         // falls on a cycle that has passed and is served in the same pass, on that cycle. So what a clock moves is dated
         // by the clock and not by the instruction that ran before it
         var countTo = reschedule ? TimeOfCycle(_cpu.EventCycle) : Now;
-        var delta = countTo > _lastCycle ? countTo - _lastCycle : 0;
+        // Wrapping: the last tick of a prescaler phase may lie before the timer's time 0
+        var delta = (long)(countTo - _lastCycle) > 0 ? countTo - _lastCycle : 0;
 
         if (_divider != 0 && delta >= _divider || external)
         {
@@ -1555,7 +1567,9 @@ public class TimerPeripheral
             // The first count comes on the next tick of the free-running prescaler
             var now = countTo;
             // A prescaler reset that lands after now (an instruction's write) starts its phase there
-            _lastCycle = newDivider == 0 ? 0 : now >= _prescalerEpoch ? now - (now - _prescalerEpoch) % newDivider : _prescalerEpoch;
+            var offset = PrescalerOffset;
+            var prescalerNow = now + offset;
+            _lastCycle = newDivider == 0 ? 0 : prescalerNow >= _prescalerEpoch ? now - (prescalerNow - _prescalerEpoch) % newDivider : _prescalerEpoch - offset;
             _updateDivider = false;
             _divider = newDivider;
             TryAttachTn();
@@ -1808,6 +1822,21 @@ public class TimerPeripheral
     }
 
     // The timer that can run from a crystal keeps the I/O clock in power-save and extended standby
+    // PRTIMn cleared: the counter goes on from the count it stopped at, on the ticks of the prescaler that ran meanwhile
+    private void PowerReductionReleased()
+    {
+        var offset = PrescalerOffset;
+        if (offset == _prescalerOffsetSeen) return;
+        _prescalerOffsetSeen = offset;
+        if (_divider <= 1 || _prescalerHeld || _updateDivider || CS is 0 or 1 or 6 or 7) return;
+        Count(false);
+        // The clock runs from the next cycle; the last tick of the prescaler up to now is gone by for the stopped counter
+        var now = Now;
+        var prescalerNow = now + offset;
+        _lastCycle = prescalerNow >= _prescalerEpoch ? now - (prescalerNow - _prescalerEpoch) % _divider : _prescalerEpoch - offset - _divider;
+        Schedule(true);
+    }
+
     private ClockKind SynchronousKind => _config.Assr != 0 ? ClockKind.Timer2Synchronous : ClockKind.Io;
 
     private void RaiseFlag(InterruptConfig flag, TimerEvent name)
