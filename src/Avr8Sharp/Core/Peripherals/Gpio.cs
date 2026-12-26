@@ -783,8 +783,18 @@ public class GpioPort
 		get {
 			var pc = _cpu.Pc;
 			var flash = _cpu.ProgramMemory;
-			return _cpu.Cycles + (pc < flash.Length && (flash[pc] & 0xf800) == 0xb800 ? 2UL : 3UL);
+			return _cpu.Cycles + (pc < flash.Length ? WriteDelay (flash[pc]) : 1UL);
 		}
+	}
+
+	// The cycles from the start of an instruction until PINx shows what it wrote: 2 for OUT, 3 for the instructions
+	// that write in their second cycle (SBI and CBI, ST and STD, STS). Any other instruction writes no register:
+	// the write came from the host, between two instructions, and reads from the next cycle like a level from outside.
+	private static ulong WriteDelay (ushort opcode)
+	{
+		if ((opcode & 0xf800) == 0xb800) return 2;
+		if ((opcode & 0xfd00) == 0x9800 || (opcode & 0xfe00) == 0x9200 || (opcode & 0xd200) == 0x8200) return 3;
+		return 1;
 	}
 
 	private byte ReadPinRegister (ushort address)
@@ -803,10 +813,15 @@ public class GpioPort
 		var words = _cpu._flashWords;
 		var pc = _cpu.Pc;
 		var next = pc;
-		if (from == Written) next++;
+		if (from == Written) {
+			// Written by the instruction at pc, so the next one is the reader; a write by the host comes
+			// before the instruction at pc, which is then the reader itself
+			if (pc < words && WriteDelay (flash[pc]) != 1) next++;
+		}
 		// Dated in the past: every read sees it already
 		else if (from != _cpu.Cycles + 1) return;
-		if (next >= words) return;
+		// The program counter wraps at the end of flash
+		if (next >= words) next = 0;
 		var opcode = flash[next];
 		// STS is the only two-word instruction that writes, and its second word is the address: of a register that
 		// moves a pin, below 0x100. Looked at only then, since this runs on every edge a firmware makes.

@@ -28,6 +28,12 @@ public partial class Cpu
 	[MethodImpl(MethodImplOptions.NoInlining)]
 	internal void PushBeyondData (int sp, uint value, int bytes)
 	{
+		// The same exception the data array gave, with what happened in it
+		if (_externalMemory is not { Enabled: true }) {
+			throw new IndexOutOfRangeException (
+				$"The stack pointer 0x{sp:X4} is beyond the end of RAM (0x{_ram.Length - 1:X4}) and no external " +
+				$"memory is enabled (PC=0x{Pc:X4} word). The program set the stack pointer wrongly.");
+		}
 		for (var i = 0; i < bytes; i++, value >>= 8) {
 			var address = sp - i;
 			if (address < _ram.Length) _ram[address] = (byte)value;

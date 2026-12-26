@@ -382,7 +382,8 @@ public class ExternalMemoryTests<TDecoder> : AvrTestBase where TDecoder : struct
 		Cpu.Mmio.Data[93] = 0x00;
 		Cpu.Mmio.Data[94] = 0x80;
 
-		Assert.Throws<IndexOutOfRangeException> (() => _decoder.Decode (Cpu));
+		var push = Assert.Throws<IndexOutOfRangeException> (() => _decoder.Decode (Cpu));
+		Assert.That (push!.Message, Does.Contain ("stack pointer 0x8000 is beyond the end of RAM"));
 		Cpu.Pc = 1;
 		Assert.Throws<AVR8Sharp.Core.AvrStackUnderflowException> (() => _decoder.Decode (Cpu));
 	}

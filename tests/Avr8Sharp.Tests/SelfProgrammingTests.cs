@@ -297,6 +297,34 @@ public class SelfProgramming
 		Assert.That (_cpu.OscillatorStartUpCycles, Is.EqualTo (cycles));
 	}
 
+	[Test (Description = "While the RWW section is busy an LPM of it reads 0xFF whatever the unused bits of Z are: the address wraps before the section is looked at")]
+	public void Rww_Busy_Lpm_With_A_Wrapped_Address ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_cpu.SetProgramByte (0x20, 0x5a);
+		Load (0x7e00, @"
+			ldi r30, 0x00
+			ldi r31, 0x01
+			ldi r16, 0x03
+			out 0x37, r16
+			spm               ; erases the page at 0x0100: the RWW section is busy and the CPU runs on
+			ldi r30, 0x20
+			ldi r31, 0x80     ; Z = 0x8020: byte 0x20, with Z15 set
+			lpm r20, Z
+			ldi r31, 0x00
+			lpm r21, Z
+			break
+		");
+		_cpu.Pc = 0x3f00;
+
+		RunToBreak (new NativeLutDecoder (), 20);
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu.Mmio.Data[21], Is.EqualTo (0xff), "Z = 0x0020");
+			Assert.That (_cpu.Mmio.Data[20], Is.EqualTo (0xff), "Z = 0x8020 is the same byte");
+		});
+	}
+
 	[Test (Description = "The megas' lock bits start unprogrammed, as on a chip programmed without its boot loader: nothing is restricted until the host programs them")]
 	public void Lock_Bits_Start_Unprogrammed ()
 	{

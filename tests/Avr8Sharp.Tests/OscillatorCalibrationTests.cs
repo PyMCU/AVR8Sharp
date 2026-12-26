@@ -65,18 +65,24 @@ public class OscillatorCalibrationTests
 		Assert.That (clock.Frequency, Is.EqualTo (8_000_000 * 7.5 / 8.6).Within (0.001).Percent);
 	}
 
-	[Test (Description = "A reset brings OSCCAL, and the frequency, back")]
+	[Test (Description = "A reset brings OSCCAL, and the frequency, back, and says so: the time that has passed does not jump")]
 	public void ResetRestoresTheCalibration ()
 	{
 		var (cpu, clock) = Build (ClockPeripheral.Attiny85ClockConfig);
-		cpu.WriteData (OSCCAL, 200);
-		Assert.That (clock.Frequency, Is.GreaterThan (9_000_000));
+		cpu.WriteData (OSCCAL, 255);
+		Assert.That (clock.Frequency, Is.GreaterThan (16_000_000));
+		cpu.Cycles = 800_000;
+		var before = clock.TimeMillis;
+		var changes = new List<uint> ();
+		clock.FrequencyChanged += changes.Add;
 
 		cpu.Reset ();
 
 		Assert.Multiple (() => {
 			Assert.That (cpu.Mmio.Data[OSCCAL], Is.EqualTo (0x80));
 			Assert.That (clock.Frequency, Is.EqualTo (8_000_000));
+			Assert.That (changes, Is.EqualTo (new uint[] { 8_000_000 }), "those who follow the clock hear of it");
+			Assert.That (clock.TimeMillis, Is.EqualTo (before));
 		});
 	}
 

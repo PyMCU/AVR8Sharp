@@ -282,8 +282,20 @@ public class SelfProgrammingPeripheral
     private byte _lockBits = 0xff;
     /// <summary>The signature row as LPM reads it after SIGRD, indexed by Z; addresses past its end read 0xFF.</summary>
     public byte[] SignatureRow { get; set; }
-    /// <summary>CPU frequency in Hz, used to convert <see cref="ProgrammingTimeSeconds"/> into cycles.</summary>
-    public uint FrequencyHz { get; set; }
+    /// <summary>
+    /// CPU frequency in Hz, used to convert <see cref="ProgrammingTimeSeconds"/>, and the milliseconds in the
+    /// start-up time of a PLL clock, into cycles.
+    /// </summary>
+    public uint FrequencyHz
+    {
+        get { return _frequencyHz; }
+        set
+        {
+            _frequencyHz = value;
+            if (_config.StartUpCycles != null) _cpu.OscillatorStartUpCycles = _config.StartUpCycles(_lowFuse, value);
+        }
+    }
+    private uint _frequencyHz;
 
     /// <summary>The high fuse. On the megas BOOTRST is bit 0 and BOOTSZ1:0 bits 2:1; a new BOOTRST applies from the next reset.</summary>
     public byte HighFuse
@@ -322,7 +334,7 @@ public class SelfProgrammingPeripheral
         _cpu = cpu;
         _config = config;
         _boot = config.BootSizeWords != null;
-        FrequencyHz = frequencyHz == 0 ? 16_000_000 : frequencyHz;
+        _frequencyHz = frequencyHz == 0 ? 16_000_000 : frequencyHz;
         _lowFuse = config.LowFuse;
         _highFuse = config.HighFuse;
         _extendedFuse = config.ExtendedFuse;
@@ -516,8 +528,10 @@ public class SelfProgrammingPeripheral
             // Z = 0x0000 low fuse, 0x0001 lock bits, 0x0002 extended fuse, 0x0003 high fuse
             return (z & 3) switch { 0 => LowFuse, 1 => LockBits, 2 => ExtendedFuse, _ => _highFuse };
         }
+        // The bits of the pointer beyond the flash are ignored: the sections are those of the byte that is read
+        address %= _cpu._flashWords * 2;
         // "the RWW section cannot be accessed" while RWWSB is set: the datasheet leaves the result undefined
-        if ((_cpu.Mmio.Data[_config.Spmcsr] & RWWSB) != 0 && address < _cpu._flashWords * 2 && address >> 1 < NrwwStart)
+        if ((_cpu.Mmio.Data[_config.Spmcsr] & RWWSB) != 0 && address >> 1 < NrwwStart)
             return 0xff;
         if (LpmLocked)
         {
@@ -525,7 +539,7 @@ public class SelfProgrammingPeripheral
             // section"; BLB02: "LPM executing from the Boot Loader section is not allowed to read from the
             // Application section". No datasheet says what such a read returns; 0xFF is what the one report
             // found gives, and what a section that cannot be read gives above.
-            var bootByte = (address >> 1) % _cpu._flashWords >= BootStart;
+            var bootByte = address >> 1 >= BootStart;
             var bootCode = _cpu.Pc >= BootStart;
             if (bootByte && !bootCode && (_lockBits & 0x20) == 0 || !bootByte && bootCode && (_lockBits & 0x08) == 0)
                 return 0xff;

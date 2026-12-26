@@ -213,13 +213,11 @@ public class ClockPeripheral
         cpu.OnPeripheralReset += () =>
         {
             _clockEnabledCycles = 0;
-            // "During reset, this byte is automatically written into the OSCCAL Register"
+            // "During reset, this byte is automatically written into the OSCCAL Register": the oscillator is
+            // back on its frequency, which SetFrequency has to hear of with the prescaler
             if (clockConfig.OscillatorCurve != null && clockConfig.Osccal != 0)
-            {
                 cpu.Mmio.Data[clockConfig.Osccal] = _oscillatorCalibration;
-                _oscillatorFactor = 1;
-            }
-            ResetPrescaler();
+            ResetPrescaler(1);
         };
     }
 
@@ -247,10 +245,12 @@ public class ClockPeripheral
     }
 
     // CLKPS resets to 0000, or to 0011 with CKDIV8 programmed
-    void ResetPrescaler()
+    void ResetPrescaler() => ResetPrescaler(_oscillatorFactor);
+
+    void ResetPrescaler(double oscillatorFactor)
     {
         _cpu.Mmio.Data[_config.CLKPR] = (byte)(_ckdiv8 ? Ckdiv8Index : 0);
-        SetFrequency(_baseFreqHz, Prescalers[_ckdiv8 ? Ckdiv8Index : 0]);
+        SetFrequency(_baseFreqHz, Prescalers[_ckdiv8 ? Ckdiv8Index : 0], oscillatorFactor);
     }
 
     void SetFrequency(uint baseFreqHz, int prescaler) => SetFrequency(baseFreqHz, prescaler, _oscillatorFactor);

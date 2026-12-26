@@ -207,6 +207,21 @@ public class GpioSynchroniser : AvrTestBase
 		});
 	}
 
+	[Test (Description = "A register written by the host between two instructions is no instruction's write: like a level from outside, it hides from the read of the next cycle only")]
+	public void HostRegisterWriteReadsOneCycleLater ()
+	{
+		Run (Output + @"
+			in r17, PINB
+			in r18, PINB
+			in r19, PINB
+			in r20, PINB
+		", 4);
+		Cpu.WriteData (PORTB, 0x01);
+		runner.RunInstructions (4);
+		Assert.That (new[] { Cpu.Mmio.Data[17], Cpu.Mmio.Data[18], Cpu.Mmio.Data[19], Cpu.Mmio.Data[20] }.Select (v => v & 1),
+			Is.EqualTo (new[] { 0, 1, 1, 1 }));
+	}
+
 	[Test (Description = "A level dated with a cycle reaches PINx one cycle after that cycle")]
 	public void DatedHostLevelReadsOneCycleAfterItsCycle ()
 	{
