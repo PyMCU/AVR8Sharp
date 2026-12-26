@@ -314,17 +314,22 @@ public class GpioPort
 	// Every open-drain pin, the host's and the USI's, as UpdatePins and GetPinState read them
 	private byte _openDrain;
 
-	/// <summary>The USI's open-drain pins, SDA and SCL in two-wire mode.</summary>
-	internal byte UsiOpenDrain {
-		get => _usiOpenDrain;
-		set {
-			_usiOpenDrain = value;
-			_openDrain = (byte)(_openCollector | value);
-			CombineOverrides ();
-			var ddr = _cpu.Mmio.Data[_portConfig.DDR];
-			WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
-			UpdatePinRegister (ddr, NextCycle);
-		}
+	/// <summary>
+	/// Hands <paramref name="pins"/> to the USI, or back, in one change of the port: the value override (PVOE) of the pins in
+	/// <paramref name="value"/>, the open-drain pull of those in <paramref name="openDrain"/> and the disabled pull-up of those
+	/// in <paramref name="noPullUp"/>, so that a change of the wire mode drives the outputs once and makes no edge between.
+	/// </summary>
+	internal void SetUsiPins (byte pins, byte value, byte openDrain, byte noPullUp)
+	{
+		_altValueMask = (byte)((_altValueMask & ~pins) | (value & pins));
+		_usiOpenDrain = (byte)((_usiOpenDrain & ~pins) | (openDrain & pins));
+		_openDrain = (byte)(_openCollector | _usiOpenDrain);
+		_usiNoPullUp = (byte)((_usiNoPullUp & ~pins) | (noPullUp & pins));
+		_pullUpMask = ~(_usiNoPullUp | _adcNoPullUp) & 0xff;
+		CombineOverrides ();
+		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
+		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
+		UpdatePinRegister (ddr, NextCycle);
 	}
 
 	/// <summary>
@@ -822,12 +827,6 @@ public class GpioPort
 	internal byte AdcNoPullUp {
 		get => _adcNoPullUp;
 		set { _adcNoPullUp = value; CombineNoPullUp (); }
-	}
-
-	/// <summary>Pins whose pull-up the USI disables whatever PORTx says: SDA and SCL in two-wire mode.</summary>
-	internal byte UsiNoPullUp {
-		get => _usiNoPullUp;
-		set { _usiNoPullUp = value; CombineNoPullUp (); }
 	}
 
 	private void CombineNoPullUp ()

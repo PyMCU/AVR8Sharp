@@ -65,8 +65,6 @@ public class UsiPeripheral
     private ulong _usidrWriteEdge;
     // A USITC strobe is moving USCK
     private bool _strobing;
-    // Two-wire mode holds the pull-ups of SDA and SCL off
-    private bool _pullUpsTaken;
     // DI before its last change, and the cycle PINx shows that change from: it reached the pin the cycle before
     private bool _dataBefore;
     private ulong _dataChangeFrom;
@@ -163,9 +161,8 @@ public class UsiPeripheral
         _latch = false;
         _startHold = false;
         _doTaken = _twoWireTaken = false;
-        _port.UsiOpenDrain = 0;
-        _port.UsiNoPullUp = 0;
-        _pullUpsTaken = false;
+        var all = (byte)(_dataMask | _clockMask | (1 << _config.DataOutputPin));
+        _port.SetUsiPins(all, 0, 0, 0);
     }
 
     private bool DataInput => (_cpu.Mmio.Data[_pin] & _dataMask) != 0;
@@ -394,36 +391,25 @@ public class UsiPeripheral
         var mode = (control >> 4) & 3;
         var twoWire = mode >= 2;
         var pins = (byte)(_dataMask | _clockMask);
-        // "Pull-ups on the SDA and SCL port pin are disabled in Two-wire mode" (Table 15-1)
-        // Changed on a change of mode only: each update of the mask updates the pins
-        if (twoWire != _pullUpsTaken)
-        {
-            _pullUpsTaken = twoWire;
-            _port.UsiNoPullUp = twoWire ? pins : (byte)0;
-        }
+        var doMask = (byte)(1 << _config.DataOutputPin);
 
         // The outputs go through the port's alternate value, which it combines with the timers' outputs as the chip's
-        // table says (ATtiny85 PB1: "PVOV = OC0B + OC1A + DO"; ATtiny84 PA5: DO wins in three-wire mode). The level is
-        // set before the override is taken, so that taking it shows the right level at once.
-        var doMask = (byte)(1 << _config.DataOutputPin);
-        _port.SetAlternateValue(_config.DataOutputPin, _latch);
-        if ((mode == 1) != _doTaken)
-        {
-            _doTaken = mode == 1;
-            _port.OverrideValue(doMask, _doTaken ? doMask : (byte)0);
-        }
-
-        // Two-wire mode: open-drain drivers whose alternate value is the USI's own pull, SDA low when the latch is 0 and
-        // SCL low while the clock is held; with PORTxn they decide whether the pin is driven: "the SDA line will be forced
-        // low if the output of the USI Data Register or the corresponding bit in the PORTB register is zero"
+        // table says (ATtiny85 PB1: "PVOV = OC0B + OC1A + DO"; ATtiny84 PA5: DO wins in three-wire mode). In two-wire mode
+        // SDA and SCL are open drain and their alternate value is the USI's own pull, SDA low when the latch is 0 and SCL
+        // low while the clock is held: "the SDA line will be forced low if the output of the USI Data Register or the
+        // corresponding bit in the PORTB register is zero"; and "Pull-ups on the SDA and SCL port pin are disabled in
+        // Two-wire mode" (Table 15-1). The levels are set first; a change of mode is then one change of the port, which
+        // drives the outputs once (Table 10-5, PB2: DDOV = (USI_SCL_HOLD + not PORTB2) • DDB2 from the write on).
         var hold = twoWire && (_startHold || (mode == 3 && (_cpu.Mmio.Data[_config.USISR] & USIOIF) != 0));
+        _port.SetAlternateValue(_config.DataOutputPin, _latch);
         _port.SetAlternateValue(_config.DataInputPin, _latch);
         _port.SetAlternateValue(_config.ClockPin, !hold);
-        if (twoWire != _twoWireTaken)
+        if ((mode == 1) != _doTaken || twoWire != _twoWireTaken)
         {
+            _doTaken = mode == 1;
             _twoWireTaken = twoWire;
-            _port.OverrideValue(pins, twoWire ? pins : (byte)0);
-            _port.UsiOpenDrain = twoWire ? pins : (byte)0;
+            var value = (byte)((_doTaken ? doMask : 0) | (twoWire ? pins : 0));
+            _port.SetUsiPins((byte)(doMask | pins), value, twoWire ? pins : (byte)0, twoWire ? pins : (byte)0);
         }
     }
 }
