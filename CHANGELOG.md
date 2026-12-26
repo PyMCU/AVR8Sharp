@@ -296,6 +296,36 @@ that fails without it.
   latency of the handler that sent it: 50 bytes at 9600 baud took 52236 us instead of 52000.
   Serial output arrives earlier by about 75 cycles per byte with the Arduino core; its text is
   unchanged.
+- **SPI: a slave that wrote SPDR clocked a transfer of its own.** With MSTR clear, a write to
+  SPDR started a transfer as if the device were the master, so SPIF came back eight bit times
+  later with a byte nobody had sent. A slave that answers from its interrupt loads the next
+  reply into SPDR there, so it never stopped receiving zeros. The write now only loads the
+  shift register, and in a slave SPIF is cleared by the SPSR-then-SPDR sequence alone.
+- **TWI: a slave transmitter sent its first byte for ever.** Statuses 0xB8, 0xC0 and 0xC8 did
+  not exist, so nothing told the firmware that its byte had gone out: a `Wire.onRequest` that
+  writes four bytes gave the master the first one four times. The STOP after a read also
+  raised 0xA0, a slave receiver status, and Wire called `onReceive` with no bytes. 0xA0 is now
+  raised only for a device addressed as a receiver; for the rest see `SimulateIncomingAck`
+  below.
+- **TWI: address recognition ignored TWEN and TWEA.** A device answered its address with the
+  TWI disabled or with TWEA clear, where "by writing the TWEA bit to zero, the device can be
+  virtually disconnected from the 2-wire Serial Bus" (datasheet, TWCR). A test that addresses
+  the device has to set TWEA first, as `Wire.begin(address)` does.
+- **TWI: slave receiver details.** Data after a general call reports 0x90 and 0x98 instead of
+  0x80 and 0x88. After a NACK the device is no longer addressed, so the STOP raises nothing.
+  A data byte for a device that was never addressed is ignored. Address 0 is answered only as
+  a general call with TWGCE set: a device that never wrote TWAR, as after a plain
+  `Wire.begin()`, took it for its own address.
+- **TWI: a slave transfer left its last status in TWSR.** After 0x88, 0x98, 0xA0, 0xC0 or 0xC8
+  the register kept that value once the firmware had cleared TWINT, so the device's next START
+  as a master was reported as a repeated START (0x10 instead of 0x08). TWSR now reads 0xF8
+  there, as it does on the chip when the TWI is not involved in a transfer.
+- **TWI: bus events while the slave holds SCL.** An address, data byte, acknowledge bit or
+  STOP sent while a status was still waiting for the firmware overwrote that status, which the
+  firmware then never saw. No master can clock an event in that time, so they are now ignored
+  until `IsClockStretched` is false. An address sent to a device that is still addressed is a
+  repeated START: the receiver gets 0xA0 first, the call returns false, and the host sends the
+  address again. Clearing TWEN ends the transfer in progress.
 
 ### New: fidelity additions
 
@@ -314,6 +344,17 @@ that fails without it.
 - `AvrRunner.Run(budget)`, `RunUntil(cycle)` and `RunCycles(budget)` carry the target across
   calls, so stepping in small slices no longer drifts. `Execute()` uses the same target. On the
   native decoder all four run through `NativeLutDecoder.RunUntil`.
+- SPI slave by bytes: `SpiPeripheral.SimulateMasterTransfer(masterByte, out slaveByte)` is one
+  byte clocked by an external master. It returns what the firmware loaded in SPDR (with
+  nothing loaded, the byte received before), stores the master's byte and sets SPIF. The host
+  models the SS pin: it calls only while the slave is selected. `SimulateIncomingMasterByte`
+  is the same call without the reply.
+- TWI slave transmitter: after `ReadSlaveTransmitByte()` the host answers with
+  `TwiPeripheral.SimulateIncomingAck(ack)`, which raises 0xB8, 0xC0 or 0xC8.
+  `IsClockStretched` is true from a status until the firmware writes a one to TWINT; the host
+  waits for it before its next bus event, as a master waits for SCL. `SimulateIncomingData`
+  returns the slave's acknowledge bit, and `ReadSlaveTransmitByte` reads 0xFF from a device
+  that is not transmitting.
 
 ### Performance
 

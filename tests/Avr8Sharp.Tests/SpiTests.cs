@@ -320,6 +320,133 @@ public class Spi : AvrTestBase
 				Assert.That (Cpu.ReadData (SPSR) & SPIF, Is.Zero, "SPIF must not be set from external input in Master mode");
 			});
 		}
+
+		[Test (Description = "Slave mode: a write to SPDR loads the reply and clocks no transfer of its own")]
+		public void SlaveMode_SpdrWriteStartsNoTransfer ()
+		{
+			var clocked = 0;
+			_spi.OnTransfer = _ => { clocked++; return 0; };
+			Cpu.WriteData (SPCR, SPE);
+
+			Cpu.WriteData (SPDR, 0x5A);
+			Cpu.Cycles += (ulong)_spi.TransferCycles;
+			Cpu.Tick ();
+
+			Assert.Multiple (() => {
+				Assert.That (clocked, Is.Zero, "only a master clocks a transfer");
+				Assert.That (Cpu.ReadData (SPSR) & SPIF, Is.Zero, "SPIF waits for the external master");
+			});
+		}
+
+		[Test (Description = "Slave mode: the master reads the byte the firmware wrote to SPDR, the firmware reads the master's")]
+		public void SlaveMode_ExchangesBytes ()
+		{
+			Cpu.WriteData (SPCR, SPE);
+			Cpu.WriteData (SPDR, 0x5A);
+
+			var selected = _spi.SimulateMasterTransfer (0xC3, out var reply);
+
+			Assert.Multiple (() => {
+				Assert.That (selected, Is.True);
+				Assert.That (reply, Is.EqualTo (0x5A), "the slave shifts out what was loaded in SPDR");
+				Assert.That (Cpu.ReadData (SPDR), Is.EqualTo (0xC3), "the receive buffer holds the master's byte");
+			});
+		}
+
+		[Test (Description = "Slave mode: with no reply loaded, the next transfer returns the byte received before")]
+		public void SlaveMode_UnloadedReplyIsThePreviousByte ()
+		{
+			Cpu.WriteData (SPCR, SPE);
+
+			_spi.SimulateMasterTransfer (0x11, out _);
+			_spi.SimulateMasterTransfer (0x22, out var reply);
+
+			Assert.Multiple (() => {
+				Assert.That (reply, Is.EqualTo (0x11), "the shift registers of master and slave form a ring");
+				Assert.That (Cpu.ReadData (SPDR), Is.EqualTo (0x22), "an unread byte is replaced by the next one");
+			});
+		}
+
+		[Test (Description = "Slave mode: loading a reply does not clear SPIF; reading SPSR and then accessing SPDR does")]
+		public void SlaveMode_SpifNeedsTheStatusRead ()
+		{
+			Cpu.WriteData (SPCR, SPE);
+			_spi.SimulateMasterTransfer (0x11, out _);
+
+			Cpu.WriteData (SPDR, 0x77);
+			Assert.That (Cpu.ReadData (SPSR) & SPIF, Is.EqualTo (SPIF), "no SPSR read came before that write");
+
+			// The read of SPSR above saw SPIF set, so this access to SPDR completes the sequence
+			Cpu.WriteData (SPDR, 0x78);
+			Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.Zero);
+		}
+
+		[Test (Description = "Not an enabled slave: the transfer is refused and the master reads an idle line")]
+		public void MasterTransfer_RefusedUnlessEnabledSlave ()
+		{
+			const int SPCR_MSTR = 0x10;
+
+			var disabled = _spi.SimulateMasterTransfer (0x11, out var idle);
+			Cpu.WriteData (SPCR, SPE | SPCR_MSTR);
+			var master = _spi.SimulateMasterTransfer (0x11, out _);
+
+			Assert.Multiple (() => {
+				Assert.That (disabled, Is.False, "SPE is clear");
+				Assert.That (idle, Is.EqualTo (0xFF));
+				Assert.That (master, Is.False, "MSTR is set");
+			});
+		}
+
+		[Test (Description = "Slave mode: the reply loaded in the interrupt goes out with the next byte")]
+		public void SlaveMode_InterruptDrivenReply ()
+		{
+			Cpu.WriteData (SPCR, SPE | SPIE);
+			Cpu.Mmio.Data[SREG] = 0x80;
+
+			_spi.SimulateMasterTransfer (0x10, out _);
+			Cpu.Tick (); // the vector is taken, which clears SPIF
+			var vector = Cpu.Pc;
+			var received = Cpu.ReadData (SPDR);
+			Cpu.WriteData (SPDR, 0x11); // what a handler does: read the byte, load the next reply
+			_spi.SimulateMasterTransfer (0x20, out var reply);
+
+			Assert.Multiple (() => {
+				Assert.That (vector, Is.EqualTo (0x22));
+				Assert.That (received, Is.EqualTo (0x10));
+				Assert.That (reply, Is.EqualTo (0x11));
+				Assert.That (Cpu.Mmio.Data[SPSR] & SPIF, Is.EqualTo (SPIF), "the second byte raised SPIF again");
+			});
+		}
+
+		[Test (Description = "Firmware: a polled slave answers each byte with the one before plus one")]
+		public void SlaveMode_PolledFirmwareAnswers ()
+		{
+			var program = new AsmProgram ($@"
+				ldi r16, {SPE}
+				sts {SPCR}, r16
+				ldi r16, 0xA0
+				sts {SPDR}, r16
+				wait:
+				lds r17, {SPSR}
+				andi r17, {SPIF}
+				breq wait
+				lds r18, {SPDR}
+				inc r18
+				sts {SPDR}, r18
+				jmp wait
+			").Compile ();
+			Cpu.LoadProgram (program.Program);
+			var runner = new TestProgramRunner (Cpu);
+
+			var replies = new List<byte> ();
+			foreach (var sent in new byte[] { 0x10, 0x20, 0x30 }) {
+				runner.RunInstructions (16);
+				_spi.SimulateMasterTransfer (sent, out var reply);
+				replies.Add (reply);
+			}
+
+			Assert.That (replies, Is.EqualTo (new byte[] { 0xA0, 0x11, 0x21 }));
+		}
 	}
 
 	[Test (Description = "Shift register: byte is moved to SPDR only when transfer completes")]
