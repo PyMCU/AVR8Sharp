@@ -185,6 +185,11 @@ public class UsartPeripheral
     private int _cachedRxMask;
 
     private readonly Action _txCompleteAction;
+    // A byte waits in the buffer for the tick of txclk due then
+    private readonly Action _txLoadAction;
+    private ClockEventHandle _txLoadEvent;
+    private bool _txLoadPending;
+    private ulong _txLoadDue;
     private ClockEventHandle _txFrameEndEvent;
     private bool _txShiftBusy;
     private ulong _txFrameEnd;
@@ -409,6 +414,7 @@ public class UsartPeripheral
         );
         
         _txCompleteAction = TxFrameEnd;
+        _txLoadAction = TxLoad;
         _txEdgeAction = TxEdge;
         _rxdEdgeAction = RxdEdge;
         _rxSampleAction = RxSample;
@@ -422,6 +428,7 @@ public class UsartPeripheral
             // DDR_XCKn selects between xcko and xcki in synchronous mode (Figure 20-2)
             if (SyncMode) UpdateXck();
             ClockSourceChanged();
+            ReloadTransmitter();
             return false;
         };
 
@@ -492,8 +499,8 @@ public class UsartPeripheral
             if ((value & UCSRB_TXEN) != 0 && (oldValue & UCSRB_TXEN) == 0)
             {
                 // A byte written while the transmitter was off goes out now (datasheet, UDRn)
-                if (_txBufferFull && !_txShiftBusy) StartShift(_clock.Cycles);
                 if (!_txBufferFull) _cpu.SetInterruptFlag(_udre);
+                KickTransmitter();
             }
 
             if ((value & UCSRB_CFG_MASK) != (oldValue & UCSRB_CFG_MASK))
@@ -518,6 +525,7 @@ public class UsartPeripheral
                 StopRxdFrame();
                 ClockSourceChanged();
             }
+            ReloadTransmitter();
             OnConfigurationChange?.Invoke();
             return true;
         });
@@ -544,15 +552,11 @@ public class UsartPeripheral
             if (_txBufferFull) return false;
             _txBuffer = (ushort)(value | (_cpu.Mmio.Data[_config.UCSRB] & UCSRB_TXB8) << 8);
             _txBufferFull = true;
-            // The transmitter stays on until its frames are out, even with TXEN cleared (datasheet, Disabling the Transmitter);
-            // when it is off, the byte waits in the buffer (datasheet, UDRn)
-            if (_txShiftBusy || !TxEnable)
-            {
-                _cpu.ClearInterrupt(_udre);
-                return false;
-            }
-
-            StartShift(_clock.Cycles);
+            // UDRE is "cleared when the transmit buffer contains data to be transmitted that has not yet been moved into
+            // the Shift Register" (Transmitter Flags and Interrupts). The transmitter stays on until its frames are out,
+            // even with TXEN cleared (Disabling the Transmitter); when it is off, the byte waits in the buffer (UDRn).
+            _cpu.ClearInterrupt(_udre);
+            KickTransmitter();
             return false;
         });
 
@@ -575,6 +579,7 @@ public class UsartPeripheral
             _cpu.Mmio.Data[_config.UBRRL] = value;
             UpdateCalculatedValues();
             if (_xckFree) ScheduleFreeXck(_baudPhase + (ulong)(UBRR + 1));
+            ReloadTransmitter();
             OnConfigurationChange?.Invoke();
             return true;
         });
@@ -597,6 +602,55 @@ public class UsartPeripheral
 
         // The next frame starts when this one ended, which may be a few cycles before now
         StartShift(_txFrameEnd);
+        _cpu.SetInterruptFlag(_udre);
+    }
+
+    // A byte in the buffer of an idle transmitter moves to the shift register on the next tick of txclk, the clock
+    // the transmitter runs on: "The Transmitter divides the baud rate generator clock output by 2, 8 or 16 depending
+    // on mode" (Internal Clock Generation, Figure 20-2). For a synchronous master that divider is the one that drives
+    // XCK, and its ticks are the leading edges, where ShiftEdge loads the byte; a slave shifts on the edges it sees,
+    // so its byte goes to the shift register at once and waits for them there.
+    private void KickTransmitter()
+    {
+        if (!_txBufferFull || _txShiftBusy || _txLoadPending || !TxEnable || _xckFree) return;
+        if (_xckPort != null && (SyncMode || MasterSpiMode) && !_xckPort.IsDdrOutput(_config.XckPin))
+        {
+            StartShift(_clock.Cycles);
+            _cpu.SetInterruptFlag(_udre);
+            return;
+        }
+        // A choice, as the datasheet does not say how the divider is phased: it counts from the last UBRRnL write, which
+        // also reloads the down-counter, so txclk ticks every Multiplier (UBRR + 1) cycles from it. A byte written on
+        // the cycle of a tick goes with that tick.
+        var period = (ulong)(Multiplier * (UBRR + 1));
+        var now = _clock.Cycles;
+        var wait = (period - (now - _baudPhase) % period) % period;
+        _txLoadDue = now + wait;
+        if (wait == 0)
+        {
+            TxLoad();
+            return;
+        }
+        _txLoadPending = true;
+        _txLoadEvent = _cpu.ScheduleClockEvent(_txLoadAction, (int)wait, _clock);
+    }
+
+    // The clock of a byte waiting in the buffer changed (mode, XCK direction, a UBRRnL write): it waits for the new one
+    private void ReloadTransmitter()
+    {
+        if (_txLoadPending)
+        {
+            _cpu.CancelClockEvent(_txLoadEvent);
+            _txLoadPending = false;
+        }
+        KickTransmitter();
+    }
+
+    private void TxLoad()
+    {
+        _txLoadPending = false;
+        if (!_txBufferFull || _txShiftBusy) return;
+        StartShift(_txLoadDue);
         _cpu.SetInterruptFlag(_udre);
     }
 
@@ -685,7 +739,7 @@ public class UsartPeripheral
         if (_config.TxdPort != 0)
         {
             _txdPort ??= _cpu.GpioByPort.GetValueOrDefault(_config.TxdPort);
-            var drive = TxEnable || _txShiftBusy;
+            var drive = TxEnable || _txShiftBusy || _txLoadPending;
             if (_txdPort != null && drive != _txdDriven)
             {
                 _txdDriven = drive;
@@ -1047,6 +1101,12 @@ public class UsartPeripheral
                 _txFrameEnd = _clock.Cycles;
                 TxFrameEnd();
             }
+            // An idle synchronous master takes a byte from the buffer on this tick of txclk
+            else if (_xckFree && !_txShiftBusy && _txBufferFull && TxEnable)
+            {
+                StartShift(_clock.Cycles);
+                _cpu.SetInterruptFlag(_udre);
+            }
             if (!_shiftLoaded || _shiftSetUp == _shiftLength) return;
             var high = ((_shiftFrame >> _shiftSetUp++) & 1) != 0;
             _txdPort?.SetAlternateValue(_config.TxdPin, high);
@@ -1083,6 +1143,8 @@ public class UsartPeripheral
         _cpu.Mmio.Data[_config.UCSRC] = UCSRC_UCSZ1 | UCSRC_UCSZ0; // default: 8 bits per byte
         _baudPhase = _clock.Cycles;
         _cpu.CancelClockEvent(_txFrameEndEvent);
+        _cpu.CancelClockEvent(_txLoadEvent);
+        _txLoadPending = false;
         ClearXckLine();
         _txShiftBusy = false;
         _txBufferFull = false;

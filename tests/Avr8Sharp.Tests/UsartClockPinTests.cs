@@ -150,10 +150,12 @@ public class UsartClockPins : AvrTestBase
 		});
 		RecordPins ();
 		Run (3);
-		var start = Cpu.Cycles;
+		// The byte starts on the next tick of txclk, every 4 cycles from the UBRR0L write ("USART in SPI Mode": the clock
+		// generation of the synchronous master, whose transmitter divides the baud rate generator output by 2)
+		var start = Cpu.Cycles + 1;
 
 		Cpu.WriteData (UDR0, 0xA6);
-		Run (31);
+		Run (32);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & (RXC | TXC), Is.Zero, "not before the eighth period");
 		Run (1);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & (RXC | TXC), Is.EqualTo (RXC | TXC));

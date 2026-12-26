@@ -195,6 +195,8 @@ public class UsartSyncClock : AvrTestBase
 		_usart.OnByteTransmit = sent.Add;
 
 		Cpu.WriteData (UDR0, 0x5A);
+		// The first byte waits in the buffer, UDRE clear, until the next rising edge takes it to the shift register
+		for (var i = 0; i < 8 && (Cpu.Mmio.Data[UCSR0A] & 0x20) == 0; i++) Run (1);
 		Cpu.WriteData (UDR0, 0xA5);
 		Run (4 * 22);
 

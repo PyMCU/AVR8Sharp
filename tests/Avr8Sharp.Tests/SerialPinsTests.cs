@@ -167,7 +167,9 @@ public class SerialPins : AvrTestBase
 		Cpu.WriteData (UCSR0B, TXEN);
 		Record (_portD, TXD);
 		Run (10);
-		var start = Cpu.Cycles;
+		// "The Transmitter divides the baud rate generator clock output by 2, 8 or 16" (Internal Clock Generation): the frame
+		// starts on the next tick of txclk, every 32 cycles from the UBRR0L write at cycle 0
+		var start = Cpu.Cycles + 22;
 
 		Cpu.WriteData (UDR0, 0x35); // wire: 0 1010 1100 1
 		Run (400);
@@ -186,10 +188,13 @@ public class SerialPins : AvrTestBase
 		Cpu.WriteData (UCSR0B, TXEN | UCSZ2 | TXB8);
 		Record (_portD, TXD);
 		Run (10);
-		var start = Cpu.Cycles;
+		// "The Transmitter divides the baud rate generator clock output by 2, 8 or 16" (Internal Clock Generation): the frame
+		// starts on the next tick of txclk, every 32 cycles from the UBRR0L write at cycle 0
+		var start = Cpu.Cycles + 22;
 
 		Cpu.WriteData (UDR0, 0x00); // data 0x100: 0, eight 0, 1, parity 1, stop 1 1
 		Cpu.WriteData (UCSR0B, TXEN | UCSZ2);
+		Run (22); // UDRE: "cleared when the transmit buffer contains data ... not yet been moved into the Shift Register"
 		Cpu.WriteData (UDR0, 0x01); // data 0x001: 0, 1, eight 0, parity 1, stop 1 1
 		Run (1000);
 
@@ -224,10 +229,12 @@ public class SerialPins : AvrTestBase
 		Cpu.WriteData (UCSR0B, TXEN);
 		Record (_portD, TXD);
 		Run (10);
-		var start = Cpu.Cycles;
+		// "The Transmitter divides the baud rate generator clock output by 2, 8 or 16" (Internal Clock Generation): the frame
+		// starts on the next tick of txclk, every 32 cycles from the UBRR0L write at cycle 0
+		var start = Cpu.Cycles + 22;
 
 		Cpu.WriteData (UDR0, 0x01); // wire: 0 1 0000000 1
-		Run (40);
+		Run (22 + 40);
 		_usart.ClockGate.PowerReduced = true;
 		Run (1000);
 		_usart.ClockGate.PowerReduced = false;
@@ -383,7 +390,9 @@ public class SerialPins : AvrTestBase
 		byte[] fromB = [0x12, 0x80, 0xFF];
 		var bitCycles = (ubrr + 1) * (doubleSpeed ? 8 : 16);
 		var frameCycles = 11 * bitCycles;
-		var firstFrame = a.Cpu.Cycles + 1;
+		// The first frame starts on the first tick of txclk after the UDR0 write of cycle 1: one bit after the UBRR0L write
+		// ("The Transmitter divides the baud rate generator clock output by 2, 8 or 16", Internal Clock Generation)
+		var firstFrame = a.Cpu.Cycles + (ulong)bitCycles;
 		// The test forces the middle half of a bit low: the parity bit of 0x01 (a one) and the stop bit of 0x7E
 		(ulong From, ulong To) Window (int frame, int bit) => (
 			firstFrame + (ulong)(frame * frameCycles + bit * bitCycles + bitCycles / 4),

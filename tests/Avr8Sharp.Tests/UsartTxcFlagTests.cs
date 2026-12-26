@@ -41,6 +41,8 @@ public class UsartTxcFlag : AvrTestBase
 		Cpu.WriteData (UCSR0A, TXC);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.Zero, "writing a one clears it");
 		Cpu.Cycles += 20_000;
+		Cpu.Tick (); // the byte goes to the shift register on its tick of txclk, and the frame is due by now
+		Cpu.Cycles += 1;
 		Cpu.Tick ();
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC), "set again at the end of the second frame");
 	}
