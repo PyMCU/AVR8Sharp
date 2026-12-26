@@ -103,9 +103,13 @@ both sides can drive, such as the input of a second chip:
 
 ```csharp
 uno.PortD.AddPinInputListener(2, level =>
-    Console.WriteLine($"PD2 reads {(level ? 1 : 0)} at cycle {uno.Cpu.Cycles}"));
+    Console.WriteLine($"PD2 reads {(level ? 1 : 0)} at cycle {uno.Cpu.EventCycle}"));
 uno.PortD.SetPinValue(2, false);   // reported: the pin now reads 0
 ```
+
+A listener dates what it sees with `Cpu.EventCycle`, not with `Cpu.Cycles`: a clock event is
+served up to an instruction after the cycle it happened on, and the cycle counter has moved
+on by then.
 
 `RemovePinInputListener` takes one away.
 
@@ -252,7 +256,7 @@ port. On the Uno, OC1A is PB1:
 uno.PortB.AddListener((value, oldValue) =>
 {
     if (((value ^ oldValue) & 0x02) != 0)
-        Console.WriteLine($"OC1A is now {(value >> 1) & 1} at cycle {uno.Cpu.Cycles}");
+        Console.WriteLine($"OC1A is now {(value >> 1) & 1} at cycle {uno.Cpu.EventCycle}");
 });
 ```
 
@@ -263,7 +267,7 @@ whether or not its flag was already set or its interrupt is enabled:
 ```csharp
 uno.Timer1.OnTimerEvent = e =>
 {
-    if (e == TimerEvent.Capture) Console.WriteLine($"ICR1 captured at cycle {uno.Cpu.Cycles}");
+    if (e == TimerEvent.Capture) Console.WriteLine($"ICR1 captured at cycle {uno.Cpu.EventCycle}");
 };
 ```
 

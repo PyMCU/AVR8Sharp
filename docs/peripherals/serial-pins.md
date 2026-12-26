@@ -61,8 +61,8 @@ ulong lastEdge = 0;
 uno.PortD.AddListener((value, oldValue) =>
 {
     if (((value ^ oldValue) & 0x02) == 0) return;   // PD1, TXD
-    Console.WriteLine($"TXD {(value >> 1) & 1} after {uno.Cpu.Cycles - lastEdge} cycles");
-    lastEdge = uno.Cpu.Cycles;
+    Console.WriteLine($"TXD {(value >> 1) & 1} after {uno.Cpu.EventCycle - lastEdge} cycles");
+    lastEdge = uno.Cpu.EventCycle;
 });
 uno.RunMilliseconds(20);
 ```
