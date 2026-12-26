@@ -929,6 +929,18 @@ public class GpioPort
 		if ((opcode & 0xf60f) == _inPinOpcode || (opcode & 0xfdf8) == _skipPinOpcode) Arm (oldPin, from);
 	}
 
+	// For a peripheral that dates changes after the end of the instruction doing them (the external memory bus):
+	// whether the instruction at pc reads PINx in its first cycle, and the arming of that read with the pins from
+	// before changes PINx shows from cycle from
+	internal unsafe bool ReadsPinInFirstCycle (uint pc)
+	{
+		if (pc >= _cpu._flashWords) pc = 0;
+		var opcode = _cpu._flash[pc];
+		return (opcode & 0xf60f) == _inPinOpcode || (opcode & 0xfdf8) == _skipPinOpcode;
+	}
+
+	internal void ArmRead (byte oldPin, ulong from) => Arm (oldPin, from);
+
 	[MethodImpl (MethodImplOptions.NoInlining)]
 	private void Arm (byte oldPin, ulong from)
 	{

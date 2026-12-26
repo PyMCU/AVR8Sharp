@@ -219,16 +219,33 @@ public sealed class ExternalMemoryPeripheral
     /// Figures 9-3 to 9-6 on the pins, for an access at bus address <paramref name="bus"/> with the wait-state
     /// setting <paramref name="wait"/> (SRWn1:0). Restores the cycle counter it moves to date the edges.
     /// </summary>
-    private byte BusCycle(ushort bus, int wait, Access access, byte data)
+    private unsafe byte BusCycle(ushort bus, int wait, Access access, byte data)
     {
         var portA = _portA;
-        var full = (portA?.HasListeners ?? false) || (_portC?.HasListeners ?? false) || (_portG?.HasListeners ?? false);
         var keeper = portA != null && portA.Keeper != 0;
         var now = _cpu.Cycles;
         // T1 is the first cycle of the instruction; the loads read in their second, after counting it
         var pc = _cpu.Pc;
+        var flash = _cpu._flash;
+        var words = _cpu._flashWords;
+        var opcode = pc < words ? flash[pc] : (ushort)0;
         var t1 = now;
-        if (access != Access.Write && pc < _cpu.ProgramMemory.Length && IsLoad(_cpu.ProgramMemory[pc])) t1--;
+        if (access != Access.Write && IsLoad(opcode)) t1--;
+        // The instruction after a load or store that reads PINA, PINC or PING in its first cycle, the cycle the
+        // access ends on, sees the pins as they were in the cycle before: the edges from then on are armed for it
+        // below, and need the full sequence to be told apart
+        _readers = 0;
+        var next = pc + ((opcode & 0xfc0f) == 0x9000 ? 2u : 1u);
+        var nextOpcode = flash[next < words ? next : 0];
+        // IN, SBIC or SBIS after POP, PUSH or a load or store; a call, a return or an interrupt goes elsewhere
+        // and arms nothing
+        if (((nextOpcode & 0xf800) == 0xb000 || (nextOpcode & 0xfd00) == 0x9900) &&
+            (IsLoad(opcode) || IsStore(opcode) || (opcode & 0xfe0f) == 0x900f)) {
+            if (_portA?.ReadsPinInFirstCycle(next) == true) _readers |= 1;
+            if (_portC?.ReadsPinInFirstCycle(next) == true) _readers |= 2;
+            if (_portG?.ReadsPinInFirstCycle(next) == true) _readers |= 4;
+        }
+        var full = _readers != 0 || (portA?.HasListeners ?? false) || (_portC?.HasListeners ?? false) || (_portG?.HasListeners ?? false);
         // The bytes of a call or a return follow each other
         if (pc == _busPc && now == _busLeft && t1 < _busFree) t1 = _busFree;
         _busPc = pc;
@@ -236,15 +253,16 @@ public sealed class ExternalMemoryPeripheral
         // Table 9-3: SRWn1:0 = 11 waits two cycles during the strobe and one before the next address
         var strobeEnd = t1 + 3 + (ulong)(wait == 3 ? 2 : wait);
         _busFree = access == Access.Internal ? t1 + 2 : t1 + 3 + (ulong)wait;
+        _snapped = false;
 
         // T2: "When ALE goes from high-to-low, there is a valid address on AD7:0"; ALE rises in the middle of T1
         // and falls in the middle of T2, both placed at the later cycle
-        if (full) _cpu.Cycles = t1 + 1;
+        if (full) At(t1 + 1);
         _portC?.SetAlternateValues(0xff, (byte)(bus >> 8));
         if (full || (access == Access.Internal && keeper)) DriveAd(portA, (byte)bus);
         if (full) {
             _portG?.SetAlternateValue(ALE, true);
-            _cpu.Cycles = t1 + 2;
+            At(t1 + 2);
             _portG?.SetAlternateValue(ALE, false);
         }
         byte value = 0;
@@ -258,13 +276,13 @@ public sealed class ExternalMemoryPeripheral
                 if (full || keeper) DriveAd(portA, data);
                 if (full) {
                     _portG?.SetAlternateValue(WR, false);
-                    _cpu.Cycles = strobeEnd;
+                    At(strobeEnd);
                     _portG?.SetAlternateValue(WR, true);
                 }
                 if (WriteExternal != null) WriteExternal(bus, data);
                 else Memory[bus] = data;
                 // The data stays one cycle after the instruction (the cycle of the next one's ALE pulse)
-                if (full) _cpu.Cycles = _busFree + 1;
+                if (full) At(_busFree + 1);
                 if (full || keeper) ReleaseAd(portA);
                 break;
             case Access.Read:
@@ -277,7 +295,7 @@ public sealed class ExternalMemoryPeripheral
                 var answer = host == 0xff ? (byte)0 : ReadExternal != null ? ReadExternal(bus) : Memory[bus];
                 var device = (byte)~host;
                 if (portA != null && device != 0 && (full || keeper)) portA.DriveInputs(device, answer);
-                if (full) _cpu.Cycles = strobeEnd;
+                if (full) At(strobeEnd);
                 // The data is taken at the rising edge of RD ("tDVRH": data valid before RD high)
                 var pins = portA != null ? _cpu.Mmio.Data[_config.PinA] : (byte)0;
                 value = (byte)((pins & host) | (answer & device));
@@ -286,8 +304,43 @@ public sealed class ExternalMemoryPeripheral
                 break;
         }
         _cpu.Cycles = now;
+        if (_snapped) {
+            Arm(_portA, 1, _snapA, _config.PinA);
+            Arm(_portC, 2, _snapC, _config.PinC);
+            Arm(_portG, 4, _snapG, _config.PinG);
+        }
         return value;
     }
+
+    // The ports whose PINx the next instruction reads in its first cycle (bits 0, 1, 2 for A, C, G), and their pins
+    // as that instruction sees them: before the first edge dated on or after the cycle it starts on
+    private int _readers;
+    private bool _snapped;
+    private byte _snapA, _snapC, _snapG;
+    private ulong _snapFrom;
+
+    // Dates the edges that follow at cycle t
+    private void At(ulong t)
+    {
+        if (_readers != 0 && !_snapped && t >= _busFree) {
+            _snapped = true;
+            var data = _cpu.Mmio.Data;
+            _snapA = data[_config.PinA];
+            _snapC = data[_config.PinC];
+            _snapG = data[_config.PinG];
+            // "a level on the pin at cycle t reads in PINx from t + 1"
+            _snapFrom = t + 1;
+        }
+        _cpu.Cycles = t;
+    }
+
+    private void Arm(GpioPort? port, int reader, byte before, ushort pin)
+    {
+        if (port != null && (_readers & reader) != 0 && _cpu.Mmio.Data[pin] != before) port.ArmRead(before, _snapFrom);
+    }
+
+    private static bool IsStore(ushort opcode) =>
+        (opcode & 0xd200) == 0x8200 || ((opcode & 0xfe00) == 0x9200 && (opcode & 0xf) is 0 or 1 or 2 or 9 or 10 or 12 or 13 or 14 or 15);
 
     // LD, LDD and LDS read in their second cycle, after counting the first; POP, RET and RETI read before counting
     private static bool IsLoad(ushort opcode) =>
@@ -347,4 +400,5 @@ public class ExternalMemoryConfig(ushort xmcra, ushort xmcrb, ushort internalEnd
     // PINx, DDRx and PORTx are consecutive on every AVR
     internal ushort PinA => (ushort)(PortA - 2);
     internal ushort PinC => (ushort)(PortC - 2);
+    internal ushort PinG => (ushort)(PortG - 2);
 }

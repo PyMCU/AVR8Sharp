@@ -510,6 +510,90 @@ public class ExternalMemoryTests<TDecoder> : AvrTestBase where TDecoder : struct
 		});
 	}
 
+	// From the review: the release of AD7:0 is dated cycle 4, after the IN; "a level on the pin at cycle t reads in
+	// PINx from t + 1", so IN in cycle 3 still reads the written byte, not PORTA's pull-ups
+	[TestCase (false, TestName = "IN PINA right after an external write reads the data, nobody listening")]
+	[TestCase (true, TestName = "IN PINA right after an external write reads the data, with a listener")]
+	public void InPinaRightAfterAnExternalWriteReadsTheData (bool listening)
+	{
+		Load ("sts 0x9876, r16", "in r17, 0x00");
+		Cpu.WriteData (PORTA, 0x0f);
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.Mmio.Data[16] = 0xc3;
+		var released = ulong.MaxValue;
+		if (listening) _portA.AddListener ((_, _) => { if (_portA.GetPinState (7) == PinState.Input) released = Cpu.EventCycle; });
+		Cpu.Cycles = 0;
+		_decoder.Decode (Cpu);
+		Assert.That (Cpu.Cycles, Is.EqualTo (3));
+		_decoder.Decode (Cpu);
+		if (listening) Assert.That (released, Is.EqualTo (4), "the bus dates the release of AD7:0 after the IN");
+		Assert.That (Cpu.Mmio.Data[17], Is.EqualTo (0xc3), "IN in cycle 3 reads AD7:0 as they were before the release dated cycle 4");
+	}
+
+	// The instruction after the access starts on the cycle E the access ends on, and IN, SBIC and SBIS read PINx in
+	// that cycle: they see the pins of cycle E - 1. For LDS/STS 0x9876 or 0x0345 from cycle 0, with PORTA = 0x0F,
+	// r16 = 0xC3 and 0x5A in the memory: E = 3 + SRW (2 for the internal access); A15:8 went out in cycle 1; the
+	// strobe rises at 3 + n (n = 0, 1, 2, 2), the write data leaves at E + 1, the memory's data at the strobe's
+	// rise, the internal address and ALE at E. The internal access is a load, or a store with the keeper on.
+	public enum Kind { Read, Write, Internal }
+
+	[Test]
+	public void InRightAfterAnAccessSeesTheCycleBefore (
+		[Values] Kind kind, [Range (0, 3)] int wait, [Values] bool keeper, [Values] bool listening, [Values ('A', 'C', 'G')] char port)
+	{
+		var address = kind == Kind.Internal ? "0x0345" : "0x9876";
+		var pin = port switch { 'A' => "0x00", 'C' => "0x06", _ => "0x12" };
+		Load (kind == Kind.Write || kind == Kind.Internal && keeper ? $"sts {address}, r16" : $"lds r18, {address}", $"in r17, {pin}");
+		Cpu.WriteData (PORTA, 0x0f);
+		Cpu.WriteData (XMCRA, (byte)(SRE | wait << 2));
+		if (keeper) Cpu.WriteData (XMCRB, XMBK);
+		Cpu.Mmio.Data[16] = 0xc3;
+		_xmem.Memory[0x9876] = 0x5a;
+		if (listening) Listen ();
+		var strobeLate = wait == 3;
+		int expected = (kind, port) switch {
+			(Kind.Internal, 'A') => 0x45,
+			(Kind.Internal, 'C') => 0x03,
+			(Kind.Internal, _) => 0x07,
+			(Kind.Write, 'A') => 0xc3,
+			// with SRWn1:0 = 11 the memory let go a cycle before E: the pull-ups, and the keeper under them
+			(Kind.Read, 'A') => !strobeLate ? 0x5a : keeper ? 0x5f : 0x0f,
+			(_, 'C') => 0x98,
+			(Kind.Write, _) => strobeLate ? 0x03 : 0x02,
+			_ => strobeLate ? 0x03 : 0x01,
+		};
+		Cpu.Cycles = 0;
+		_decoder.Decode (Cpu);
+		Assert.That (Cpu.Cycles, Is.EqualTo (kind == Kind.Internal ? 2UL : 3UL + (ulong)wait));
+		_decoder.Decode (Cpu);
+		Assert.That (Cpu.Mmio.Data[17], Is.EqualTo (expected));
+	}
+
+	[TestCase ("nop", TestName = "No PINx read is armed after an access when the next instruction does not read PINx")]
+	[TestCase ("in r17, 0x03", TestName = "No PINx read is armed after an access when the next instruction reads another port")]
+	public void NothingStaysArmed (string next)
+	{
+		var field = typeof (AVR8Sharp.Core.Memory.MmioController)
+			.GetField ("_readHooks", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+		Load ("sts 0x9876, r16", next, "in r17, 0x00", "lds r18, 0x9876", next, "in r19, 0x12");
+		Cpu.WriteData (PORTA, 0x0f);
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.Mmio.Data[16] = 0xc3;
+		_decoder.Decode (Cpu);
+		var hooks = (Func<ushort, byte>?[])field.GetValue (Cpu.Mmio)!;
+		Assert.Multiple (() => {
+			Assert.That (hooks[PINA], Is.Null);
+			Assert.That (hooks[PINC], Is.Null);
+			Assert.That (hooks[PING], Is.Null);
+		});
+		RunInstructions (5);
+		Assert.Multiple (() => {
+			Assert.That (hooks[PINA], Is.Null);
+			Assert.That (hooks[PING], Is.Null);
+			Assert.That (Cpu.Mmio.Data[19] & 7, Is.EqualTo (0x03));
+		});
+	}
+
 	[Test (Description = "With SRE cleared again, by a write or by a reset, the internal SRAM is plain memory: a load there goes through no hook")]
 	public void InternalSramReadsAreUnhookedWithSreCleared ()
 	{
