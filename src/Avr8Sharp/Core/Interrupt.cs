@@ -37,6 +37,6 @@ public static class Interrupt
 		// Interrupt response is 4 cycles with a 16-bit PC and 5 with a 22-bit PC (3-byte push).
 		// The interrupted instruction already charged its own cycles before Tick got here.
 		cpu.Cycles += cpu.Pc22Bits ? 5UL : 4UL;
-		cpu.Pc = (uint)address;
+		cpu.Pc = (uint)address + cpu._vectorBase;
 	}
 }

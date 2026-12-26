@@ -240,7 +240,7 @@ public static unsafe class Opcodes
     {
         RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
-        cpu._data[0] = cpu.ReadProgramByte((uint)(rampz << 16 | cpu.GetReg16(30)));
+        cpu._data[0] = cpu.LoadProgramByte((uint)(rampz << 16 | cpu.GetReg16(30)));
         cpu.Cycles += 2;
     }
 
@@ -249,7 +249,7 @@ public static unsafe class Opcodes
     {
         RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadProgramByte((uint)(rampz << 16 | cpu.GetReg16(30)));
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadProgramByte((uint)(rampz << 16 | cpu.GetReg16(30)));
         cpu.Cycles += 2;
     }
 
@@ -259,7 +259,7 @@ public static unsafe class Opcodes
         RequireRampz(cpu, opcode);
         var rampz = cpu._data[0x5b];
         var i = cpu.GetReg16(30);
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadProgramByte((uint)(rampz << 16 | i));
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadProgramByte((uint)(rampz << 16 | i));
         cpu.SetReg16(30, (ushort)(i + 1));
         if (i == 0xffff)
         {
@@ -507,14 +507,14 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LPM(Cpu cpu, ushort opcode)
     {
-        cpu._data[0] = cpu.ReadProgramByte(cpu.GetReg16(30));
+        cpu._data[0] = cpu.LoadProgramByte(cpu.GetReg16(30));
         cpu.Cycles += 2;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LPM_REG(Cpu cpu, ushort opcode)
     {
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadProgramByte(cpu.GetReg16(30));
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadProgramByte(cpu.GetReg16(30));
         cpu.Cycles += 2;
     }
 
@@ -522,7 +522,7 @@ public static unsafe class Opcodes
     public static void LPM_INC(Cpu cpu, ushort opcode)
     {
         var i = cpu.GetReg16(30);
-        cpu._data[(opcode & 0x1f0) >> 4] = cpu.ReadProgramByte(i);
+        cpu._data[(opcode & 0x1f0) >> 4] = cpu.LoadProgramByte(i);
         cpu.SetReg16(30, (ushort)(i + 1));
         cpu.Cycles += 2;
     }
@@ -802,6 +802,16 @@ public static unsafe class Opcodes
         var skipSize = IsTwoWordInstruction(nextOpcode) ? 2 : 1;
         cpu.Pc += (ushort)skipSize;
         cpu.Cycles += (ulong)skipSize;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void SPM(Cpu cpu, ushort opcode)
+    {
+        // SPM Z+ (0x95F8) exists only on AVRxm and AVRxt (DS40002198, Appendix A)
+        var postIncrement = (opcode & 0x10) != 0;
+        if (postIncrement) RequireXmega(cpu, opcode, "SPM Z+");
+        cpu._selfProgramming?.Spm();
+        if (postIncrement) cpu.SetReg16(30, (ushort)(cpu.GetReg16(30) + 2));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

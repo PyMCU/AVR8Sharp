@@ -124,7 +124,6 @@ public unsafe class DecodeTableTests
 
 	// What the decoders run today where the manual names an instruction the emulator does not implement
 	private static readonly Dictionary<string, string> RunInstead = new () {
-		["SPM"] = "NOP",
 		["DES"] = "NOP",
 	};
 
@@ -228,7 +227,7 @@ public unsafe class DecodeTableTests
 	}
 
 	[Test]
-	[Explicit ("Finding: SPM (0x95E8, 0x95F8) and DES (0x940B to 0x94FB) are in the manual but run as NOP")]
+	[Explicit ("Finding: DES (0x940B to 0x94FB) is in the manual but runs as NOP")]
 	public void Instructions_The_Manual_Defines_Are_Not_NOP ()
 	{
 		var silent = Enumerable.Range (0, 0x10000)

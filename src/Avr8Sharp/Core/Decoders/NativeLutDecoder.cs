@@ -433,13 +433,15 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
 
                             if (opcode == 0x95E8)
                             {
-                                /* SPM not implemented */
+                                /* SPM */
+                                LookupTable[i] = &Opcodes.SPM;
                                 break;
                             }
 
                             if (opcode == 0x95F8)
                             {
-                                /* SPM_INC not implemented */
+                                /* SPM Z+ */
+                                LookupTable[i] = &Opcodes.SPM;
                                 break;
                             }
 

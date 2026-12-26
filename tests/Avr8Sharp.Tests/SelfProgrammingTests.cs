@@ -1,0 +1,514 @@
+using AvrCpu = AVR8Sharp.Core.Cpu;
+using AVR8Sharp.Core;
+using AVR8Sharp.Core.Decoders;
+using AVR8Sharp.Core.Peripherals;
+using Avr8Sharp.Tests.Utils;
+
+namespace Avr8Sharp.Tests;
+
+/// <summary>
+/// SPM, SPMCSR, the configuration memory read by LPM, the boot reset vector and IVSEL
+/// (ATmega328P datasheet "Boot Loader Support - Read-While-Write Self-Programming",
+/// ATtiny85 datasheet "Self-Programming the Flash").
+/// </summary>
+[TestFixture]
+public class SelfProgramming
+{
+	private const int SPMCSR = 0x57;
+	private const ushort Break = 0x9598;
+	// One page erase or write at 16 MHz: 4.1 ms
+	private const int OperationCycles = 65600;
+
+	private static readonly IInstructionDecoder[] Decoders = [new SwitchDecoder (), new LutDecoder (), new NativeLutDecoder ()];
+
+	private AvrCpu _cpu = null!;
+	private SelfProgrammingPeripheral _spm = null!;
+
+	private void Build (SelfProgrammingConfig config, int flashWords, uint frequencyHz = 16_000_000)
+	{
+		_cpu = new AvrCpu (new ushort[flashWords], 2048);
+		_spm = new SelfProgrammingPeripheral (_cpu, config, frequencyHz);
+	}
+
+	private void Load (int byteAddress, string source)
+	{
+		var bytes = new AsmProgram (source).Compile ().Program;
+		bytes.CopyTo (_cpu.ProgBytes[byteAddress..]);
+	}
+
+	private void RunToBreak (IInstructionDecoder decoder, int maxInstructions = 2_000_000)
+	{
+		for (var i = 0; i < maxInstructions; i++) {
+			if (_cpu.ProgramMemory[_cpu.Pc] == Break) return;
+			decoder.Decode (_cpu);
+			_cpu.Tick ();
+		}
+		Assert.Fail ($"no BREAK reached, PC 0x{_cpu.Pc:X}");
+	}
+
+	// Erases the page at byte 0x0100, fills it with 0x5A00 | i, writes it and re-enables the RWW section.
+	// r21: SPMCSR during the erase, r22: byte 0 read during the erase, r23: byte 0 and r24: byte 0x0102 at the end.
+	private const string WritePage0x100 = @"
+		ldi r30, 0x00
+		ldi r31, 0x01
+		ldi r16, 0x03
+		out 0x37, r16
+		spm
+		in r21, 0x37
+		clr r30
+		clr r31
+		lpm r22, Z
+	wait_erase:
+		in r17, 0x37
+		sbrc r17, 0
+		rjmp wait_erase
+		ldi r30, 0x00
+		ldi r31, 0x01
+		ldi r18, 64
+		clr r20
+	fill:
+		mov r0, r20
+		ldi r16, 0x5a
+		mov r1, r16
+		ldi r16, 0x01
+		out 0x37, r16
+		spm
+		adiw r30, 2
+		inc r20
+		dec r18
+		brne fill
+		ldi r30, 0x00
+		ldi r31, 0x01
+		ldi r16, 0x05
+		out 0x37, r16
+		spm
+	wait_write:
+		in r17, 0x37
+		sbrc r17, 0
+		rjmp wait_write
+		ldi r16, 0x11
+		out 0x37, r16
+		spm
+		clr r30
+		clr r31
+		lpm r23, Z
+		ldi r30, 0x02
+		ldi r31, 0x01
+		lpm r24, Z
+		break
+	";
+
+	[TestCaseSource (nameof (Decoders))]
+	[Description ("A boot section routine erases and writes an RWW page while the CPU runs on; the RWW section reads blocked until RWWSRE")]
+	public void Boot_Section_Writes_A_Page_Of_The_Rww_Section (IInstructionDecoder decoder)
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_cpu.SetProgramByte (0, 0xab);
+		for (var i = 0; i < 64; i++) _cpu.SetProgramWord (0x80 + i, 0x1111);
+		Load (0x7e00, WritePage0x100);
+		_cpu.Pc = _spm.BootStart;
+
+		RunToBreak (decoder);
+
+		Assert.Multiple (() => {
+			Assert.That (_spm.BootStart, Is.EqualTo (0x3f00));
+			for (var i = 0; i < 64; i++) Assert.That (_cpu.ProgramMemory[0x80 + i], Is.EqualTo (0x5a00 | i), $"word {i}");
+			Assert.That (_cpu.Mmio.Data[21], Is.EqualTo (0x43), "SPMCSR during the erase: RWWSB, PGERS, SPMEN");
+			Assert.That (_cpu.Mmio.Data[22], Is.EqualTo (0xff), "the RWW section is not readable while it is busy");
+			Assert.That (_cpu.Mmio.Data[23], Is.EqualTo (0xab));
+			Assert.That (_cpu.Mmio.Data[24], Is.EqualTo (0x01));
+			Assert.That (_cpu.Cycles, Is.GreaterThan (2UL * OperationCycles), "SPMEN stays set for the whole erase and write");
+			Assert.That (_cpu.Mmio.Data[SPMCSR], Is.Zero);
+			Assert.That (_spm.Busy, Is.False);
+		});
+	}
+
+	[Test (Description = "SPM executed from the application section changes nothing")]
+	public void Spm_Outside_The_Boot_Section_Changes_Nothing ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_cpu.SetProgramByte (0, 0xab);
+		for (var i = 0; i < 64; i++) _cpu.SetProgramWord (0x80 + i, 0x1111);
+		Load (0x0200, WritePage0x100);
+		_cpu.Pc = 0x100;
+
+		RunToBreak (new NativeLutDecoder ());
+
+		Assert.Multiple (() => {
+			for (var i = 0; i < 64; i++) Assert.That (_cpu.ProgramMemory[0x80 + i], Is.EqualTo (0x1111), $"word {i}");
+			Assert.That (_cpu.Mmio.Data[22], Is.EqualTo (0xab), "no RWW block");
+			Assert.That (_cpu.Mmio.Data[SPMCSR], Is.Zero, "SPMEN auto-clears after four cycles");
+			Assert.That (_spm.Busy, Is.False);
+		});
+	}
+
+	[Test (Description = "Erasing a page of the NRWW section halts the CPU for the whole operation")]
+	public void Nrww_Page_Erase_Halts_The_Cpu ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		for (var i = 0; i < 64; i++) _cpu.SetProgramWord (0x3800 + i, 0x1234);
+		Load (0x7e00, @"
+			ldi r30, 0x00
+			ldi r31, 0x70
+			ldi r16, 0x03
+			out 0x37, r16
+			spm
+			in r21, 0x37
+			break
+		");
+		_cpu.Pc = 0x3f00;
+
+		RunToBreak (new NativeLutDecoder (), 20);
+
+		Assert.Multiple (() => {
+			for (var i = 0; i < 64; i++) Assert.That (_cpu.ProgramMemory[0x3800 + i], Is.EqualTo (0xffff), $"word {i}");
+			Assert.That (_cpu.Mmio.Data[21], Is.Zero, "the erase is over when the next instruction runs");
+			Assert.That (_cpu.Cycles, Is.GreaterThanOrEqualTo ((ulong)OperationCycles));
+		});
+	}
+
+	[Test (Description = "BLBSET with SPM programs the lock bits cleared in R0; BLB11 programmed blocks writes to the boot section")]
+	public void Boot_Lock_Bits_Are_Set_By_Spm_And_Protect_The_Boot_Section ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_spm.LockBits = 0xff;
+		for (var i = 0; i < 64; i++) _cpu.SetProgramWord (0x3fc0 + i, 0x1234);
+		Load (0x7e00, @"
+			ldi r16, 0xef
+			mov r0, r16
+			ldi r16, 0x09
+			out 0x37, r16
+			spm
+		wait_lock:
+			in r17, 0x37
+			sbrc r17, 0
+			rjmp wait_lock
+			ldi r30, 0x80
+			ldi r31, 0x7f
+			ldi r16, 0x03
+			out 0x37, r16
+			spm
+			ldi r30, 0x01
+			ldi r31, 0x00
+			ldi r16, 0x09
+			out 0x37, r16
+			lpm r24, Z
+			break
+		");
+		_cpu.Pc = 0x3f00;
+
+		RunToBreak (new NativeLutDecoder ());
+
+		Assert.Multiple (() => {
+			Assert.That (_spm.LockBits, Is.EqualTo (0xef));
+			Assert.That (_cpu.Mmio.Data[24], Is.EqualTo (0xef));
+			Assert.That (_cpu.Cycles, Is.GreaterThan ((ulong)OperationCycles), "the lock bit write takes the programming time");
+			for (var i = 0; i < 64; i++) Assert.That (_cpu.ProgramMemory[0x3fc0 + i], Is.EqualTo (0x1234), $"word {i}");
+		});
+	}
+
+	private const string ReadConfiguration = @"
+		ldi r16, 0x21
+		ldi r31, 0
+		ldi r30, 0
+		out 0x37, r16
+		lpm r2, Z
+		ldi r30, 1
+		out 0x37, r16
+		lpm r3, Z
+		ldi r30, 2
+		out 0x37, r16
+		lpm r4, Z
+		ldi r30, 4
+		out 0x37, r16
+		lpm r5, Z
+		ldi r16, 0x09
+		ldi r30, 0
+		out 0x37, r16
+		lpm r6, Z
+		ldi r30, 1
+		out 0x37, r16
+		lpm r7, Z
+		ldi r30, 2
+		out 0x37, r16
+		lpm r8, Z
+		ldi r30, 3
+		out 0x37, r16
+		lpm r9, Z
+		ldi r30, 0
+		out 0x37, r16
+		nop
+		nop
+		nop
+		lpm r10, Z
+		break
+	";
+
+	private static IEnumerable<TestCaseData> Chips ()
+	{
+		yield return new TestCaseData (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000,
+			new byte[] { 0x1e, 0x80, 0x95, 0x0f, 0xff, 0xcf, 0xfd, 0xdf }).SetArgDisplayNames ("ATmega328P");
+		yield return new TestCaseData (SelfProgrammingPeripheral.Atmega2560Config, 0x20000,
+			new byte[] { 0x1e, 0x80, 0x98, 0x01, 0xff, 0xcf, 0xfd, 0xd9 }).SetArgDisplayNames ("ATmega2560");
+		yield return new TestCaseData (SelfProgrammingPeripheral.Attiny85Config, 0x1000,
+			new byte[] { 0x1e, 0x80, 0x93, 0x0b, 0xe2, 0xff, 0xff, 0xdf }).SetArgDisplayNames ("ATtiny85");
+	}
+
+	[TestCaseSource (nameof (Chips))]
+	[Description ("LPM within three cycles of SIGRD|SPMEN reads the signature row, of BLBSET|SPMEN the fuses and lock bits; later it reads flash")]
+	public void Lpm_Reads_The_Signature_Fuses_And_Lock_Bits (SelfProgrammingConfig config, int flashWords, byte[] expected)
+	{
+		Build (config, flashWords);
+		Load (0, ReadConfiguration);
+
+		RunToBreak (new NativeLutDecoder (), 100);
+
+		var read = Enumerable.Range (2, 8).Select (r => _cpu.Mmio.Data[r]).ToArray ();
+		Assert.Multiple (() => {
+			Assert.That (read, Is.EqualTo (expected), "sig 1, calibration, sig 2, sig 3, low fuse, lock bits, extended fuse, high fuse");
+			Assert.That (_cpu.Mmio.Data[10], Is.EqualTo (_cpu.ProgBytes[0]), "an LPM four cycles after the write reads flash");
+			Assert.That (_cpu._lpmRedirect, Is.False);
+		});
+	}
+
+	[Test (Description = "Fuses and the signature row are host settable")]
+	public void Host_Sets_The_Configuration_Memory ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_spm.LowFuse = 0xf7;
+		_spm.HighFuse = 0xde;
+		_spm.SignatureRow[1] = 0x9c;
+		Load (0, ReadConfiguration);
+		_cpu.Pc = 0;
+
+		RunToBreak (new NativeLutDecoder (), 100);
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu.Mmio.Data[3], Is.EqualTo (0x9c));
+			Assert.That (_cpu.Mmio.Data[6], Is.EqualTo (0xf7));
+			Assert.That (_cpu.Mmio.Data[9], Is.EqualTo (0xde));
+			Assert.That (SelfProgrammingPeripheral.Atmega328PConfig.SignatureRow[1], Is.EqualTo (0x80), "the shared config is not changed");
+		});
+	}
+
+	[TestCase (0xdf, 0x0000)]
+	[TestCase (0xde, 0x3f00)]
+	[TestCase (0xdc, 0x3e00)]
+	[TestCase (0xda, 0x3c00)]
+	[TestCase (0xd8, 0x3800)]
+	[Description ("BOOTRST programmed makes a reset start at the boot section, whose size BOOTSZ1:0 selects")]
+	public void Reset_Starts_At_The_Boot_Section_When_Bootrst_Is_Programmed (int highFuse, int resetAddress)
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_spm.HighFuse = (byte)highFuse;
+		_cpu.Pc = 0x123;
+
+		_cpu.Reset ();
+
+		Assert.That (_cpu.Pc, Is.EqualTo ((uint)resetAddress));
+	}
+
+	[Test (Description = "ATmega2560 with BOOTSZ = 00 and BOOTRST programmed resets to word 0x1F000")]
+	public void Mega2560_Boot_Reset_Address ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega2560Config, 0x20000);
+		_spm.HighFuse = 0xd8;
+
+		_cpu.Reset ();
+
+		Assert.That (_cpu.Pc, Is.EqualTo (0x1f000u));
+	}
+
+	// SPM ready is pending as soon as SPMIE is set (SPMEN is clear); its vector is word 0x32,
+	// or 0x3F32 with IVSEL. Each vector leaves its mark in r20.
+	private void LoadVectors ()
+	{
+		Load (0x0064, "ldi r20, 0xa0\nbreak");
+		Load (0x7e64, "ldi r20, 0xb0\nbreak");
+	}
+
+	[Test (Description = "IVCE then IVSEL within four cycles moves the vectors to the boot section, and no interrupt runs in between")]
+	public void Ivsel_Moves_The_Vectors_To_The_Boot_Section ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		LoadVectors ();
+		Load (0, @"
+			sei
+			ldi r16, 0x80
+			ldi r17, 0x01
+			ldi r18, 0x02
+			out 0x35, r17
+			out 0x37, r16
+			out 0x35, r18
+			nop
+			nop
+			break
+		");
+
+		RunToBreak (new NativeLutDecoder (), 100);
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu.Mmio.Data[20], Is.EqualTo (0xb0));
+			Assert.That (_cpu.Mmio.Data[0x55], Is.EqualTo (0x02), "IVSEL set, IVCE cleared");
+		});
+	}
+
+	[TestCase ("out 0x35, r17\nnop\nnop\nnop\nnop\nout 0x35, r18", TestName = "IVSEL written five cycles after IVCE is ignored")]
+	[TestCase ("out 0x35, r18", TestName = "IVSEL written without IVCE is ignored")]
+	public void Ivsel_Needs_The_Timed_Sequence (string sequence)
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		LoadVectors ();
+		Load (0, $"ldi r16, 0x80\nldi r17, 0x01\nldi r18, 0x02\n{sequence}\nsei\nout 0x37, r16\nnop\nnop\nbreak");
+
+		RunToBreak (new NativeLutDecoder (), 100);
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu.Mmio.Data[20], Is.EqualTo (0xa0));
+			Assert.That (_cpu.Mmio.Data[0x55], Is.Zero);
+		});
+	}
+
+	[Test (Description = "A reset moves the vectors back to the application section")]
+	public void Reset_Clears_Ivsel ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_cpu.WriteData (0x55, 0x01);
+		_cpu.WriteData (0x55, 0x02);
+		Assert.That (_cpu._vectorBase, Is.EqualTo (0x3f00u));
+
+		_cpu.Reset ();
+
+		Assert.That (_cpu._vectorBase, Is.Zero);
+	}
+
+	private const string TinyWritePage0x100 = @"
+		ldi r30, 0x00
+		ldi r31, 0x01
+		ldi r16, 0x03
+		out 0x37, r16
+		spm
+		ldi r18, 32
+		clr r20
+	fill:
+		mov r0, r20
+		ldi r16, 0x5a
+		mov r1, r16
+		ldi r16, 0x01
+		out 0x37, r16
+		spm
+		adiw r30, 2
+		inc r20
+		dec r18
+		brne fill
+		ldi r30, 0x00
+		ldi r31, 0x01
+		ldi r16, 0x05
+		out 0x37, r16
+		spm
+		break
+	";
+
+	[TestCase (0xfe, true, TestName = "ATtiny85 with SELFPRGEN programmed writes a 64-byte page from anywhere, halting the CPU")]
+	[TestCase (0xff, false, TestName = "ATtiny85 with SELFPRGEN unprogrammed ignores SPM")]
+	public void Attiny85_Self_Programming (int extendedFuse, bool writes)
+	{
+		Build (SelfProgrammingPeripheral.Attiny85Config, 0x1000, 8_000_000);
+		_spm.ExtendedFuse = (byte)extendedFuse;
+		for (var i = 0; i < 32; i++) _cpu.SetProgramWord (0x80 + i, 0x1111);
+		_cpu.SetProgramWord (0xa0, 0x2222);
+		Load (0x0400, TinyWritePage0x100);
+		_cpu.Pc = 0x200;
+
+		RunToBreak (new NativeLutDecoder (), 1000);
+
+		Assert.Multiple (() => {
+			for (var i = 0; i < 32; i++)
+				Assert.That (_cpu.ProgramMemory[0x80 + i], Is.EqualTo (writes ? 0x5a00 | i : 0x1111), $"word {i}");
+			Assert.That (_cpu.ProgramMemory[0xa0], Is.EqualTo (0x2222), "the next page is untouched");
+			if (writes) Assert.That (_cpu.Cycles, Is.GreaterThan (2UL * 32800), "halted for both operations");
+			else Assert.That (_cpu.Cycles, Is.LessThan (1000UL));
+		});
+	}
+
+	[Test (Description = "ATmega2560: RAMPZ:Z addresses a 256-byte page above 128 KB")]
+	public void Mega2560_Writes_A_Page_Through_Rampz ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega2560Config, 0x20000);
+		Load (0x3e000, @"
+			ldi r16, 0x02
+			out 0x3b, r16
+			clr r30
+			clr r31
+			ldi r16, 0x03
+			out 0x37, r16
+			spm
+		wait_erase:
+			in r17, 0x37
+			sbrc r17, 0
+			rjmp wait_erase
+			ldi r18, 128
+			clr r20
+		fill:
+			mov r0, r20
+			mov r1, r20
+			com r1
+			ldi r16, 0x01
+			out 0x37, r16
+			spm
+			adiw r30, 2
+			inc r20
+			dec r18
+			brne fill
+			clr r30
+			clr r31
+			ldi r16, 0x05
+			out 0x37, r16
+			spm
+		wait_write:
+			in r17, 0x37
+			sbrc r17, 0
+			rjmp wait_write
+			ldi r16, 0x11
+			out 0x37, r16
+			spm
+			break
+		");
+		_cpu.Pc = _spm.BootStart;
+
+		RunToBreak (new NativeLutDecoder ());
+
+		Assert.Multiple (() => {
+			Assert.That (_spm.BootStart, Is.EqualTo (0x1f000u));
+			for (var i = 0; i < 128; i++)
+				Assert.That (_cpu.ProgramMemory[0x10000 + i], Is.EqualTo ((~i & 0xff) << 8 | i), $"word {i}");
+			Assert.That (_cpu.ProgramMemory[0x10080], Is.Zero, "the next page is untouched");
+		});
+	}
+
+	[Test (Description = "The SPM ready interrupt is a level: it is pending while SPMIE is set and SPMEN is clear")]
+	public void Spm_Ready_Interrupt_Follows_Spmen ()
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_cpu.WriteData (SPMCSR, 0x81);
+		Assert.That (_cpu._nextInterrupt, Is.EqualTo (-1), "SPMEN set: not pending");
+
+		_cpu.Cycles += 10;
+		_cpu.Tick ();
+
+		Assert.Multiple (() => {
+			Assert.That (_cpu.Mmio.Data[SPMCSR], Is.EqualTo (0x80), "SPMEN cleared four cycles after the write");
+			Assert.That (_cpu._nextInterrupt, Is.EqualTo (0x32));
+		});
+	}
+
+	[TestCaseSource (nameof (Decoders))]
+	[Description ("SPM Z+ is an AVRxm/AVRxt instruction: a classic core refuses it")]
+	public void Classic_Core_Refuses_Spm_Z_Plus (IInstructionDecoder decoder)
+	{
+		Build (SelfProgrammingPeripheral.Atmega328PConfig, 0x4000);
+		_cpu.SetProgramWord (0, 0x95f8);
+
+		Assert.Throws<AvrUnsupportedInstructionException> (() => decoder.Decode (_cpu));
+	}
+}
