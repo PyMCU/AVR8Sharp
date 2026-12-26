@@ -287,6 +287,23 @@ public class CpuCoreAuditTests
 		});
 	}
 
+	[Test (Description = "A clock event that falls due in the cycles of an interrupt entry has run when the entry is over: before the routine's first instruction, and when a host looks at the registers")]
+	public void ClockEventDueDuringTheInterruptEntry_RunsBeforeTheRoutine ()
+	{
+		ForEachDecoder (step => {
+			var cpu = MakeCpu (Nop, Nop, Nop, Nop, 0x9100 /* lds r16, 0x0200 */, 0x0200, Reti);
+			cpu.QueueInterrupt (new InterruptConfig (4, 0x60, 1, 0x61, 1));
+			cpu.WriteData (95, 0x80);
+			// Due two cycles into the four of the entry, which the first step takes after its NOP
+			cpu.ScheduleClockEvent (() => cpu.Mmio.Data[0x200] = 0x5a, 3);
+			step (cpu);
+			Assert.That ((cpu.Pc, cpu.Cycles), Is.EqualTo ((4u, 5UL)), "the entry");
+			Assert.That (cpu.Mmio.Data[0x200], Is.EqualTo (0x5a), "the event has run when the entry is over");
+			step (cpu);
+			Assert.That (cpu.Mmio.Data[16], Is.EqualTo (0x5a), "the routine's first instruction reads what the event wrote");
+		});
+	}
+
 	[Test (Description = "Interrupt entry is 4 cycles after the interrupted instruction on a 16-bit PC part")]
 	public void InterruptEntry_FourCyclesAfterInstruction ()
 	{
