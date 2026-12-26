@@ -453,7 +453,8 @@ public static unsafe class Exports
                 throw new InvalidOperationException("a8s_restore called before a8s_snapshot.");
             Array.Copy(s.Snapshot, s.Sim.Data, s.Snapshot.Length);
             foreach (var t in s.Timers) t.Reset();
-            s.Sim.Cpu.Reset();
+            // Through the simulation, which passes the reset time-out before the counter is zeroed below
+            s.Sim.Reset();
             // The reset above would flag EXTRF; a restore rewinds to the power-on state instead.
             s.Watchdog?.PowerOnReset();
             s.Sim.Cpu.Cycles = 0;
