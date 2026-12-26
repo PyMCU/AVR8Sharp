@@ -683,9 +683,10 @@ public class Usart : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[UCSR0A] & FE, Is.EqualTo(0), "FE must clear after reading UDR");
 		}
 
-		[Test(Description = "Parity Error (UPE) is set for a frame with bad parity")]
+		[Test(Description = "Parity Error (UPE) is set for a frame with bad parity, with parity checking enabled (UPMn1 = 1)")]
 		public void ParityError()
 		{
+			Cpu.WriteData (UCSR0C, UPM1 | UCSZ0 | UCSZ1);
 			Cpu.WriteData (UCSR0B, RXEN);
 			_usart.WriteByte(0x42, immediate: true, parityError: true);
 
@@ -907,6 +908,7 @@ public class Usart : AvrTestBase
 		{
 			// Put every read-only bit up the way the hardware would: RXC and FE/UPE come with a
 			// bad frame, TXC and UDRE come from a completed transmission, DOR from an overrun.
+			Cpu.WriteData (UCSR0C, UPM1 | UCSZ_8BIT); // parity checking, which UPE needs
 			Cpu.WriteData (UCSR0B, RXEN | TXEN);
 			Cpu.Mmio.Data[UBRR0L] = 103; // 9600 @ 16 MHz
 			_usart.WriteByte (0x40, immediate: true);

@@ -113,6 +113,7 @@ public class UsartFidelity
 		[Test(Description = "FE, UPE and RXB8 belong to the frame at the head of the buffer and change when UDR is read")]
 		public void StatusFollowsTheHeadOfTheBuffer()
 		{
+			Cpu.WriteData(UCSR0C, 0x20 | UCSZ_8BIT); // UPM1: parity checking, which UPE needs
 			Cpu.WriteData(UCSR0B, RXEN | UCSZ2); // 9 data bits
 			_usart.WriteByte(0x141, immediate: true, frameError: true);
 			_usart.WriteByte(0x042, immediate: true, parityError: true);

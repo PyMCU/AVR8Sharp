@@ -1101,7 +1101,7 @@ public class UsartPeripheral
     /// complete now (<paramref name="immediate"/>) or one frame time later. <paramref name="value"/>
     /// holds the data bits, with the ninth in bit 8. <paramref name="frameError"/> models a zero
     /// first stop bit (FE; in multi-processor mode with 5 to 8 data bits, a data frame) and
-    /// <paramref name="parityError"/> a parity mismatch (UPE). Up to two frames wait in the receive
+    /// <paramref name="parityError"/> a parity mismatch (UPE, reported only while UPMn1 enables parity checking). Up to two frames wait in the receive
     /// buffer and a third in the shift register; a further start bit overwrites that third frame,
     /// and DOR is reported with the next frame read. Returns false when the frame cannot be taken:
     /// the receiver is disabled, another frame is still arriving, the USART is in master SPI mode, or its
@@ -1146,7 +1146,9 @@ public class UsartPeripheral
         if (!ignored)
         {
             _rxShiftData = value;
-            _rxShiftStatus = (byte)((frameError ? UCSRA_FE : 0) | (parityError ? UCSRA_UPE : 0));
+            // "If Parity Check is not enabled the UPEn bit will always be read zero" (Receiver Error Flags): UPMn1 as
+            // it is when the frame is received
+            _rxShiftStatus = (byte)((frameError ? UCSRA_FE : 0) | (parityError && ParityEnabled ? UCSRA_UPE : 0));
             _rxShiftFull = true;
             RxShiftToBuffer();
             UpdateRxStatus();
