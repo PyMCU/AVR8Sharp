@@ -52,6 +52,8 @@ public class UsartPeripheral
         RxdPin = 0,
         TxdPort = 0x2b,
         TxdPin = 1,
+        XckPort = 0x2b,
+        XckPin = 4,
     };
 
     // ── ATmega2560 ──────────────────────────────────────────────────────────
@@ -73,6 +75,8 @@ public class UsartPeripheral
         RxdPin = 0,
         TxdPort = 0x2e,
         TxdPin = 1,
+        XckPort = 0x2e,
+        XckPin = 2,
     };
 
     /// <summary>ATmega2560 USART1: registers 0xC8-0xCE; RX 0x48, UDRE 0x4A, TX 0x4C.</summary>
@@ -91,6 +95,8 @@ public class UsartPeripheral
         RxdPin = 2,
         TxdPort = 0x2b,
         TxdPin = 3,
+        XckPort = 0x2b,
+        XckPin = 5,
     };
 
     /// <summary>ATmega2560 USART2: registers 0xD0-0xD6; RX 0x66, UDRE 0x68, TX 0x6A.</summary>
@@ -109,6 +115,8 @@ public class UsartPeripheral
         RxdPin = 0,
         TxdPort = 0x102,
         TxdPin = 1,
+        XckPort = 0x102,
+        XckPin = 2,
     };
 
     /// <summary>ATmega2560 USART3: registers 0x130-0x136; RX 0x6C, UDRE 0x6E, TX 0x70.</summary>
@@ -127,6 +135,8 @@ public class UsartPeripheral
         RxdPin = 0,
         TxdPort = 0x105,
         TxdPin = 1,
+        XckPort = 0x105,
+        XckPin = 2,
     };
 
     public static Dictionary<int, int> RxMasks { get; } = new Dictionary<int, int>
@@ -208,6 +218,20 @@ public class UsartPeripheral
     private int _rxHighSamples;
     private int _rxPinData;
     private bool _rxParityBit;
+    private GpioPort? _xckPort;
+    private readonly Action _xckEdgeAction;
+    private readonly Action<bool> _xckPinAction;
+    private ClockEventHandle _xckEvent;
+    private ulong _xckStart;
+    private int _xckEdge;
+    // The frame clocked on XCK, first bit in bit 0: how many bits are on TXD and how many were sampled
+    private bool _shiftLoaded;
+    private bool _shiftFromPin;
+    private int _shiftFrame;
+    private int _shiftLength;
+    private int _shiftSetUp;
+    private int _shiftSampled;
+    private bool _sampleRxd;
 
     public Action<byte>? OnByteTransmit { get; set; } = null;
     public Action<string>? OnLineTransmit { get; set; } = null;
@@ -222,7 +246,8 @@ public class UsartPeripheral
 
     /// <summary>
     /// Master SPI mode: called when a byte starts, with the byte sent; returns the byte the
-    /// slave sends back. With no callback the line reads high (0xFF).
+    /// slave sends back. With no callback the byte is shifted in from RXD (MISO) when the
+    /// pins are modelled, and reads 0xFF when they are not.
     /// </summary>
     public Func<byte, byte>? OnSpiTransfer { get; set; } = null;
 
@@ -247,8 +272,8 @@ public class UsartPeripheral
     }
 
     /// <summary>
-    /// True when the USART is in synchronous master mode (UMSEL1:0 = 01). In this mode
-    /// the baud divisor is f/(2·(UBRR+1)) and the U2X bit is ignored.
+    /// True when the USART is in synchronous mode (UMSEL1:0 = 01): master with XCK an output, slave
+    /// with it an input. As a master the baud divisor is f/(2·(UBRR+1)) and the U2X bit is ignored.
     /// </summary>
     public bool SyncMode
     {
@@ -380,6 +405,8 @@ public class UsartPeripheral
         _txEdgeAction = TxEdge;
         _rxdEdgeAction = RxdEdge;
         _rxSampleAction = RxSample;
+        _xckEdgeAction = XckEdge;
+        _xckPinAction = XckPinEdge;
 
         _rxCompleteAction = () =>
         {
@@ -460,6 +487,7 @@ public class UsartPeripheral
         {
             _cpu.Mmio.Data[_config.UCSRC] = value;
             UpdateCalculatedValues();
+            UpdateXck();
             OnConfigurationChange?.Invoke();
             return true;
         });
@@ -517,6 +545,7 @@ public class UsartPeripheral
     
     private void TxFrameEnd()
     {
+        _shiftLoaded = false;
         // Master SPI mode: the byte clocked in from the slave is complete with the byte sent
         if (MasterSpiMode && RxEnable) RxFrameEnd(_spiRxByte, false, false);
 
@@ -539,9 +568,26 @@ public class UsartPeripheral
         _txShiftBusy = true;
         _txBufferFull = false;
         _txFrameEnd = start + (ulong)_cachedCyclesPerChar;
+        var xck = _xckPort != null && (SyncMode || MasterSpiMode);
+        // "The Data Direction Register for the XCKn pin (DDR_XCKn) controls whether the clock source is internal
+        // (Master mode) or external (Slave mode)" (Clock Generation): a slave's frame waits for edges on XCK
+        if (xck && !_xckPort!.IsDdrOutput(_config.XckPin))
+        {
+            StartFrame(_txBuffer);
+            LoadShift(_txBuffer, true);
+            return;
+        }
+
         _txFrameEndEvent = _cpu.ScheduleClockEvent(_txCompleteAction, (int)((long)_txFrameEnd - (long)_clock.Cycles), _clock);
-        if (_txdDriven && !MasterSpiMode && _txdPort!.HasListeners) StartTxdFrame(start, _txBuffer);
+        if (_txdDriven && !xck && _txdPort!.HasListeners) StartTxdFrame(start, _txBuffer);
         StartFrame(_txBuffer);
+        // A master clocks XCK bit by bit while a host watches the port, or when MISO has to be sampled
+        if (xck && (_xckPort!.HasListeners || (_txdPort?.HasListeners ?? false) || (_rxdPort?.HasListeners ?? false) ||
+                    (MasterSpiMode && OnSpiTransfer == null)))
+        {
+            LoadShift(_txBuffer, false);
+            StartXck(start);
+        }
     }
 
     private void StartFrame(ushort frame)
@@ -609,19 +655,41 @@ public class UsartPeripheral
         }
     }
 
-    private void StartTxdFrame(ulong start, ushort value)
+    // The frame in the order of the wire, first bit in bit 0: start bit, data, parity and stop bits, or in master SPI
+    // mode the eight data bits in the order UDORD gives
+    private int WireFrame(ushort value, out int length)
     {
+        if (MasterSpiMode)
+        {
+            length = 8;
+            if (SpiDataOrder == SpiDataOrder.LsbFirst) return (byte)value;
+            var reversed = 0;
+            for (var i = 0; i < 8; i++)
+            {
+                if ((value & (0x80 >> i)) != 0) reversed |= 1 << i;
+            }
+            return reversed;
+        }
+
         var bits = BitsPerChar;
         var data = value & ((1 << bits) - 1);
         var frame = data << 1;
-        var length = 1 + bits;
+        length = 1 + bits;
         if (ParityEnabled)
         {
             var parity = (System.Numerics.BitOperations.PopCount((uint)data) & 1) ^ (ParityOdd ? 1 : 0);
             frame |= parity << length;
             length++;
         }
-        _txFrame = frame | -1 << length;
+        var stopBits = StopBits;
+        frame |= ((1 << stopBits) - 1) << length;
+        length += stopBits;
+        return frame;
+    }
+
+    private void StartTxdFrame(ulong start, ushort value)
+    {
+        _txFrame = WireFrame(value, out var length) | -1 << length;
         _txBit = 0;
         _txFrameStart = start;
         _cpu.CancelClockEvent(_txEdgeEvent);
@@ -677,6 +745,12 @@ public class UsartPeripheral
         var bit = _rxHighSamples >= 2;
         _rxSample = 0;
         _rxHighSamples = 0;
+        if (RxBit(bit)) ScheduleRxSample();
+    }
+
+    // One bit of a frame on RXD, from the start bit on; false when the frame is over
+    private bool RxBit(bool bit)
+    {
         var bits = BitsPerChar;
         if (_rxBit == 0)
         {
@@ -684,7 +758,7 @@ public class UsartPeripheral
             if (bit)
             {
                 StopRxdFrame();
-                return;
+                return false;
             }
             RxStartBit();
         }
@@ -702,11 +776,135 @@ public class UsartPeripheral
             var parity = ((System.Numerics.BitOperations.PopCount((uint)_rxPinData) & 1) ^ (ParityOdd ? 1 : 0)) != 0;
             StopRxdFrame();
             RxFrameEnd((ushort)_rxPinData, !bit, ParityEnabled && _rxParityBit != parity);
-            return;
+            return false;
         }
 
         _rxBit++;
-        ScheduleRxSample();
+        return true;
+    }
+
+    // Synchronous mode: "Each bit that follows the start bit will be sampled at the baud rate or XCKn clock"
+    // (Receiving Frames with 5 to 8 Data Bits), one sample a bit, on the edge UCPOL gives
+    private void SyncReceive(bool bit)
+    {
+        if (!_rxPinFrame)
+        {
+            if (bit || _rxBusyValue) return;
+            _rxPinFrame = true;
+            _rxBusyValue = true;
+            _rxBit = 0;
+            _rxPinData = 0;
+        }
+        RxBit(bit);
+    }
+
+    // XCK: in synchronous and master SPI mode the USART sets its level and DDR_XCKn its direction (PVOE = UMSEL,
+    // DDOE = 0 in Alternate Functions of Port D); it idles at UCPOL, so the first edge of a bit is its leading edge
+    private void UpdateXck()
+    {
+        if (_config.XckPort == 0) return;
+        if (_xckPort == null)
+        {
+            _xckPort = _cpu.GpioByPort.GetValueOrDefault(_config.XckPort);
+            if (_xckPort == null) return;
+            _xckPort.AddPeripheralInput(_config.XckPin, _xckPinAction);
+        }
+        var pin = (byte)(1 << _config.XckPin);
+        _cpu.CancelClockEvent(_xckEvent);
+        _xckPort.SetAlternateValue(_config.XckPin, XckIdleHigh);
+        _xckPort.OverridePins(pin, 0, 0, SyncMode || MasterSpiMode ? pin : (byte)0);
+    }
+
+    private bool XckIdleHigh => (_cpu.Mmio.Data[_config.UCSRC] & UCSRC_UCPOL) != 0;
+
+    // Synchronous mode changes data on the leading edge (Table 20-12); master SPI mode does with UCPHA set (Table 21-2)
+    private bool SetUpOnLeadingEdge => SyncMode || (_cpu.Mmio.Data[_config.UCSRC] & UCSRC_UCSZ0) != 0;
+
+    private void LoadShift(ushort value, bool fromPin)
+    {
+        _shiftFrame = WireFrame(value, out _shiftLength);
+        _shiftSetUp = 0;
+        _shiftSampled = 0;
+        _shiftLoaded = true;
+        _shiftFromPin = fromPin;
+        if (MasterSpiMode)
+        {
+            _sampleRxd = fromPin || OnSpiTransfer == null;
+            if (_sampleRxd) _spiRxByte = 0;
+        }
+        // UCPHA = 0: the first bit is on TXD before the first edge samples it
+        if (!SetUpOnLeadingEdge) ShiftEdge(true);
+    }
+
+    // The master's clock: a half period of UBRR + 1 cycles, so a bit takes 2 (UBRR + 1) (Table 20-1, Synchronous Master mode)
+    private void StartXck(ulong start)
+    {
+        _cpu.CancelClockEvent(_xckEvent);
+        _xckStart = start;
+        _xckEdge = 0;
+        _xckPort!.SetAlternateValue(_config.XckPin, XckIdleHigh);
+        if (!SetUpOnLeadingEdge && ScheduleXckEdge()) return;
+        XckEdge();
+    }
+
+    // Edge 2n is the leading edge of bit n: at the start of the bit when data changes on it, in mid-bit otherwise
+    private bool ScheduleXckEdge()
+    {
+        var halfBits = SetUpOnLeadingEdge ? _xckEdge : _xckEdge + 1;
+        var due = _xckStart + (ulong)(halfBits * (UBRR + 1));
+        if (due <= _clock.Cycles) return false;
+        _xckEvent = _cpu.ScheduleClockEvent(_xckEdgeAction, (int)(due - _clock.Cycles), _clock);
+        return true;
+    }
+
+    private void XckEdge()
+    {
+        var setUpLeading = SetUpOnLeadingEdge;
+        var idle = XckIdleHigh;
+        do
+        {
+            var leading = (_xckEdge & 1) == 0;
+            _xckPort!.SetAlternateValue(_config.XckPin, leading != idle);
+            ShiftEdge(leading == setUpLeading);
+            if (++_xckEdge == 2 * _shiftLength) return;
+        } while (!ScheduleXckEdge());
+    }
+
+    // A slave shifts on the edges it sees on XCK. The datasheet limits them to fosc / 4 (External Clock); faster
+    // edges are taken all the same, without the two-cycle delay of the synchronisation register.
+    private void XckPinEdge(bool level)
+    {
+        if (!(SyncMode || MasterSpiMode) || !_clock.Running || _xckPort!.IsDdrOutput(_config.XckPin)) return;
+        var leading = level != XckIdleHigh;
+        ShiftEdge(leading == SetUpOnLeadingEdge);
+    }
+
+    // "Data input (on RxDn) is sampled at the opposite XCKn clock edge of the edge the data output (TxDn) is changed"
+    // (Synchronous Clock Operation)
+    private void ShiftEdge(bool setUp)
+    {
+        if (setUp)
+        {
+            if (!_shiftLoaded || _shiftSetUp == _shiftLength) return;
+            var high = ((_shiftFrame >> _shiftSetUp++) & 1) != 0;
+            _txdPort?.SetAlternateValue(_config.TxdPin, high);
+            return;
+        }
+
+        var rxd = _rxdPort != null && _rxdPort.ReadPin(_config.RxdPin);
+        if (!MasterSpiMode && RxEnable) SyncReceive(rxd);
+        // A frame loaded while XCK was in mid-bit starts at the next edge that sets data up
+        if (!_shiftLoaded || _shiftSampled == _shiftSetUp) return;
+        if (MasterSpiMode && _sampleRxd && rxd)
+        {
+            _spiRxByte |= (byte)(SpiDataOrder == SpiDataOrder.LsbFirst ? 1 << _shiftSampled : 0x80 >> _shiftSampled);
+        }
+        if (++_shiftSampled == _shiftLength && _shiftFromPin)
+        {
+            // A slave's frame is out when its last bit is sampled; the next one waits for the next edges
+            _txFrameEnd = _clock.Cycles;
+            TxFrameEnd();
+        }
     }
 
     private void StopRxdFrame()
@@ -726,8 +924,10 @@ public class UsartPeripheral
         _cpu.CancelClockEvent(_txFrameEndEvent);
         _txShiftBusy = false;
         _txBufferFull = false;
+        _shiftLoaded = false;
         FlushReceiver();
         UpdatePins();
+        UpdateXck();
         _incomingRxBuffer = 0;
         _incomingFrameError = false;
         _incomingParityError = false;
@@ -868,4 +1068,7 @@ public class UsartConfig
     /// <summary>PORTx address of the port that holds TXD, or 0 when the pin is not modelled.</summary>
     public ushort TxdPort { get; set; }
     public byte TxdPin { get; set; }
+    /// <summary>PORTx address of the port that holds XCK, or 0 when the pin is not modelled.</summary>
+    public ushort XckPort { get; set; }
+    public byte XckPin { get; set; }
 }
