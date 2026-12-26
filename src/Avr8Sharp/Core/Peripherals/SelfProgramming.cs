@@ -194,9 +194,15 @@ public class SelfProgrammingPeripheral
     /// overrides with "AS2 • EXCLK" (EXCLK cleared, as the ATmega328P's text says for TOSC2). No sentence says DDGn and
     /// PORTGn read 0: they keep what is written, and the digital input is disabled (DIEOE AS2, DIEOV 0 without EXCLK).
     /// </summary>
+    /// <para>
+    /// And the JTAG pins PF4 to PF7 (TCK, TMS, TDO, TDI): "When the JTAG interface is enabled, this pin can not be used as
+    /// an I/O pin", enabled when "the JTAGEN Fuse is programmed" (high fuse bit 6) and JTD in MCUCR is zero. Table 13-19
+    /// overrides their driver and their digital input (DIEOE JTAGEN, DIEOV 0); no sentence says DDFn and PORTFn read 0.
+    /// </para>
     public static FusePinSet[] Atmega2560StatePins(int fuses, Func<ushort, byte> read)
     {
-        return [new(0x34, 0, (byte)(!As2(read) ? 0 : Exclk(read) ? 0x10 : 0x18), 0)];
+        var jtag = !Unprogrammed(fuses, 14) && (read(0x55) & 0x80) == 0;
+        return [new(0x34, 0, (byte)(!As2(read) ? 0 : Exclk(read) ? 0x10 : 0x18), 0), new(0x31, 0, (byte)(jtag ? 0xf0 : 0), 0)];
     }
 
     /// <summary>ATmega2560: the clock and RESET pins are its own; "The divided system clock can be output on the PE7 pin".</summary>
@@ -278,6 +284,8 @@ public class SelfProgrammingPeripheral
         FusePins = Atmega2560FusePins,
         StatePins = Atmega2560StatePins,
         Assr = 0xb6,
+        Jtd = 0x55,
+        Ocdr = 0x51,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
@@ -406,6 +414,12 @@ public class SelfProgrammingPeripheral
     private ClockEventHandle _expireEvent;
     private ClockEventHandle _ivceEvent;
     private readonly Func<ushort, byte> _readRegister;
+    // The JTD value written once, and the end of the four cycles in which a second write of it changes the bit
+    private bool _jtdArmed;
+    private byte _jtdPending;
+    private ulong _jtdWindowEnd;
+    // IDRD of OCDR: set by a write, cleared only by a debugger (and a reset)
+    private bool _idrd;
     // The end of the four cycles in which BODS can be set, and the clock event that clears it three cycles later
     private ulong _bodsWindowEnd;
     private Action? _clearBodsAction;
@@ -631,6 +645,18 @@ public class SelfProgrammingPeripheral
         // Registered after the other hooks of MCUCR (PUD, IVSEL and IVCE, the ATtinies' sleep and sense bits), which
         // store their bits: this one runs last and sets BODS and BODSE alone
         if (config.BodControl != 0) cpu.Mmio.RegisterWrite(config.BodControl, WriteBodControl);
+        // After the hooks of PUD and of IVSEL and IVCE
+        if (config.Jtd != 0) cpu.Mmio.RegisterWrite(config.Jtd, WriteJtd);
+        if (config.Ocdr != 0)
+        {
+            // "When the CPU reads the OCDR Register the 7 LSB will be from the OCDR Register, while the MSB is the IDRD bit"
+            cpu.Mmio.RegisterWrite(config.Ocdr, (_, _, _, _) =>
+            {
+                _idrd = true;
+                return false;
+            });
+            cpu.Mmio.RegisterRead(config.Ocdr, address => (byte)((cpu.Mmio.Data[address] & 0x7f) | (_idrd ? 0x80 : 0)));
+        }
         // After the timer's own hook, which stores AS2 and EXCLK
         if (config.Assr != 0) cpu.Mmio.RegisterWrite(config.Assr, (_, _, _, _) =>
         {
@@ -972,6 +998,31 @@ public class SelfProgrammingPeripheral
         return true;
     }
 
+    // "The application software must write this bit to the desired value twice within four cycles to change its value"
+    private bool WriteJtd(byte value, byte oldValue, ushort address, byte mask)
+    {
+        const byte jtd = 0x80;
+        var desired = (byte)(((oldValue & ~mask) | (value & mask)) & jtd);
+        var current = (byte)(oldValue & jtd);
+        var next = current;
+        if (desired == current) _jtdArmed = false;
+        else if (_jtdArmed && _jtdPending == desired && _cpu.Cycles < _jtdWindowEnd)
+        {
+            next = desired;
+            _jtdArmed = false;
+        }
+        else
+        {
+            _jtdArmed = true;
+            _jtdPending = desired;
+            _jtdWindowEnd = _cpu.Cycles + 4;
+        }
+        var data = _cpu.Mmio.Data;
+        data[address] = (byte)((data[address] & ~jtd) | next);
+        if (next != current) ApplyFusePins();
+        return true;
+    }
+
     // Holds interrupts each cycle until IVCE clears: "If IVSEL is not written, interrupts remain disabled for four cycles"
     private void IvceTick()
     {
@@ -1000,7 +1051,9 @@ public class SelfProgrammingPeripheral
         _bodsWindowEnd = 0;
         // Read by Cpu.Reset once the handlers have run: the fuses and the clock as they are at this reset
         UpdateResetDelay();
-        // ASSR and MCUCR read zero again
+        // ASSR and MCUCR (JTD) read zero again
+        _jtdArmed = false;
+        _idrd = false;
         ApplyFusePins();
     }
 }
@@ -1057,6 +1110,10 @@ public class SelfProgrammingConfig
     public Func<int, Func<ushort, byte>, FusePinSet[]>? StatePins { get; set; }
     /// <summary>Data address of ASSR, whose AS2 and EXCLK <see cref="StatePins"/> reads; 0 for none.</summary>
     public ushort Assr { get; set; }
+    /// <summary>Data address of MCUCR on a part with JTD in its bit 7 (the ATmega2560); 0 for none.</summary>
+    public ushort Jtd { get; set; }
+    /// <summary>Data address of the On-chip Debug Register (the ATmega2560's OCDR); 0 for none.</summary>
+    public ushort Ocdr { get; set; }
     /// <summary>Data address of the register with BODS and BODSE (MCUCR, or BODCR on the ATtiny13A); 0 on a part without BOD disable.</summary>
     public ushort BodControl { get; set; }
     /// <summary>The BODS bit of <see cref="BodControl"/>.</summary>
