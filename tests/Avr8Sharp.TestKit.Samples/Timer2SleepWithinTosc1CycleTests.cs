@@ -55,9 +55,10 @@ d:      dec r24
     }
 
     // From the wake-up to the SLEEP: the four cycles of the halt, five of the interrupt response, RETI (5), INC (1), LDI (1),
-    // the loop (3 n - 1) and RJMP (2): 3 n + 17 cycles. A TOSC1 cycle is 488.28 of them: n = 156 sleeps at 485, n = 158 at 491
-    [TestCase(156, 1, TestName = "MegaSleepingAgain485CyclesAfterTheWakeUpFailsToWakeUp")]
-    [TestCase(158, 8, TestName = "MegaSleepingAgain491CyclesAfterTheWakeUpIsWokenByEachOverflow")]
+    // the loop (3 n - 1), RJMP (2) and one more: SLEEP runs in cycle W + 3 n + 18, and the chip is awake 3 n + 19 cycles,
+    // to the end of SLEEP's own. A TOSC1 cycle is 488.28 of them: n = 156 is awake 487, n = 158 is awake 493
+    [TestCase(156, 1, TestName = "MegaAwake487CyclesFromTheWakeUpFailsToWakeUp")]
+    [TestCase(158, 8, TestName = "MegaAwake493CyclesFromTheWakeUpIsWokenByEachOverflow")]
     public void MegaBoundaryOfTheTosc1Cycle(int delay, int wakes)
     {
         var mega = new ArduinoMegaSimulation();

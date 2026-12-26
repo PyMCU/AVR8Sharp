@@ -1844,9 +1844,10 @@ public class TimerPeripheral
         // wake up". The wake-up is where the start-up time ends: "After wake-up, the MCU is halted for four cycles"
         // (20.8), "halted for four cycles in addition to the start-up time" (11.1). clkI/O stops in power-save and ADC
         // noise reduction and comes back there, so the I/O cycles since the last sleep are the time since the wake-up.
-        // The loss is that sleep's: each sleep decides afresh, so one entered later than that loses nothing
+        // The chip is awake from the start of the wake-up's cycle to the end of the SLEEP's own, which counts. The loss is
+        // that sleep's: each sleep decides afresh, so one entered later than that loses nothing
         _interruptLogicNotReset = deep && timerRaised && _config.SleepWithinTosc1CycleLosesInterrupt && _ioClock != null &&
-                                  (_ioClock.Cycles - _ioCyclesAtSleep) * _crystalFrequency < _clockFrequency;
+                                  (_ioClock.Cycles - _ioCyclesAtSleep + 1) * _crystalFrequency < _clockFrequency;
         if (!_async) return;
         // ATmega328P 18.9: "If re-entering sleep mode within the TOSC1 cycle, the interrupt will immediately occur and the
         // device wake up again ... within one TOSC1 cycle from the first interrupt": counted from the interrupt
