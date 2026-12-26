@@ -312,6 +312,7 @@ public unsafe partial class Cpu
 		Mmio = new MmioController (sramBytes + RegisterSpace);
 		_ram = Mmio.Data;
 		_data = Mmio.DataPtr;
+		_stackLimit = _ram.Length;
 
 		ProgramMemory = GC.AllocateArray<ushort>(program.Length, pinned: true);
 		fixed (ushort* p = ProgramMemory) _flash = p;
@@ -331,6 +332,7 @@ public unsafe partial class Cpu
 		Mmio = new MmioController (sramBytes + RegisterSpace);
 		_ram = Mmio.Data;
 		_data = Mmio.DataPtr;
+		_stackLimit = _ram.Length;
 
 		ProgramMemory = GC.AllocateArray<ushort>((program.Length + 1) / 2, pinned: true);
 		fixed (ushort* p = ProgramMemory) _flash = p;

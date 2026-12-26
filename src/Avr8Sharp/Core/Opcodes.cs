@@ -129,9 +129,9 @@ public static unsafe class Opcodes
         var sp = cpu.GetReg16(93);
         if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
-        if (sp < cpu._ram.Length)
+        if (sp < cpu._stackLimit)
         {
-            cpu._ram[sp] = (byte)(ret & 255);
+            cpu._data[sp] = (byte)(ret & 255);
             cpu._ram[sp - 1] = (byte)((ret >> 8) & 255);
             if (cpu.Pc22Bits)
             {
@@ -222,9 +222,9 @@ public static unsafe class Opcodes
         var eind = cpu._data[0x5c];
         if (sp - 2 < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - 2, cpu.StackLowLimit);
-        if (sp < cpu._ram.Length)
+        if (sp < cpu._stackLimit)
         {
-            cpu._ram[sp] = (byte)(retAddr & 255);
+            cpu._data[sp] = (byte)(retAddr & 255);
             cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
             cpu._ram[sp - 2] = (byte)((retAddr >> 16) & 255);
         }
@@ -328,9 +328,9 @@ public static unsafe class Opcodes
         var sp = cpu.GetReg16(93);
         if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
-        if (sp < cpu._ram.Length)
+        if (sp < cpu._stackLimit)
         {
-            cpu._ram[sp] = (byte)(retAddr & 255);
+            cpu._data[sp] = (byte)(retAddr & 255);
             cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
             if (cpu.Pc22Bits)
             {
@@ -648,7 +648,7 @@ public static unsafe class Opcodes
     {
         var value = cpu.GetReg16(93) + 1;
         // Beyond the data array: external memory if there is any, else the stack has underflowed
-        var popped = value < cpu._ram.Length ? cpu._ram[value] : (byte)cpu.PopBeyondData(value, 1, "POP");
+        var popped = value < cpu._stackLimit ? cpu._data[value] : (byte)cpu.PopBeyondData(value, 1, "POP");
         cpu.SetReg16(93, (ushort)value);
         cpu._data[(opcode & 0x1f0) >> 4] = popped;
         cpu.Cycles++;
@@ -660,7 +660,7 @@ public static unsafe class Opcodes
         var value = cpu.GetReg16(93);
         if (value < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, value, cpu.StackLowLimit);
-        if (value < cpu._ram.Length) cpu._ram[value] = cpu._data[(opcode & 0x1f0) >> 4];
+        if (value < cpu._stackLimit) cpu._data[value] = cpu._data[(opcode & 0x1f0) >> 4];
         else cpu.PushBeyondData(value, cpu._data[(opcode & 0x1f0) >> 4], 1);
         cpu.SetReg16(93, (ushort)(value - 1));
         cpu.Cycles++;
@@ -674,9 +674,9 @@ public static unsafe class Opcodes
         var sp = cpu.GetReg16(93);
         if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
             throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
-        if (sp < cpu._ram.Length)
+        if (sp < cpu._stackLimit)
         {
-            cpu._ram[sp] = (byte)(retAddr & 255);
+            cpu._data[sp] = (byte)(retAddr & 255);
             cpu._ram[sp - 1] = (byte)((retAddr >> 8) & 255);
             if (cpu.Pc22Bits)
             {
@@ -695,9 +695,9 @@ public static unsafe class Opcodes
     {
         var i = cpu.GetReg16(93) + (cpu.Pc22Bits ? 3 : 2);
         int target;
-        if (i < cpu._ram.Length)
+        if (i < cpu._stackLimit)
         {
-            target = (cpu._ram[i - 1] << 8) + cpu._ram[i];
+            target = (cpu._ram[i - 1] << 8) + cpu._data[i];
             if (cpu.Pc22Bits)
             {
                 target |= cpu._ram[i - 2] << 16;
@@ -717,9 +717,9 @@ public static unsafe class Opcodes
     {
         var i = cpu.GetReg16(93) + (cpu.Pc22Bits ? 3 : 2);
         int target;
-        if (i < cpu._ram.Length)
+        if (i < cpu._stackLimit)
         {
-            target = (cpu._ram[i - 1] << 8) + cpu._ram[i];
+            target = (cpu._ram[i - 1] << 8) + cpu._data[i];
             if (cpu.Pc22Bits)
             {
                 target |= cpu._ram[i - 2] << 16;

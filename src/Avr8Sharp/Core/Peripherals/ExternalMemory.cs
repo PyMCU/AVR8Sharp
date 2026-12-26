@@ -30,8 +30,9 @@ namespace AVR8Sharp.Core.Peripherals;
 /// </para>
 /// <para>
 /// Internal accesses by LD, LDS, LDD, ST, STS and STD to the internal SRAM put the address on the bus and pulse
-/// ALE, without RD and WR. Not modelled: the same for PUSH, POP, the calls, the returns and the interrupt entry
-/// on a stack in the internal SRAM, and for accesses to the registers and the I/O space. A host that calls
+/// ALE, without RD and WR, and so do the bytes PUSH, POP, the calls, the returns and the interrupt entry move on
+/// a stack there (one byte a cycle, in the last cycles of the instruction). Not modelled: accesses to the
+/// registers and the I/O space. A host that calls
 /// <see cref="Cpu.ReadData"/> or <see cref="Cpu.WriteData"/> at an external address is charged the extra
 /// cycles as an instruction would be.
 /// </para>
@@ -132,6 +133,9 @@ public sealed class ExternalMemoryPeripheral
         if (enabled && !_installed) Install();
         if (enabled != _enabled && _installed) HookInternalReads(enabled);
         _enabled = enabled;
+        // The stack instructions take their slow path from the start of the internal SRAM while SRE is set, so
+        // that StackByte sees their bytes; from the end of the data array otherwise, as on a chip without it
+        _cpu._stackLimit = enabled ? _config.SramStart : _cpu._ram.Length;
         // Table 9-2: SRL2:0 = 00x make the whole external space the upper sector, n >= 2 puts the limit at n * 0x2000
         var srl = (xmcra >> 4) & 7;
         _upperStart = srl < 2 ? _config.InternalEnd + 1 : srl * 0x2000;
@@ -213,13 +217,23 @@ public sealed class ExternalMemoryPeripheral
         return false;
     }
 
+    /// <summary>
+    /// A byte a stack instruction pushes to or pops from the internal SRAM, with SRE set: an internal access whose
+    /// address goes out in cycle <paramref name="t2"/>. The datasheet gives no timing for the bytes of a call, a
+    /// return or the interrupt entry; they take the last cycles of the instruction, one each.
+    /// </summary>
+    internal void StackByte(int address, ulong t2)
+    {
+        if (address >= _config.SramStart) BusCycle((ushort)address, 0, Access.Internal, 0, t2 - 1);
+    }
+
     private enum Access { Internal, Read, Write }
 
     /// <summary>
     /// Figures 9-3 to 9-6 on the pins, for an access at bus address <paramref name="bus"/> with the wait-state
     /// setting <paramref name="wait"/> (SRWn1:0). Restores the cycle counter it moves to date the edges.
     /// </summary>
-    private unsafe byte BusCycle(ushort bus, int wait, Access access, byte data)
+    private unsafe byte BusCycle(ushort bus, int wait, Access access, byte data, ulong at = ulong.MaxValue)
     {
         var portA = _portA;
         var keeper = portA != null && portA.Keeper != 0;
@@ -247,7 +261,8 @@ public sealed class ExternalMemoryPeripheral
         }
         var full = _readers != 0 || (portA?.HasListeners ?? false) || (_portC?.HasListeners ?? false) || (_portG?.HasListeners ?? false);
         // The bytes of a call or a return follow each other
-        if (pc == _busPc && now == _busLeft && t1 < _busFree) t1 = _busFree;
+        if (at != ulong.MaxValue) t1 = at;
+        else if (pc == _busPc && now == _busLeft && t1 < _busFree) t1 = _busFree;
         _busPc = pc;
         _busLeft = now;
         // Table 9-3: SRWn1:0 = 11 waits two cycles during the strobe and one before the next address

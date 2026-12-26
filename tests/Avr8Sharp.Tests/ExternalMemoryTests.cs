@@ -48,6 +48,9 @@ public class ExternalMemoryTests<TDecoder> : AvrTestBase where TDecoder : struct
 	// 8 KB SRAM and the extended I/O space: the data array ends at 0x21FF, as on the chip
 	protected override ushort SramByteCount => 0x2100;
 
+	// 256 KB of flash: a 22-bit program counter, three bytes of return address, as on the ATmega2560
+	protected override int FlashByteCount => 0x40000;
+
 	protected override void SetupPeripherals ()
 	{
 		_decoder = new TDecoder ();
@@ -625,6 +628,188 @@ public class ExternalMemoryTests<TDecoder> : AvrTestBase where TDecoder : struct
 		log.Clear ();
 		RunAt (2);
 		Assert.That (log, Is.EqualTo (new[] { "1: A=12", "1: AD=34", "1: ALE=1", "2: ALE=0", "2: AD=Z" }));
+	}
+
+	// ── The stack in the internal SRAM: "also an internal access will cause activity on address, data and ALE ports,
+	// but the RD and WR strobes will not toggle during internal access" ───────────────────────────────────────
+
+	// The low address of each byte put on AD7:0, with its cycle, and the cycles ALE rises on; RD and WR must not move
+	private static (string[] Addresses, string[] AleRises) BusBytes (List<string> log)
+	{
+		Assert.That (log.Where (entry => entry.Contains ("RD=") || entry.Contains ("WR=")), Is.Empty, "no strobe");
+		return (log.Where (entry => entry.Contains ("AD=") && !entry.EndsWith ("=Z")).ToArray (),
+			log.Where (entry => entry.EndsWith ("ALE=1")).Select (entry => entry.Split (':')[0]).ToArray ());
+	}
+
+	private void StackAt (int sp)
+	{
+		Cpu.Mmio.Data[93] = (byte)sp;
+		Cpu.Mmio.Data[94] = (byte)(sp >> 8);
+	}
+
+	[Test (Description = "PUSH and POP on the internal SRAM: the address of the byte in their second cycle with an ALE pulse, as ST and LD")]
+	public void PushAndPopShowTheirByte ()
+	{
+		Load ("push r16", "pop r17");
+		Cpu.WriteData (XMCRA, SRE);
+		StackAt (0x21ff);
+		Cpu.Mmio.Data[16] = 0x5a;
+		var log = Listen ();
+		Assert.That (RunAt (0), Is.EqualTo (2));
+		Assert.That (log, Is.EqualTo (new[] { "1: A=21", "1: AD=FF", "1: ALE=1", "2: ALE=0", "2: AD=Z" }));
+		log.Clear ();
+		Assert.That (RunAt (1), Is.EqualTo (2));
+		Assert.Multiple (() => {
+			Assert.That (log, Is.EqualTo (new[] { "1: AD=FF", "1: ALE=1", "2: ALE=0", "2: AD=Z" }), "A15:8 already hold 0x21");
+			Assert.That (Cpu.Mmio.Data[17], Is.EqualTo (0x5a));
+			Assert.That (Cpu.Sp, Is.EqualTo (0x21ff));
+		});
+	}
+
+	[Test (Description = "RCALL pushes three bytes in its four cycles, one a cycle from the second; RET pops them in its last three of five")]
+	public void RcallAndRetShowEachByte ()
+	{
+		Load ("rcall sub", "nop", "sub: ret");
+		Cpu.WriteData (XMCRA, SRE);
+		StackAt (0x21ff);
+		var log = Listen ();
+		Assert.That (RunAt (0), Is.EqualTo (4));
+		var (addresses, ale) = BusBytes (log);
+		Assert.Multiple (() => {
+			Assert.That (addresses, Is.EqualTo (new[] { "1: AD=FF", "2: AD=FE", "3: AD=FD" }), "low byte first, at SP, SP - 1, SP - 2");
+			Assert.That (ale, Is.EqualTo (new[] { "1", "2", "3" }));
+			Assert.That (log[0], Is.EqualTo ("1: A=21"));
+			Assert.That (log.Last (), Is.EqualTo ("4: AD=Z"));
+		});
+		log.Clear ();
+		Cpu.Cycles = 0;
+		_decoder.Decode (Cpu);
+		Assert.That (Cpu.Cycles, Is.EqualTo (5));
+		(addresses, ale) = BusBytes (log);
+		Assert.Multiple (() => {
+			Assert.That (addresses, Is.EqualTo (new[] { "2: AD=FD", "3: AD=FE", "4: AD=FF" }));
+			Assert.That (ale, Is.EqualTo (new[] { "2", "3", "4" }));
+			Assert.That (Cpu.Pc, Is.EqualTo (1u));
+			Assert.That (Cpu.Sp, Is.EqualTo (0x21ff));
+		});
+	}
+
+	[Test (Description = "CALL pushes the three bytes of the return address in the last three of its five cycles")]
+	public void CallShowsThreeBytes ()
+	{
+		Load ("call sub", "sub: nop");
+		Cpu.WriteData (XMCRA, SRE);
+		StackAt (0x1000);
+		var log = Listen ();
+		Assert.That (RunAt (0), Is.EqualTo (5));
+		var (addresses, ale) = BusBytes (log);
+		Assert.Multiple (() => {
+			Assert.That (log[0], Is.EqualTo ("2: A=10"));
+			Assert.That (addresses, Is.EqualTo (new[] { "2: AD=00", "3: AD=FF", "4: AD=FE" }));
+			Assert.That (ale, Is.EqualTo (new[] { "2", "3", "4" }));
+			Assert.That (Cpu.Mmio.Data[0x1000], Is.EqualTo (2), "the return address, low byte");
+		});
+	}
+
+	[Test (Description = "ICALL and EICALL push like RCALL: three bytes from their second cycle")]
+	public void IcallAndEicallShowThreeBytes ()
+	{
+		Load ("icall", "eicall");
+		Cpu.WriteData (XMCRA, SRE);
+		foreach (var pc in new[] { 0, 1 }) {
+			StackAt (0x21ff);
+			Cpu.Mmio.Data[30] = 2;
+			Cpu.Mmio.Data[31] = 0;
+			var log = Listen ();
+			Assert.That (RunAt (pc), Is.EqualTo (4));
+			var (addresses, ale) = BusBytes (log);
+			Assert.That (ale, Is.EqualTo (new[] { "1", "2", "3" }), $"pc {pc}");
+			Assert.That (addresses.Select (entry => entry.Split (": ")[1]), Is.EqualTo (new[] { "AD=FF", "AD=FE", "AD=FD" }));
+		}
+	}
+
+	[Test (Description = "The interrupt entry pushes the program counter in the last three of its five cycles, and RETI pops it like RET")]
+	public void InterruptAndRetiShowEachByte ()
+	{
+		Load ("nop", "nop", "nop", "nop", "nop", "nop", "nop", "nop", "nop", "nop", "nop", "nop", "nop", "nop", "nop", "nop", "reti");
+		Cpu.WriteData (XMCRA, SRE);
+		StackAt (0x2100);
+		Cpu.Mmio.Data[95] = 0x80;
+		Cpu.Mmio.Data[0x6e] = 1;
+		Cpu.Pc = 1;
+		Cpu.SetInterruptFlag (new AVR8Sharp.Core.InterruptConfig (0x10, 0x6e, 1, 0x35, 1));
+		var log = Listen ();
+		Cpu.Cycles = 0;
+		Cpu.Tick ();
+		var (addresses, ale) = BusBytes (log);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Pc, Is.EqualTo (0x10u));
+			Assert.That (addresses, Is.EqualTo (new[] { "2: AD=00", "3: AD=FF", "4: AD=FE" }));
+			Assert.That (ale, Is.EqualTo (new[] { "2", "3", "4" }));
+		});
+		log.Clear ();
+		Cpu.Cycles = 0;
+		_decoder.Decode (Cpu);
+		(addresses, ale) = BusBytes (log);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Pc, Is.EqualTo (1u));
+			Assert.That (addresses, Is.EqualTo (new[] { "2: AD=FE", "3: AD=FF", "4: AD=00" }));
+			Assert.That (ale, Is.EqualTo (new[] { "2", "3", "4" }));
+		});
+	}
+
+	[Test (Description = "With SRE clear the stack instructions show nothing on the pins")]
+	public void WithoutSreTheStackShowsNothing ()
+	{
+		Load ("push r16", "pop r17", "rcall sub", "sub: ret");
+		Cpu.WriteData (XMCRA, SRE);
+		Cpu.WriteData (XMCRA, 0);
+		StackAt (0x21ff);
+		var log = Listen ();
+		Cpu.Mmio.Data[16] = 0x77;
+		RunInstructions (4);
+		Assert.Multiple (() => {
+			Assert.That (log, Is.Empty);
+			Assert.That (Cpu.Mmio.Data[17], Is.EqualTo (0x77));
+			Assert.That (Cpu.Pc, Is.EqualTo (3u));
+		});
+	}
+
+	[TestCase (false, TestName = "The stack limits hold as before with SRE clear")]
+	[TestCase (true, TestName = "The stack limits hold as before with SRE set")]
+	public void StackLimitsHoldAsBefore (bool sre)
+	{
+		Load ("push r16", "rcall sub", "pop r17", "sub: ret");
+		if (sre) Cpu.WriteData (XMCRA, SRE);
+		Cpu.StackLowLimit = 0x1000;
+		StackAt (0x0fff);
+		var push = Assert.Throws<AVR8Sharp.Core.AvrStackOverflowException> (() => RunAt (0));
+		StackAt (0x1001);
+		var call = Assert.Throws<AVR8Sharp.Core.AvrStackOverflowException> (() => RunAt (1));
+		Assert.That (Cpu.Sp, Is.EqualTo (0x1001), "nothing pushed");
+		Cpu.StackLowLimit = 0;
+		// The top of the data array: a pop past it underflows without the interface and reaches the external memory with it
+		StackAt (0x21ff);
+		if (sre) {
+			_xmem.Memory[0x2200] = 0x42;
+			RunAt (2);
+			Assert.That (Cpu.Mmio.Data[17], Is.EqualTo (0x42));
+			// RET across the end of the internal SRAM: 0x21FF inside, 0x2200 and 0x2201 outside
+			StackAt (0x21fe);
+			Cpu.Mmio.Data[0x21ff] = 0;
+			_xmem.Memory[0x2200] = 0;
+			_xmem.Memory[0x2201] = 0x05;
+			RunAt (3);
+			Assert.That (Cpu.Pc, Is.EqualTo (5u));
+		} else {
+			Assert.Throws<AVR8Sharp.Core.AvrStackUnderflowException> (() => RunAt (2));
+			StackAt (0x21fe);
+			Assert.Throws<AVR8Sharp.Core.AvrStackUnderflowException> (() => RunAt (3));
+		}
+		Assert.Multiple (() => {
+			Assert.That (push!.Message, Does.Contain ("0x0FFF"));
+			Assert.That (call!.Message, Does.Contain ("0x0FFF"));
+		});
 	}
 
 	[Test (Description = "Back-to-back accesses: the high address stays (\"Prev. addr.\") and a second load starts its own ALE pulse in its T1, the T4 of the first")]

@@ -26,16 +26,16 @@ public static class Interrupt
 		var sp = cpu.GetReg16(93);
 		if (sp - (cpu.Pc22Bits ? 2 : 1) < cpu.StackLowLimit)
 			throw new AvrStackOverflowException(cpu.Pc, sp - (cpu.Pc22Bits ? 2 : 1), cpu.StackLowLimit);
-		if (sp < cpu._ram.Length)
+		if (sp < cpu._stackLimit)
 		{
-			cpu._ram[sp] = (byte)(cpu.Pc & 0xff);
+			cpu._data[sp] = (byte)(cpu.Pc & 0xff);
 			cpu._ram[sp - 1] = (byte)(cpu.Pc >> 8 & 0xff);
 			if (cpu.Pc22Bits)
 			{
 				cpu._ram[sp - 2] = (byte)(cpu.Pc >> 16 & 0xff);
 			}
 		}
-		else cpu.PushBeyondData (sp, cpu.Pc, cpu.Pc22Bits ? 3 : 2);
+		else cpu.PushBeyondData (sp, cpu.Pc, cpu.Pc22Bits ? 3 : 2, 2);
 		cpu.SetReg16(93, (ushort)(sp - (cpu.Pc22Bits ? 3 : 2)));
 		cpu._data[95] &= 0x7f;
 		// Interrupt response is 4 cycles with a 16-bit PC and 5 with a 22-bit PC (3-byte push).
