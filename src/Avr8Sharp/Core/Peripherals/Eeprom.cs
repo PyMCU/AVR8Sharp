@@ -137,8 +137,9 @@ public class EepromPeripheral
             // Write
             if ((eecr & EEPE) != 0)
             {
-                // If EEMPE is zero, setting EEPE will have no effect.
-                if (!writeEnabled)
+                // If EEMPE is zero, setting EEPE will have no effect; nor does it while self-programming writes the flash:
+                // "The EEPROM can not be programmed during a CPU write to the Flash memory" (megas; the ATtinies halt the CPU)
+                if (!writeEnabled || cpu._selfProgramming?.Busy == true)
                 {
                     if (cpu.Cycles >= _writeCompleteCycles) cpu.Mmio.Data[_config.EECR] &= ~EEPE & 0xFF;
                     return true;
