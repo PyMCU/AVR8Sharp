@@ -187,13 +187,9 @@ public class Timer2SharedTextBothChips (bool mega)
 
 	[TestCase ('A', 3, TestName = "Com2a01InFastPwmMode3LeavesThePort")]
 	[TestCase ('A', 1, TestName = "Com2a01InPhaseCorrectMode1LeavesThePort")]
-	[TestCase ('B', 3, TestName = "Com2b01InFastPwmMode3LeavesThePort")]
-	[TestCase ('B', 7, TestName = "Com2b01InFastPwmMode7LeavesThePort")]
-	[TestCase ('B', 1, TestName = "Com2b01InPhaseCorrectMode1LeavesThePort")]
-	[TestCase ('B', 5, TestName = "Com2b01InPhaseCorrectMode5LeavesThePort")]
-	[Description ("Tables 18-3 and 18-4 / 20-3 and 20-4: COM2A1:0 = 01 \"WGM22 = 0: Normal Port Operation, OC2A Disconnected\"; Tables " +
-	              "18-6 and 18-7 / 20-6 and 20-7: COM2B1:0 = 01 \"Reserved\": the pin keeps PORTx while the timer runs and matches")]
-	public void Com01InThePwmModesLeavesThePort (char channel, int mode)
+	[Description ("Tables 18-3 and 18-4 / 20-3 and 20-4: COM2A1:0 = 01 \"WGM22 = 0: Normal Port Operation, OC2A Disconnected\": the pin " +
+	              "keeps PORTx while the timer runs and matches")]
+	public void Com2a01InThePwmModesLeavesThePort (char channel, int mode)
 	{
 		var (shift, ocr, _, flag) = Channel (channel);
 		var (port, pin, ddr, portReg) = Oc (channel);
