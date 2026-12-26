@@ -93,9 +93,11 @@ mode selects, when the pin is high in rising mode, when it was high as the sleep
 falling mode. Firmware that enables the interrupt after waking finds a flag it did not
 expect, as the datasheet warns.
 
-`Cpu.OscillatorStartUpCycles` is that start-up time in CPU cycles, from the clock fuses. The
-Uno and Mega presets set 16,384 (their 16 MHz crystal), the ATtiny presets 6 (the internal RC
-oscillator). It is 0 on a custom board until set.
+`Cpu.OscillatorStartUpCycles` is that start-up time, from the clock fuses, in cycles of the
+clock source as the datasheets give it: the Uno and Mega presets set 16,384 (their 16 MHz
+crystal), the ATtiny presets 6 (the internal RC oscillator). It is divided by the CLKPR
+setting in force when the chip wakes, so with CLKPR at 8 the 16K CK of an Uno last 2,048 CPU
+cycles. It is 0 on a custom board until set.
 
 ### Running a sleeping chip
 

@@ -139,6 +139,8 @@ and the other API changes are in `CHANGELOG.md`.
   the programming time is over, and a new write has to wait for it, as firmware that polls
   EEPE does. EEAR and the EEPM bits cannot be changed during a write.
 - **SBI and CBI on EIFR, PCIFR and TIFRn** act on the addressed flag only.
+- **Reserved bits read as zero** on the presets, in every I/O register: a test that wrote 0xFF
+  to SMCR, EIMSK or PORTC of an Uno and read it back gets the bits that exist.
 - **Watchdog.** With WDIE and WDE both set, WDIE stays set after the time-out on the megas and
   the ATtiny13A until the WDT vector runs.
 - **EEPROM.** EEMPE and EEPE written to EECR in one write start no write: EEMPE has to be set

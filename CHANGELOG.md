@@ -660,6 +660,14 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   the chip for the time its clock fuses select (16K CK + 14 CK + 65 ms on the Uno and Mega
   presets), with every time base starting at the release. `Cpu.ResetDelayCycles`, `Cpu.InReset`;
   `AvrTestSimulation.Reset()` returns after the hold.
+- **Reserved bits stored what was written.** Each preset now carries the bits of every I/O
+  register that exist, taken row by row from the Register Summary of its datasheet (86
+  registers on the ATmega328P, 183 on the ATmega2560, 51, 59 and 35 on the ATtinies), and a
+  write never stores or hands to a peripheral a bit that does not exist. PORTC of an Uno has
+  no bit 7, RAMPZ of a Mega two bits, OSCCAL of the ATtiny13A seven.
+  `MmioController.SetImplementedBits`, `ReservedBits`, `AvrBuilder.WithReservedBits`.
+- **The start-up time after a wake-up ignored CLKPR.** The tables count cycles of the clock
+  source: with the clock divided by 8, the 16K CK of a crystal last 2,048 CPU cycles.
 - **BODS was an ordinary bit.** It is set only by its timed sequence and "is automatically
   cleared after three clock cycles".
 - **Timer/Counter1 of the ATtiny85 acted on a write at once.** Its registers, TCNT1 and its

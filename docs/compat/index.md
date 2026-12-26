@@ -52,6 +52,11 @@ Known limitations:
 - The fuses that act are BOOTRST, BOOTSZ, the boot lock bits, SELFPRGEN, CKDIV8, WDTON, and SUT
   with CKSEL for the start-up time after a sleep and the time-out after a reset; the frequency
   of the clock is the board's (`WithFrequency`), whatever CKSEL says.
+- Reserved bits read as zero: each preset declares, from the Register Summary of its
+  datasheet, which bits of every I/O register exist, and a write never stores a bit that does
+  not exist or passes it to a peripheral. A custom board does the same with
+  `AvrBuilder.WithReservedBits(ReservedBits.ATmega328P)` or `ReservedBits.Apply(cpu.Mmio, table)`.
+  The addresses the summaries mark as reserved are left as plain memory.
 - Each peripheral section of the [Peripherals](../peripherals/index.md) page lists what it
   does not model.
 - No ELF loading, and no state snapshot in C#. The EEPROM image of an `.eep` file loads through
