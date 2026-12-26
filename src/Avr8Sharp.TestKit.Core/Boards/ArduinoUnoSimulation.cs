@@ -80,7 +80,8 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
 
     /// <summary>
     /// Flash self-programming, fuses, lock bits and signature. BOOTRST starts unprogrammed; to run a
-    /// bootloader, load it beside the sketch, set <c>HighFuse = 0xDE</c> and reset.
+    /// bootloader, load it beside the sketch (<c>WithHex(bootloader, erase: false)</c>), set
+    /// <c>HighFuse = 0xDE</c> and reset.
     /// </summary>
     public SelfProgrammingPeripheral SelfProgramming { get; }
 

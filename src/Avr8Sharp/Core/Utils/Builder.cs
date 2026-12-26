@@ -8,7 +8,7 @@ public class AvrBuilder (AvrRunner @base, int flashSize = 0x8000)
 	readonly AvrRunner @base = @base;
 	public static AvrBuilder Create (int flashSize = 0x8000, int ramSize = 8192)
 	{
-		return new AvrBuilder (new AvrRunner (new byte[flashSize], ramSize), flashSize);
+		return new AvrBuilder (new AvrRunner (AvrRunner.ErasedFlash (flashSize), ramSize), flashSize);
 	}
 	
 	/// <summary>Sets the chip's first SRAM address (see <see cref="Cpu.RamStart"/>).</summary>

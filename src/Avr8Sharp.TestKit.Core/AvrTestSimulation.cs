@@ -104,7 +104,7 @@ public class AvrTestSimulation
 
     protected AvrTestSimulation(int flashSize, int sramBytes)
     {
-        Runner = new AvrRunner(new byte[flashSize], sramBytes);
+        Runner = new AvrRunner(AvrRunner.ErasedFlash(flashSize), sramBytes);
         _decoder = new NativeLutDecoder();
     }
 
@@ -126,9 +126,15 @@ public class AvrTestSimulation
     }
 
     /// <summary>Loads a program from an Intel HEX string (output of gcc, avra, avr-objcopy, PyMCU, etc.).</summary>
-    public AvrTestSimulation WithHex(string hexContent)
+    /// <param name="hexContent">The Intel HEX text.</param>
+    /// <param name="erase">
+    /// True, the default, erases the chip first: what the image does not name reads 0xFF, and an earlier
+    /// image is gone. False writes the image over what flash holds: <c>WithHex(sketch).WithHex(bootloader, erase: false)</c>
+    /// leaves both in flash.
+    /// </param>
+    public AvrTestSimulation WithHex(string hexContent, bool erase = true)
     {
-        Runner.LoadHex(hexContent);
+        Runner.LoadHex(hexContent, erase);
         return this;
     }
 
