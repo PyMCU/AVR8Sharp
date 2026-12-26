@@ -566,7 +566,9 @@ public class AdcPeripheral
         _cpu.OnSleep += _ =>
         {
             if (_cpu.SleepMode is not (SleepMode.Idle or SleepMode.AdcNoiseReduction) || _converting || _clock.PowerReduced) return;
-            if ((_cpu.Mmio.Data[_config.ADCSRA] & ADEN) != 0) StartConversion(StartKind.User);
+            // SLEEP takes one cycle and the mode is entered at its end: the conversion starts at the first rising edge
+            // after that moment, as one after ADSC starts at the first after the write lands
+            if ((_cpu.Mmio.Data[_config.ADCSRA] & ADEN) != 0) StartConversion(StartKind.User, Now + 1);
         };
 
         if (config.TriggerFlags != null) _cpu.InterruptFlagRaised += FlagRaised;
@@ -648,18 +650,21 @@ public class AdcPeripheral
 
     private enum StartKind { User, Auto, FreeRunning }
 
-    // The present moment on the ADC's clock; inside a clock event the cycle it was due on
-    private ulong Now => _clock.Cycles - (_cpu.Cycles - _cpu.EventCycle);
+    // The present moment on the ADC's clock: the landing of an instruction's write (the end of its cycle), the cycle of a
+    // clock event being served, the cycle in progress for the host (Cpu.EventCycle)
+    private ulong Now => _clock.Cycles + _cpu.EventCycle - _cpu.Cycles;
 
     /// <summary>
     /// Begins a conversion on the channel currently selected by ADMUX/MUX5, marking ADSC and
     /// the internal converting state. Shared by the firmware-initiated path, free-running
     /// auto-restart, and external auto-triggers.
     /// </summary>
-    private void StartConversion(StartKind kind)
+    private void StartConversion(StartKind kind) => StartConversion(kind, Now);
+
+    private void StartConversion(StartKind kind, ulong now)
     {
         _cpu.Mmio.Data[_config.ADCSRA] |= ADSC;
-        BeginConversion(SelectedInput(), kind);
+        BeginConversion(SelectedInput(), kind, now);
     }
 
     private AdcMuxInput SelectedInput()
@@ -714,7 +719,7 @@ public class AdcPeripheral
     }
 
     /// <summary>Converts <paramref name="input"/> as a conversion started by ADSC: from the next rising edge of the ADC clock, sampled after 1.5 ADC clocks (13.5 on the first), done after 13 (25).</summary>
-    public void OnADCRead(AdcMuxInput input) => BeginConversion(input, StartKind.User);
+    public void OnADCRead(AdcMuxInput input) => BeginConversion(input, StartKind.User, Now);
 
     // The ADC clock rises n/2 CPU cycles after the prescaler is reset and every n cycles after that. This places
     // the auto-triggered conversion, which starts with a prescaler reset, half an ADC clock after it, as the
@@ -732,10 +737,9 @@ public class AdcPeripheral
         return since >= 0 && (since / (long)n & 1) == 0;
     }
 
-    private void BeginConversion(AdcMuxInput input, StartKind kind)
+    private void BeginConversion(AdcMuxInput input, StartKind kind, ulong now)
     {
         var n = (ulong)Prescaler;
-        var now = Now;
         _startKind = kind;
         switch (kind)
         {
