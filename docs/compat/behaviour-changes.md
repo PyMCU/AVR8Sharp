@@ -97,6 +97,8 @@ and the other API changes are in `CHANGELOG.md`.
 - **The USART in master SPI mode** shifts its byte in from RXD when no `OnSpiTransfer` handler is
   set; it read 0xFF.
 - **The USI drives DO, SDA and SCL** through the port, and PORTB and DDRB keep their values.
+  In two-wire mode SDA and SCL have no pull-up: a host that plays the bus drives a released
+  line high instead of releasing the pin.
   Before, the outgoing bit was written into DDRB.
 - **An INTn edge sets INTFn while EIMSK masks it**, so the stale-edge interrupt right after
   `attachInterrupt` now happens, as on the chip.

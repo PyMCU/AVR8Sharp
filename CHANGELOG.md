@@ -693,6 +693,10 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   is present on an asynchronous external interrupt pin ... while the external interrupt is not
   enabled, the corresponding External Interrupt Flag will be set when resuming from the above
   mentioned Sleep mode."
+- **The USI kept its pull-ups in two-wire mode.** "Pull-ups on the SDA and SCL port pin are
+  disabled in Two-wire mode": a released line that is an input reads what the host puts on it.
+- **USICLK shifted in DI as it was at the strobe.** "The value shifted into the USI Data Register
+  is sampled the previous instruction cycle."
 - **A USIDR write and a clock on the same cycle both took effect.** "If a serial clock occurs at
   the same cycle the register is written, the register will contain the value written and no
   shift is performed."

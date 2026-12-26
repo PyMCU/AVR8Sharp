@@ -282,15 +282,21 @@ for (var bit = 7; bit >= 0; bit--)
 }
 ```
 
-For I2C, drive SDA and SCL low with `SetPinValue(pin, false)` and release them with
-`ReleasePin(pin)`. In the two-wire modes the USI makes both pins open-drain
-(`GpioPort.OpenCollector`), so while they are outputs a released line reads high, as with the
-bus pull-ups; while one is an input it reads its pull-up, the PORT bit.
+For I2C, drive SDA and SCL low with `SetPinValue(pin, false)`. In the two-wire modes the USI
+makes both pins open-drain (`GpioPort.OpenCollector`), so while they are outputs a released
+line reads high, as with the bus pull-ups. While one is an input it reads only what the host
+puts on it: "pull-ups on the SDA and SCL port pin are disabled in Two-wire mode", so a host
+that plays the bus drives a released line high with `SetPinValue(pin, true)`, as the pull-up
+resistors of a real bus do, where `ReleasePin(pin)` would leave it low.
 
 A custom board passes a `UsiConfig` (`UsiPeripheral.Attiny85UsiConfig`,
 `UsiPeripheral.AttinyX4UsiConfig`) to `AvrBuilder.AddUsi` or to the constructor, with Timer0 if
 the USI may take its clock from it. The older constructor that takes a port and pin numbers
 still works.
 
-Not modelled: no shift when a clock and a USIDR write land on the same cycle, the SDA delay,
-and the input synchroniser.
+When a write to USIDR and a clock land on the same cycle the register keeps the value written
+and does not shift, as the datasheet says; the clock is an edge from outside on USCK or a
+Timer/Counter0 compare match. A USICLK strobe shifts in DI as it was in the cycle before the
+write, so a change of DI that reaches the pin in the strobe's own cycle goes into the next
+strobe. The datasheet gives the delay on SDA in front of the start detector only as 50 to
+300 ns and no figure for a synchroniser on the USI's inputs: neither is modelled.
