@@ -163,4 +163,17 @@ public class Attiny84InstructionSetTests
             Assert.That(sim.Cpu.Pc, Is.EqualTo(1u));
         });
     }
+
+    [Test(Description = "Chapter 23: SPM \"Store Program Memory\" with no clock count; the emulator charges one cycle for a page buffer load, and 18.1/18.3 " +
+                        "\"the CPU is halted during the Page Erase\" adds the erase time (a choice for the load: the AVR instruction set manual is not this " +
+                        "chip's datasheet; written nowhere)")]
+    public void SpmPageLoadTakesOneCycle()
+    {
+        var sim = Load("ldi r16, 1\nout 0x37, r16\nspm\nbreak");
+        sim.SelfProgramming.ExtendedFuse = 0xFE;    // SELFPRGEN programmed
+        sim.RunInstructions(2);
+        var c = sim.Cpu.Cycles;
+        sim.RunInstructions(1);
+        Assert.That(sim.Cpu.Cycles - c, Is.EqualTo(1UL));
+    }
 }
