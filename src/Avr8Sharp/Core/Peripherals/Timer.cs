@@ -1035,6 +1035,7 @@ public class TimerPeripheral
         _wakeEvents = 0;
         _wakeWindowEnd = 0;
         _interruptLogicNotReset = false;
+        _raisedSinceSleep = false;
         _prescalerHeld = false;
         _highByteTemp = 0;
         _oc = 0;
@@ -1773,19 +1774,31 @@ public class TimerPeripheral
             _wakeWindowEnd = now + _prescalerTick;
         }
         _wakeEvents |= 1 << (int)name;
+        _raisedSinceSleep = true;
     }
+
+    // A flag of the timer on its crystal was raised since the last sleep began: its interrupt logic is the one to reset
+    private bool _raisedSinceSleep;
 
     // Timer/Counter2 sees a SLEEP: the interrupts of the TOSC1 cycle come again, and TCNT2 as read stands still
     private void EnteringSleep()
     {
         var mode = _cpu.SleepMode;
-        var tooSoon = _async && (mode is SleepMode.PowerSave or SleepMode.AdcNoiseReduction) && Now < _wakeWindowEnd;
+        var deep = _async && mode is SleepMode.PowerSave or SleepMode.AdcNoiseReduction;
+        var timerRaised = _raisedSinceSleep;
+        _raisedSinceSleep = false;
         // ATmega2560 20.8: "The interrupt logic needs one TOSC1 cycle to be reset. If the time between wake-up and
         // re-entering sleep mode is less than one TOSC1 cycle, the interrupt will not occur, and the device will fail to
-        // wake up". The loss is that sleep's: each sleep decides afresh, so one entered later than that loses nothing
-        _interruptLogicNotReset = tooSoon && _config.SleepWithinTosc1CycleLosesInterrupt;
+        // wake up". The wake-up is where the start-up time ends: "After wake-up, the MCU is halted for four cycles"
+        // (20.8), "halted for four cycles in addition to the start-up time" (11.1). clkI/O stops in power-save and ADC
+        // noise reduction and comes back there, so the I/O cycles since the last sleep are the time since the wake-up.
+        // The loss is that sleep's: each sleep decides afresh, so one entered later than that loses nothing
+        _interruptLogicNotReset = deep && timerRaised && _config.SleepWithinTosc1CycleLosesInterrupt && _ioClock != null &&
+                                  (_ioClock.Cycles - _ioCyclesAtSleep) * _crystalFrequency < _clockFrequency;
         if (!_async) return;
-        if (tooSoon && !_config.SleepWithinTosc1CycleLosesInterrupt)
+        // ATmega328P 18.9: "If re-entering sleep mode within the TOSC1 cycle, the interrupt will immediately occur and the
+        // device wake up again ... within one TOSC1 cycle from the first interrupt": counted from the interrupt
+        if (deep && Now < _wakeWindowEnd && !_config.SleepWithinTosc1CycleLosesInterrupt)
         {
             if ((_wakeEvents & 1 << (int)TimerEvent.Overflow) != 0) _cpu.SetInterruptFlag(_ovf);
             if ((_wakeEvents & 1 << (int)TimerEvent.CompareA) != 0) _cpu.SetInterruptFlag(_ocfa);
