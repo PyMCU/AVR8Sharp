@@ -98,8 +98,10 @@ public class SerialPowerReduction : AvrTestBase
 
 		Cpu.WriteData (PRR, 0);
 		Assert.That (Registers (UCSR0A, UCSR0B, UCSR0C, UBRR0L, UBRR0H), Is.EqualTo (before), "as before shutdown");
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC), "the TXC of the first frame, kept through the UDR write and the PRR write of a one");
+		Cpu.WriteData (UCSR0A, TXC);
 		Run (_usart.CyclesPerChar - 101);
-		Assert.That (Cpu.Mmio.Data[UCSR0A] & (TXC | UDRE), Is.EqualTo (UDRE), "the TXC of the first frame was cleared by the second's UDR write");
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & (TXC | UDRE), Is.EqualTo (UDRE));
 		Run (1);
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & TXC, Is.EqualTo (TXC), "the second frame ends where it would have");
 		Assert.That (sent, Is.EqualTo (new byte[] { 0x41, 0x42 }), "the byte written under PRR was not taken");

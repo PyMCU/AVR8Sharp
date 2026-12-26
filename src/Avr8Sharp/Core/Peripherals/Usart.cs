@@ -538,7 +538,8 @@ public class UsartPeripheral
         cpu.Mmio.RegisterWrite(_config.UDR, (value, _, _, _) =>
         {
             if (_clock.PowerReduced) return true;
-            _cpu.ClearInterrupt(_txc);
+            // TXCn stays as it is: "automatically cleared when a transmit complete interrupt is executed, or it can be
+            // cleared by writing a one to its bit location" (Transmitter Flags and Interrupts)
             // Written while UDRE is clear: ignored by the transmitter (19.10.1)
             if (_txBufferFull) return false;
             _txBuffer = (ushort)(value | (_cpu.Mmio.Data[_config.UCSRB] & UCSRB_TXB8) << 8);
