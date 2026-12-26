@@ -217,10 +217,15 @@ the minimum at every bit rate the table covers (a half period lasts 5 µs at 100
 at 400 kHz, whatever the CPU clock): the set-up time for a STOP (tSU;STO) and for a repeated
 START (tSU;STA) and the hold time after a START or a repeated START (tHD;STA) are one half
 period, and the bus free time between a STOP and the next START (tBUF) is two, counted from
-the last STOP on the bus, the master's own or another master's. The low and high periods of
-SCL are a half period each, as the frequency formula has them; at 400 kHz the low period,
-1.25 µs, is under the table's 1.3 µs. The data hold and set-up times, a quarter period each,
-are within the table at both rates.
+the last STOP on the bus, the master's own or another master's. The two megas differ in the
+low and high periods of SCL. On the ATmega328P they are a half period each, as the frequency
+formula has them (its Table 29-14 has no note on them; at 400 kHz the low period, 1.25 µs, is
+under the table's 1.3 µs). On the ATmega2560 the low period is two CPU cycles shorter than half
+the period and the high period two cycles longer, which is what notes 6 and 7 of its Table 31-7
+give ("fCK must be greater than 6MHz for the low time requirement to be strictly met at fSCL =
+100kHz", "not be strictly met for fSCL > 308kHz when fCK = 8MHz"); at TWBR 0, a period of 16
+cycles, that is 6 cycles low and 10 high. The data hold time is a quarter period and the data
+set-up time the rest of the low period, within the table at both rates on both chips.
 
 **Slave.** It listens to the pins while `BusOnPins` is true: its address (TWAR, TWAMR, the
 general call), the ACK from TWEA, data in both directions, a repeated START and a STOP. While
