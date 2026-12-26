@@ -1019,6 +1019,7 @@ public class TimerPeripheral
         _tnLine.Clear();
         _captureLine.Clear();
         _readHeld = false;
+        _upMatchA = _upMatchB = false;
         _wakeEvents = 0;
         _wakeWindowEnd = 0;
         _prescalerHeld = false;
@@ -1901,12 +1902,14 @@ public class TimerPeripheral
                 {
                     SetFlag(_ocfa, TimerEvent.CompareA);
                     if (_compA != 0) UpdateCompPin(_compA, 'A');
+                    if (_countingUp) _upMatchA = true;
                 }
 
                 if (prev == _ocrB)
                 {
                     SetFlag(_ocfb, TimerEvent.CompareB);
                     if (_compB != 0) UpdateCompPin(_compB, 'B');
+                    if (_countingUp) _upMatchB = true;
                 }
 
                 if (_hasOcrC && prev == _ocrC)
@@ -1928,6 +1931,7 @@ public class TimerPeripheral
                 }
 
                 if (_ocrUpdateMode == (_countingUp ? OcrUpdateMode.Bottom : OcrUpdateMode.Top)) UpdateOcrs();
+                if (!_countingUp && _config.Bits == 8) LevelAtTop();
             }
 
             blocked = -1;
@@ -1935,6 +1939,27 @@ public class TimerPeripheral
 
         return value & _max;
     }
+
+    /// <summary>
+    /// Phase correct PWM of the 8-bit timers at TOP, where a period of Figure 15-7 starts: "To ensure symmetry around
+    /// BOTTOM the OCnx value at MAX must correspond to the result of an up-counting Compare Match". The output was left
+    /// at the other level when "OCRnx changes its value from MAX" (at MAX it is "the same as the result of a
+    /// down-counting Compare Match") or when "the timer starts counting from a value higher than the one in OCRnx, and
+    /// for that reason misses the Compare Match": it takes the up-counting level here, a transition without a match.
+    /// With OCRnx at TOP it keeps the down-counting one, "continuously high" for the non-inverted output.
+    /// </summary>
+    private void LevelAtTop()
+    {
+        // COMnx = 2 clears on the up-counting match, 3 sets on it; the toggle of COM0A = 1 has no such level. A period
+        // whose up-counting match came has the output there already
+        if (!_upMatchA && _compA >= 2 && _ocrA < _cachedTop) UpdateCompA(_compA == 3 ? PinOverrideMode.Set : PinOverrideMode.Clear);
+        if (!_upMatchB && _compB >= 2 && _ocrB < _cachedTop) UpdateCompB(_compB == 3 ? PinOverrideMode.Set : PinOverrideMode.Clear);
+        _upMatchA = _upMatchB = false;
+    }
+
+    // An up-counting compare match came in the period running since the last TOP
+    private bool _upMatchA;
+    private bool _upMatchB;
 
     private void UpdateOcrs()
     {
