@@ -1188,11 +1188,17 @@ public class TwiPeripheral
     private void SdaChanged(bool high)
     {
         // SDA moving while SCL is high is a START (falling) or a STOP (rising)
-        if (!_pinsTaken || !BusOnPins || _clock.PowerReduced || !SclLevel) return;
-        // Only a START on an idle bus dates a start "at the same time": a repeated START leaves the bus busy
+        if (!_pinsTaken || !BusOnPins || !SclLevel) return;
+        // The START and STOP detectors need no clock (they wake the chip for the address match), so the state of the
+        // bus is kept with PRTWI set too. Only a START on an idle bus dates a start "at the same time": a repeated
+        // START leaves the bus busy.
         if (!high && !_busBusy) _busStartAt = ClockNow;
         _busBusy = !high;
-        if (_wire != Wire.None) return;
+        // The master needs its clock: a START that waits for the bus goes out when the clock runs again, if the bus is
+        // still free then. The event waits while the clock is stopped.
+        if (high && _startPending && !_clock.Running && !_cpu.IsClockEventPending(_pendingStartEvent))
+            _pendingStartEvent = _cpu.ScheduleClockEvent(_pendingStartAction ??= () => { if (!_busBusy) SendPendingStart(); }, 0, _clock);
+        if (_clock.PowerReduced || _wire != Wire.None) return;
         if (InsideFrame && _clock.Running)
         {
             SimulateBusError();
@@ -1208,14 +1214,19 @@ public class TwiPeripheral
         // The waiting START goes out only while TWSTA is still set and TWINT is clear: "TWI operation" waits on
         // TWINT, and with 0xA0 raised here "a START condition will be transmitted when the bus becomes free" once
         // the firmware writes TWINT with TWSTA (Slave Receiver status codes)
-        // The master needs clkI/O: in a sleep that stops it the START waits for the next STOP seen awake
-        if (high && _startPending && _clock.Running)
-        {
-            _startPending = false;
-            if ((_cpu.Mmio.Data[_config.TWCR] & (TWCR_TWSTA | TWCR_TWINT)) == TWCR_TWSTA && !BeginEvent(START_SCL_PERIODS, Wire.Start))
-                EventHandler.Start(false);
-        }
+        if (high && _startPending && _clock.Running) SendPendingStart();
         ApplyPins();
+    }
+
+    private ClockEventHandle _pendingStartEvent;
+    private Action? _pendingStartAction;
+
+    private void SendPendingStart()
+    {
+        if (!_startPending) return;
+        _startPending = false;
+        if ((_cpu.Mmio.Data[_config.TWCR] & (TWCR_TWSTA | TWCR_TWINT)) == TWCR_TWSTA && !BeginEvent(START_SCL_PERIODS, Wire.Start))
+            EventHandler.Start(false);
     }
 
     private void SclChanged(bool high)
