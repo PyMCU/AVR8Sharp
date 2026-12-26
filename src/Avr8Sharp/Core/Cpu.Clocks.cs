@@ -41,9 +41,19 @@ public sealed class ClockGate
 	}
 
 	/// <summary>Which clock this is. A peripheral that can change its clock source (Timer/Counter2 with AS2) sets it while awake.</summary>
-	public ClockKind Kind { get; set; }
+	public ClockKind Kind {
+		get => _kind;
+		set {
+			var wasRunning = Running;
+			_kind = value;
+			Changed (wasRunning);
+		}
+	}
+	private ClockKind _kind;
 
-	public bool Running => !StoppedBySleep && !_powerReduced;
+	// "PRTIM2: Writing a logic one to this bit shuts down the Timer/Counter2 module in synchronous mode (AS2 is 0)"
+	// (ATmega328P and ATmega2560, PRR): on its crystal the power reduction bit leaves the timer running
+	public bool Running => !StoppedBySleep && !(_powerReduced && _kind != ClockKind.Asynchronous);
 
 	/// <summary>The cycles this clock has run: the CPU's cycles less the time the clock was stopped.</summary>
 	public ulong Cycles => Running ? _cpu.Cycles - _stoppedCycles : _stopStart - _stoppedCycles;

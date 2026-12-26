@@ -418,7 +418,8 @@ public class TimerPeripheral
     // PRTIMn set: "The current state of the peripheral is frozen and the I/O registers can not be read or written"
     // (ATmega328P 10.9; ATmega2560 11.8: "The associated registers can not be read or written"). A write changes
     // nothing, a read gives what the register holds and moves nothing
-    private bool Frozen => _clock.PowerReduced;
+    // PRTIM2 "shuts down the Timer/Counter2 module in synchronous mode (AS2 is 0)": not on its crystal
+    private bool Frozen => _clock.PowerReduced && !_async;
 
     // A register this timer shares with another (TIMSK and TIFR of the ATtiny85): its own bits keep their value
     // while it is frozen, the others take the write. shortcut: a write the hooks before this one left equal to the
