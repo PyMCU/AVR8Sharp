@@ -270,7 +270,8 @@ and the other API changes are in `CHANGELOG.md`.
 - **TWI.** TWSR shows a new status to the firmware one cycle after TWINT (0xF8 in the cycle
   itself).
 - **ATtiny85 Timer1.** A flag written with a one still reads set for three more cycles on the
-  system clock, though its interrupt request goes at once. PCK follows OSCCAL.
+  system clock, and requests its interrupt for as long: `SEI` followed by the clear takes it.
+  PCK follows OSCCAL.
 - **ADC.** ADSC written with ADEN clear reads back zero and starts nothing. The temperature
   channel reads 25 °C by its datasheet until the host sets `TemperatureVoltage`: 300 on the
   ATtinies, and 292 on the ATmega328P, where it read 352. A sketch whose formula was fitted to

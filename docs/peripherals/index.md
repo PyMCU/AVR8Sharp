@@ -300,9 +300,10 @@ interrupt request comes two cycles after the counter clock. On the PLL clock a w
 effect a cycle later and reads have no whole-cycle delay. A one written to a flag takes the
 same way in and out as a TCNT1 write: the flag reads back cleared from the fourth cycle after
 the `OUT` on the system clock and from the second on the PLL clock, and a flag the counter
-sets from the cycle the clear reaches it on stays set. Its interrupt request goes at once
-(the datasheet gives the request no timing), so for those cycles TIFR reads a flag that
-requests nothing.
+sets from the cycle the clear reaches it on stays set. Its interrupt request lasts as long as
+the flag reads set ("When the I-bit in SREG, OCIE1A, and OCF1A are set (one), the
+Timer/Counter1 A compare match interrupt is executed"), so `SEI` followed by a one written
+to the flag still takes the interrupt.
 
 A software write that leaves TCNT1 equal to OCR1C is no compare match: the counter is not
 cleared and TOV1 is not set, and it runs on to $FF and wraps there. What decides is how the

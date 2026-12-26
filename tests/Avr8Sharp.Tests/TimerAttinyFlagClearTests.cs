@@ -11,7 +11,8 @@ namespace Avr8Sharp.Tests;
 /// OCF1A_SI, OCF1B_SI and TOV1_SI (1/2 CK and 1 CK on CK, 1..2 PCK and 1 PCK on PCK) and reads them back through
 /// OCF1A_SO, OCF1B_SO and TOV1_SO (1 CK and 1/2 CK on CK, about 1 CK and no delay on PCK), the columns of TCNT1. A clear
 /// written in cycle W is in the counter in W + 3 on CK and W + 2 on PCK, and TIFR reads it from W + 4 and W + 2, as a
-/// TCNT1 written in W. The interrupt request goes at once, a choice: the text gives it no timing.
+/// TCNT1 written in W. "When the I-bit in SREG, OCIE1A, and OCF1A are set (one), the Timer/Counter1 A compare match
+/// interrupt is executed" (12.3.8): the request lasts as long as the flag reads set.
 /// </summary>
 [TestFixture]
 public class TimerAttinyFlagClear : AvrTestBase
@@ -164,37 +165,59 @@ public class TimerAttinyFlagClear : AvrTestBase
         });
     }
 
-    [Test(Description = "A choice the text leaves open: the request goes at once. With OCIE1A set and I clear, a one written to OCF1A and then I set take no interrupt, while TIFR reads the flag set until the clear is through")]
-    public void RequestGoesAtOnceWhileTheFlagStillReadsSet()
+    [Test(Description = "12.3.8: the flag is \"cleared, after synchronization clock cycle\", and \"When the I-bit in SREG, OCIE1A, and OCF1A are set (one), the Timer/Counter1 A compare match interrupt is executed\". With OCIE1A set and I clear, a one written to OCF1A and then I set: while the flag still reads set the interrupt is executed; I set once the clear is through takes none")]
+    public void RequestLastsWhileTheFlagReadsSet([Values(false, true)] bool pck, [Values(1UL, 2UL, 3UL, 4UL)] ulong k)
     {
-        Run(false);
+        var (_, _, delay) = Run(pck);
         Cpu.WriteData(TIMSK, OCIE1A);
         var w = NextArrival() + 5;
         Step(w);
         Cpu.WriteData(TIFR, OCF1A);
+        Step(w + k - 1);
+        var readsSet = w + k - 1 < w + delay;
+        Assert.That(Set(OCF1A), Is.EqualTo(readsSet), $"TIFR in W + {k - 1}");
+        // I set by the host now is first looked at in the Tick of W + k, after the clock events of that cycle
         Cpu.Mmio.Data[SREG] = 0x80;
-        Step(w + 3);
-        Assert.Multiple(() =>
-        {
-            Assert.That(Set(OCF1A), Is.True, "TIFR still reads the flag");
-            Assert.That(Cpu.Pc, Is.Zero, "no interrupt");
-        });
-        Step(w + 6);
-        Assert.That(Cpu.Pc, Is.Zero, "none after either");
+        var taken = k < delay;
+        Step(w + k + 3);
+        Assert.That(Cpu.Pc, Is.EqualTo(taken ? 3 : 0), taken ? "COMPA: I, OCIE1A and OCF1A set together" : "the clear is through: none");
     }
 
-    [Test(Description = "OCIE1A set while a clear of OCF1A is on its way: the flag TIFR reads is the cleared one and requests nothing")]
-    public void EnableWhileTheClearIsOnItsWay()
+    [Test(Description = "OCIE1A set while a clear of OCF1A is on its way: the flag still reads set, so with I set the interrupt is executed; set once the clear is through, none")]
+    public void EnableWhileTheClearIsOnItsWay([Values(1UL, 5UL)] ulong after)
     {
         Run(false);
         var w = NextArrival() + 5;
+        Step(w);
+        Cpu.WriteData(TIFR, OCF1A);
+        Cpu.Mmio.Data[SREG] = 0x80;
+        Step(w + after);
+        Cpu.WriteData(TIMSK, OCIE1A);
+        Step(w + after + 4);
+        Assert.That(Cpu.Pc, Is.EqualTo(after < 4 ? 3 : 0));
+    }
+
+    [Test(Description = "The vector taken while a clear is on its way clears the flag at once (\"cleared by hardware when executing the corresponding interrupt handling vector\"); the clear then comes through on a clear flag, and the next match sets it again")]
+    public void VectorTakenWhileTheClearIsOnItsWay()
+    {
+        var (period, _, _) = Run(false);
+        Cpu.WriteData(TIMSK, OCIE1A);
+        var arrival = NextArrival();
+        var w = arrival + 5;
         Step(w);
         Cpu.WriteData(TIFR, OCF1A);
         Cpu.Mmio.Data[SREG] = 0x80;
         Step(w + 1);
-        Cpu.WriteData(TIMSK, OCIE1A);
+        Assert.Multiple(() =>
+        {
+            Assert.That(Cpu.Pc, Is.EqualTo(3), "COMPA taken in the window");
+            Assert.That(Set(OCF1A), Is.False, "cleared by the vector");
+        });
+        Cpu.Mmio.Data[SREG] = 0;
         Step(w + 6);
-        Assert.That(Cpu.Pc, Is.Zero);
+        Assert.That(Set(OCF1A), Is.False, "the clear came through on a clear flag");
+        Step(arrival + period);
+        Assert.That(Set(OCF1A), Is.True, "the next match sets it again");
     }
 
     [Test(Description = "12.3.8: \"OCF1A is cleared by hardware when executing the corresponding interrupt handling vector\": no synchronisation is named for it (12.2 delays the read back of values written), so the flag reads clear once the vector is taken")]

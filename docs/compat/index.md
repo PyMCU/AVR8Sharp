@@ -139,10 +139,7 @@ gets the same answer.
   correct counter sets TOVn on every timer clock; a pin change flag is set by the sleep clamp
   going on or off under a high pin, as the figure's wiring gives; a reserved timer mode counts
   as normal mode, a reserved ADC channel converts 0 V and a reserved reference selects AVCC;
-  registers whose reset value the datasheet calls undefined start at zero; and the interrupt
-  request of a Timer/Counter1 flag of the ATtiny85 goes at once when a one is written to the
-  flag, while the flag reads back cleared only after the synchronisation, since the text
-  gives the request no timing: for those cycles TIFR reads a flag that requests nothing.
+  and registers whose reset value the datasheet calls undefined start at zero.
 
 ## The model of time
 

@@ -356,13 +356,9 @@ public class AttinyTimer1Peripheral
             for (var flag = 0; flag < 3; flag++)
             {
                 if ((value & ~oldValue & Flag(flag).EnableMask) == 0) continue;
-                // A flag whose clear is still on its way requests nothing: the set flag TIFR reads until then is the
-                // one the write cleared
-                if (ClearOnItsWay(flag)) _cpu.ClearInterrupt(Flag(flag), false);
-                // Of the arrivals on their way, the first one the clear leaves alone
-                var arrival = _tifrFirst[flag];
-                if (arrival != ulong.MaxValue && arrival < _clearedFrom[flag]) arrival = _tifrLast[flag];
-                if (arrival != ulong.MaxValue && arrival >= _clearedFrom[flag]) Arrange(3 + flag, arrival + 1);
+                // A flag set while its clear is on its way requests until the clear comes through, as it reads set
+                // until then (SettleFlags withdraws the request with it)
+                if (_tifrFirst[flag] != ulong.MaxValue) Arrange(3 + flag, _tifrFirst[flag] + 1);
             }
             return false;
         });
@@ -591,8 +587,6 @@ public class AttinyTimer1Peripheral
         // A request only matters while its interrupt is enabled: a TIMSK write that enables it later finds the
         // flag set and requests then (Cpu.UpdateInterruptEnable), so a disabled one needs no event
         var config = Flag(flag);
-        // A flag set before a clear written to TIFR reaches the counter is cleared by it: no request
-        if (cycle < _lastLanding && cycle < _clearLanding[flag]) return;
         if ((_cpu.Mmio.Data[config.EnableRegister] & config.EnableMask) != 0) Arrange(3 + flag, cycle + (ulong)RequestDelay);
     }
 
@@ -666,12 +660,9 @@ public class AttinyTimer1Peripheral
     private readonly ulong[] _clearAt = new ulong[ClearCapacity];
     private int _clearHead;
     private int _clearCount;
-    // Per flag: the cycle the last clear written reaches the counter on (a flag set before it requests nothing), the
-    // cycle TIFR reads it from, and that of the last one to have come through (an arrival before it was cleared)
-    private readonly ulong[] _clearLanding = new ulong[3];
-    private readonly ulong[] _clearedFrom = new ulong[3];
+    // Per flag, the cycle TIFR reads the last clear to have come through from: an arrival before it was cleared by it
     private readonly ulong[] _clearedBefore = new ulong[3];
-    // The latest of those cycles, so that a flag set later than every clear needs no look at them
+    // The latest cycle a clear on its way reads from, so that a flag set later than every clear needs no look at them
     private ulong _lastLanding;
     private bool _clearPending;
     private ClockEventHandle _clearEvent;
@@ -694,24 +685,9 @@ public class AttinyTimer1Peripheral
         _clearMask[tail] = (byte)written;
         _clearAt[tail] = at;
         _clearCount++;
-        for (var flag = 0; flag < 3; flag++)
-        {
-            var config = Flag(flag);
-            if ((written & config.FlagMask) == 0) continue;
-            _clearLanding[flag] = landing;
-            _lastLanding = at;
-            _clearedFrom[flag] = at;
-            // A choice: the text gives the interrupt request no timing, and a routine that clears a flag and then sets I
-            // must not take the interrupt it has just cancelled. So the request goes at once, and until the clear comes
-            // through TIFR reads a flag that requests nothing
-            _cpu.ClearInterrupt(config, false);
-            var slot = 3 + flag;
-            if (_flagPending[slot])
-            {
-                _cpu.CancelClockEvent(_flagEvents[slot]);
-                _flagPending[slot] = false;
-            }
-        }
+        // The request stays until the clear comes through: "When the I-bit in SREG, OCIE1A, and OCF1A are set (one), the
+        // Timer/Counter1 A compare match interrupt is executed" (12.3.8), and the flag is set until then
+        _lastLanding = at;
         if (!_clearPending)
         {
             _clearPending = true;
@@ -719,7 +695,6 @@ public class AttinyTimer1Peripheral
         }
     }
 
-    private bool ClearOnItsWay(int flag) => _clearCount > 0 && _clearedFrom[flag] > _clock.Cycles;
 
     // A host reads TIFR from the data array: the clear is put there on its cycle
     private void ClearEvent()
@@ -762,7 +737,10 @@ public class AttinyTimer1Peripheral
             cleared |= mask;
             for (var flag = 0; flag < 3; flag++)
             {
-                if ((mask & Flag(flag).FlagMask) != 0) _clearedBefore[flag] = at;
+                if ((mask & Flag(flag).FlagMask) == 0) continue;
+                _clearedBefore[flag] = at;
+                // The flag reads clear from here, and its request goes with it
+                _cpu.ClearInterrupt(Flag(flag), false);
             }
         }
         var later = SettleArrivals(_clock.Cycles);
@@ -914,10 +892,8 @@ public class AttinyTimer1Peripheral
         Array.Clear(_flagPending);
         _clearCount = 0;
         _clearPending = false;
-        Array.Clear(_clearLanding);
         Array.Clear(_clearedBefore);
         _lastLanding = 0;
-        Array.Clear(_clearedFrom);
         Array.Fill(_tifrFirst, ulong.MaxValue);
         _tifrNext = ulong.MaxValue;
         _arrivalPending = false;
