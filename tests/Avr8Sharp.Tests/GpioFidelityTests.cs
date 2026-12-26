@@ -52,6 +52,7 @@ public class GpioFidelity : AvrTestBase
 	{
 		Cpu.WriteData (PCMSK0, 1 << 3);
 		portB.SetPinValue (3, true);
+		PassCycles (HostLevelToPcif);
 		Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (1));
 		TickWithInterruptsEnabled ();
 		Assert.That (Cpu.Pc, Is.EqualTo (0));
@@ -67,6 +68,7 @@ public class GpioFidelity : AvrTestBase
 		Cpu.WriteData (PCICR, 1);
 		Cpu.WriteData (PCMSK0, 1 << 3);
 		portB.SetPinValue (3, true);
+		PassCycles (HostLevelToPcif);
 		Cpu.WriteData (PCICR, 0);
 		TickWithInterruptsEnabled ();
 		Assert.Multiple (() => {
@@ -163,6 +165,7 @@ public class GpioFidelity : AvrTestBase
 		Cpu.WriteData (PORTB, 0x08);
 		Cpu.WriteData (PCMSK0, 1 << 3);
 		Cpu.WriteData (MCUCR, PUD);
+		PassCycles (HostWriteToPcif);
 		Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (1));
 	}
 
@@ -277,6 +280,7 @@ public class GpioFidelity : AvrTestBase
 		Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0));
 
 		Cpu.WriteData (PCICR, 0x02);
+		PassCycles (HostWriteToPcif);
 		Assert.Multiple (() => {
 			Assert.That (Cpu.Mmio.Data[PINC] & 1, Is.EqualTo (1));
 			Assert.That (Cpu.Mmio.Data[PCIFR], Is.EqualTo (0x02));
@@ -342,6 +346,7 @@ public class GpioFidelityTiny85 : AvrTestBase
 	{
 		Cpu.WriteData (PCMSK, 0x01);
 		portB.SetPinValue (0, true);
+		PassCycles (HostLevelToPcif);
 		Assert.That (Cpu.Mmio.Data[GIFR], Is.EqualTo (0x20));
 		Cpu.WriteData (GIMSK, 0x20);
 		Cpu.Mmio.Data[SREG] = 0x80;

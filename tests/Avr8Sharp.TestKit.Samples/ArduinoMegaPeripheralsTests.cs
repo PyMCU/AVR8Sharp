@@ -356,10 +356,13 @@ public class ArduinoMegaPeripheralsTests
         ", 0x14));
         mega.RunInstructions(20);
 
+        // "Normal pin change interrupt" (ATmega2560 datasheet, Figure 15-1): PCIF rises three clocks after the pin changes
         mega.PortE.SetPinValue(0, true);            // PCINT8, not enabled in PCMSK1
+        mega.RunCycles(3);
         Assert.That(mega.Cpu.ReadData(0x3B) & 0x02, Is.Zero, "PE0 is masked out");
 
         mega.PortJ.SetPinValue(0, true);            // PCINT9, enabled
+        mega.RunCycles(3);
         Assert.That(mega.Cpu.ReadData(0x3B) & 0x02, Is.EqualTo(0x02), "PCIFR.PCIF1 from PJ0");
     }
 
@@ -378,6 +381,7 @@ public class ArduinoMegaPeripheralsTests
         mega.RunInstructions(20);
 
         mega.PortE.SetPinValue(0, true);
+        mega.RunCycles(3);   // PCIF rises three clocks after the pin changes (Figure 15-1)
 
         Assert.That(mega.Cpu.ReadData(0x3B) & 0x02, Is.EqualTo(0x02));
     }

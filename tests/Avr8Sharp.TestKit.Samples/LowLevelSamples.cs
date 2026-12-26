@@ -122,8 +122,10 @@ public class LowLevelSamples
     /// from. Mirrors what a real firmware's <c>pulseio.PulseIn</c> would capture on the pin.
     /// <para>
     /// <see cref="GpioPort.GetPinState"/> reports what the chip itself is driving (its DDR/PORT
-    /// configuration), not an externally injected level, so reading the pulse back — the way
-    /// firmware reads its own PIN register — goes through <see cref="Cpu.ReadData"/> instead.
+    /// configuration), not an externally injected level, so the pulse is read back from the PIN
+    /// register's byte in <see cref="Cpu.Mmio"/>, which holds the level at the pins. Firmware reads
+    /// it a cycle later: "a single signal transition on the pin will be delayed between ½ and 1½
+    /// system clock period" by the synchroniser in front of PINx (ATmega328P datasheet, 14.2.4).
     /// </para>
     /// </summary>
     [Test]
@@ -138,12 +140,12 @@ public class LowLevelSamples
 
         // PD2 stays at its reset default (input, no pull-up): driving it is uncontested.
         portD.SetPinValue(2, true);
-        Assert.That(sim.Cpu.ReadData(Pind) & Pd2Mask, Is.Not.Zero, "the pulse starts high");
+        Assert.That(sim.Cpu.Mmio.Data[Pind] & Pd2Mask, Is.Not.Zero, "the pulse starts high");
 
         sim.RunMicroseconds(500);
         portD.SetPinValue(2, false);
 
-        Assert.That(sim.Cpu.ReadData(Pind) & Pd2Mask, Is.Zero, "the pulse ends low");
+        Assert.That(sim.Cpu.Mmio.Data[Pind] & Pd2Mask, Is.Zero, "the pulse ends low");
         Assert.That(sim.Cpu.Cycles, Is.EqualTo(8000)); // 500 us * 16 cycles/us @ 16 MHz
     }
 

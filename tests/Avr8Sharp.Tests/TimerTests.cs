@@ -1703,10 +1703,12 @@ public class Timer : AvrTestBase
 			Assert.Multiple (() => {
 				_portD.SetPinValue (T0, true); // TCNT0 0 -> 1 leaves OCR0A and toggles PD6
 				Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1), "TCNT0 after one rising edge");
+				PassCycles (HostLevelToPcif);
 				Assert.That(Cpu.Mmio.Data[PCIFR] & PCIF2, Is.EqualTo(PCIF2), "PCIF2 after PD6 toggled");
 
 				Cpu.WriteData(PCIFR, PCIF2);
 				_portD.SetPinValue (7, true); // PD7 is not in PCMSK2
+				PassCycles (HostLevelToPcif);
 				Assert.That(Cpu.Mmio.Data[PCIFR] & PCIF2, Is.Zero, "PCIF2 after PD7 changed");
 			});
 		}

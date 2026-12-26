@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
@@ -275,7 +276,7 @@ public class GpioPort
 		get => _openCollector;
 		set {
 			_openCollector = value;
-			UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR]);
+			UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
 		}
 	}
 
@@ -295,7 +296,7 @@ public class GpioPort
 			var portValue = _cpu.Mmio.Data[portConfig.PORT];
 			_cpu.Mmio.Data[portConfig.DDR] = value;
 			WriteGpio (portValue, value);
-			UpdatePinRegister (value);
+			UpdatePinRegister (value, Written);
 			return true;
 		});
 		
@@ -303,7 +304,7 @@ public class GpioPort
 			var ddrMask = _cpu.Mmio.Data[portConfig.DDR];
 			_cpu.Mmio.Data[portConfig.PORT] = value;
 			WriteGpio (value, ddrMask);
-			UpdatePinRegister (ddrMask);
+			UpdatePinRegister (ddrMask, Written);
 			return true;
 		});
 
@@ -315,7 +316,7 @@ public class GpioPort
 		if (portConfig.DIDRMask != 0) {
 			cpu.Mmio.RegisterWrite (portConfig.DIDR, (value, oldValue, address, mask) => {
 				_cpu.Mmio.Data[address] = (byte)((oldValue & ~mask) | (value & mask));
-				UpdatePinRegister (_cpu.Mmio.Data[portConfig.DDR]);
+				UpdatePinRegister (_cpu.Mmio.Data[portConfig.DDR], Written);
 				return false;
 			});
 		}
@@ -328,7 +329,7 @@ public class GpioPort
 			var portValue = (byte)(oldPortValue ^ (value & mask));
 			_cpu.Mmio.Data[portConfig.PORT] = portValue;
 			WriteGpio(portValue, ddrMask);
-			UpdatePinRegister(ddrMask);
+			UpdatePinRegister(ddrMask, Written);
 			return true;
 		});
 		
@@ -375,6 +376,10 @@ public class GpioPort
 		
 		// Move here to be able to test the TimerOverridePin
 		TimerOverridePin = DelegateTimerOverridePin;
+		_readPinRegister = ReadPinRegister;
+		var pinIo = portConfig.PIN - 0x20;
+		if (pinIo is >= 0 and < 0x40) _inPinOpcode = (ushort)(0xb000 | (pinIo & 0x0f) | ((pinIo & 0x30) << 5));
+		if (pinIo is >= 0 and < 0x20) _skipPinOpcode = (ushort)(0x9900 | (pinIo << 3));
 
 		cpu.OnPeripheralReset += ResetState;
 	}
@@ -398,6 +403,9 @@ public class GpioPort
 		WriteGpio (0, 0);
 		// Not through UpdatePinRegister: the pins take their reset level, no edge reaches the peripherals
 		_lastPin = _cpu.Mmio.Data[_portConfig.PIN] = (byte)(_pinValue & _driven);
+		_syncFrom = 0;
+		_pinChangeScheduled = false;
+		_pinChangeDue = 0;
 		// The reset dropped every clock event; the levels the outside world has dated are still to come
 		_timedLevelScheduled = false;
 		ScheduleTimedLevel ();
@@ -445,7 +453,7 @@ public class GpioPort
 		// Previously iterated all GPIO ports with the PCMSK value, which incorrectly
 		// cleared/queued other port groups' PCINT interrupts.
 		_cpu.UpdateInterruptEnable(_pcint, _cpu.Mmio.Data[_portConfig.PinChange.PCICR]);
-		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR]);
+		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], Written);
 		return true;
 	}
 
@@ -455,7 +463,7 @@ public class GpioPort
 		foreach (var gpio in _cpu.GpioPorts) {
 			if (gpio._pcint == null || gpio._portConfig.PinChange!.PCICR != address) continue;
 			_cpu.UpdateInterruptEnable (gpio._pcint, value);
-			gpio.UpdatePinRegister (_cpu.Mmio.Data[gpio._portConfig.DDR]);
+			gpio.UpdatePinRegister (_cpu.Mmio.Data[gpio._portConfig.DDR], Written);
 		}
 		return true;
 	}
@@ -469,7 +477,7 @@ public class GpioPort
 		_cpu.Mmio.Data[address] = (byte)((_cpu.Mmio.Data[address] & ~pud) | (newValue & pud));
 		foreach (var gpio in _cpu.GpioPorts) {
 			if (((newValue ^ oldValue) & gpio._portConfig.PullUpDisable) != 0) {
-				gpio.UpdatePinRegister (_cpu.Mmio.Data[gpio._portConfig.DDR]);
+				gpio.UpdatePinRegister (_cpu.Mmio.Data[gpio._portConfig.DDR], Written);
 			}
 		}
 		return false;
@@ -513,7 +521,7 @@ public class GpioPort
 		
 		var ddrMask = _cpu.Mmio.Data[_portConfig.DDR];
 		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddrMask);
-		UpdatePinRegister (ddrMask);
+		UpdatePinRegister (ddrMask, NextCycle);
 	}
 
 	/// <summary>
@@ -581,7 +589,7 @@ public class GpioPort
 		_altValueMask = (byte)((_altValueMask & ~pins) | (value & pins));
 		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
 		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
-		UpdatePinRegister (ddr);
+		UpdatePinRegister (ddr, NextCycle);
 	}
 
 	internal void SetAlternateValue (byte pin, bool high)
@@ -593,7 +601,7 @@ public class GpioPort
 		if ((_altValueMask & bitMask) == 0) return;
 		var ddr = _cpu.Mmio.Data[_portConfig.DDR];
 		WriteGpio (_cpu.Mmio.Data[_portConfig.PORT], ddr);
-		UpdatePinRegister (ddr);
+		UpdatePinRegister (ddr, NextCycle);
 	}
 
 	internal bool ReadPin (byte pin) => (_cpu.Mmio.Data[_portConfig.PIN] & (1 << pin)) != 0;
@@ -611,7 +619,8 @@ public class GpioPort
 
 	/// <summary>
 	/// Calls <paramref name="listener"/> with the level <paramref name="pin"/> reads as an input
-	/// (its PINx bit) each time that level changes, whatever the cause.
+	/// each time that level changes, whatever the cause: the level at the pin, which the CPU reads
+	/// through PINx one synchroniser delay later.
 	/// </summary>
 	public void AddPinInputListener (byte pin, Action<bool> listener)
 	{
@@ -658,15 +667,18 @@ public class GpioPort
 	/// </summary>
 	/// <param name="index">Pin index to set from 0 to 7</param>
 	/// <param name="value">The value to set</param>
-	public void SetPinValue (byte index, bool value)
-	{ 
+	public void SetPinValue (byte index, bool value) => SetPinLevel (index, value, NextCycle);
+
+	// The level reaches the pin at the start of cycle from - 1 and PINx at from
+	private void SetPinLevel (byte index, bool value, ulong from)
+	{
 		var bitMask = 1 << index;
 		_pinValue &= ~bitMask;
 		if (value) {
 			_pinValue |= bitMask;
 		}
 		_driven |= bitMask;
-		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR]);
+		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], from);
 	}
 
 	// Levels the host has dated ahead of this CPU, in the order it gave them
@@ -692,7 +704,7 @@ public class GpioPort
 	public void SetPinValue (byte index, bool value, ulong atCycle)
 	{
 		if (atCycle <= _cpu.Cycles && _timedLevels is not { Count: > 0 }) {
-			SetPinValue (index, value);
+			SetPinLevel (index, value, atCycle + 1);
 			return;
 		}
 		_timedLevels ??= new ();
@@ -734,10 +746,90 @@ public class GpioPort
 	{
 		var bitMask = 1 << index;
 		_driven &= ~bitMask;
-		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR]);
+		UpdatePinRegister (_cpu.Mmio.Data[_portConfig.DDR], NextCycle);
 	}
 	
-	private void UpdatePinRegister (byte ddr)
+	// The synchroniser in front of PINx (ATmega328P datasheet 14.2.4, ATmega2560 13.2.4). Mmio.Data[PINx] holds the
+	// level at the pins, which hosts and the peripherals' own inputs see at once. PINx shows a change from the cycle
+	// after the next instruction starts: a write lands at the end of its instruction, the only cycle of OUT and the
+	// second of SBI, CBI, ST and STS ("The internal data SRAM access is performed in two clkCPU cycles", Figure 8-4),
+	// and "the delay tpd through the synchronizer is 1 system clock period" (Figure 14-4); a level from outside or
+	// from a peripheral comes between two instructions and is "delayed between ½ and 1½ system clock period", one
+	// here. So only that next instruction can read the old value, and only if it reads PINx in its first cycle: IN,
+	// SBIC or SBIS (LD and LDS read in their second). For it alone a read hook answers with the old value.
+	private byte _syncOld;
+	private ulong _syncFrom;
+	private bool _syncHooked;
+	private readonly Func<ushort, byte> _readPinRegister;
+	// IN from PINx and SBIC or SBIS on it, masked as Synchronise compares them; never matched for a PINx outside the
+	// I/O space those instructions reach
+	private readonly ushort _inPinOpcode = 0xffff;
+	private readonly ushort _skipPinOpcode = 0xffff;
+
+	// The change comes from a write to a register, by the instruction at the program counter (a write by the host
+	// between two instructions counts as one by the instruction about to run)
+	private const ulong Written = 0;
+
+	// "A single signal transition on the pin will be delayed between ½ and 1½ system clock period": a level that
+	// reaches the pin now, or on the cycle of the clock event being served, reads from the next cycle
+	private ulong NextCycle => _cpu.EventCycle + 1;
+
+	// The cycle from which PINx shows a change written by the instruction at the program counter: "The out
+	// instruction sets the SYNC LATCH signal at the positive edge of the clock. In this case, the delay tpd through
+	// the synchronizer is 1 system clock period" (Figure 14-4). OUT in cycle c reads back from c + 2, the
+	// instructions that write in their second cycle from c + 3.
+	private ulong WrittenFrom
+	{
+		get {
+			var pc = _cpu.Pc;
+			var flash = _cpu.ProgramMemory;
+			return _cpu.Cycles + (pc < flash.Length && (flash[pc] & 0xf800) == 0xb800 ? 2UL : 3UL);
+		}
+	}
+
+	private byte ReadPinRegister (ushort address)
+	{
+		if (_cpu.Cycles < _syncFrom) return _syncOld;
+		_syncHooked = false;
+		_cpu.Mmio.RegisterRead (address, null!);
+		return _cpu.Mmio.Data[address];
+	}
+
+	// The pins went from oldPin to the value in Mmio.Data: looks at the next instruction, and leaves the rest to Arm
+	[MethodImpl (MethodImplOptions.AggressiveInlining)]
+	private unsafe void Synchronise (byte oldPin, ulong from)
+	{
+		var flash = _cpu._flash;
+		var words = _cpu._flashWords;
+		var pc = _cpu.Pc;
+		var next = pc;
+		if (from == Written) next++;
+		// Dated in the past: every read sees it already
+		else if (from != _cpu.Cycles + 1) return;
+		if (next >= words) return;
+		var opcode = flash[next];
+		// STS is the only two-word instruction that writes, and its second word is the address: of a register that
+		// moves a pin, below 0x100. Looked at only then, since this runs on every edge a firmware makes.
+		if (opcode < 0x100 && from == Written && (flash[pc] & 0xfe0f) == 0x9200) {
+			if (++next >= words) return;
+			opcode = flash[next];
+		}
+		if ((opcode & 0xf60f) == _inPinOpcode || (opcode & 0xfdf8) == _skipPinOpcode) Arm (oldPin, from);
+	}
+
+	[MethodImpl (MethodImplOptions.NoInlining)]
+	private void Arm (byte oldPin, ulong from)
+	{
+		// Changes that arrive together: the read sees the value from before the first of them
+		if (_syncHooked && _cpu.Cycles < _syncFrom) return;
+		_syncOld = oldPin;
+		_syncFrom = from == Written ? WrittenFrom : from;
+		if (_syncHooked) return;
+		_syncHooked = true;
+		_cpu.Mmio.RegisterRead (_portConfig.PIN, _readPinRegister);
+	}
+
+	private void UpdatePinRegister (byte ddr, ulong from)
 	{
 		ddr = EffectiveDdr (ddr);
 		var pullUps = (_cpu.Mmio.Data[Mcucr] & _portConfig.PullUpDisable) != 0 ? 0 : _cpu.Mmio.Data[_portConfig.PORT];
@@ -752,11 +844,12 @@ public class GpioPort
 		// Before the listeners run: one that changes a pin (a timer count driving OCnx) comes back
 		// here, and must compare against this state, not find the same edge again
 		_lastPin = newPin;
+		Synchronise (lastPin, from);
 		for (var index = 0; index < 8; index++)
 		{
 			if (((newPin & (1 << index)) == (lastPin & (1 << index)))) continue;
 			var value = (newPin & (1 << index)) != 0;
-			ToggleInterrupt ((byte)index, value);
+			ToggleInterrupt ((byte)index, value, from);
 			var listener = ExternalClockListeners[index];
 			if (listener != null)
 			{
@@ -777,7 +870,7 @@ public class GpioPort
 		return disabled;
 	}
 
-	private void ToggleInterrupt (byte index, bool risingEdge)
+	private void ToggleInterrupt (byte index, bool risingEdge, ulong from)
 	{
 		var external = GetExternalInterruptConfig (index);
 		var externalConfig = GetExternalInterrupt (index);
@@ -790,7 +883,7 @@ public class GpioPort
 			if (configuration != InterruptMode.LowLevel && externalConfig.EdgeNeedsIoClock &&
 			    _cpu.IsSleeping && _cpu.SleepMode != SleepMode.Idle) {
 				// The pin change interrupt of the same pin needs no clock
-				TogglePinChangeInterrupt (index);
+				TogglePinChangeInterrupt (index, from);
 				return;
 			}
 			var generateInterrupt = false;
@@ -820,17 +913,43 @@ public class GpioPort
 			}
 		}
 		
-		TogglePinChangeInterrupt (index);
+		TogglePinChangeInterrupt (index, from);
 	}
 	
-	private void TogglePinChangeInterrupt (byte index)
+	// The latest cycle a pin change already on its way sets PCIF on, and whether a clock event serves it
+	private ulong _pinChangeDue;
+	private bool _pinChangeScheduled;
+	private Action? _setPinChangeFlag;
+
+	private void TogglePinChangeInterrupt (byte index, ulong from)
 	{
 		if (_pcint != null && _portConfig.PinChange != null && (_portConfig.PinChange.Mask & (1 << index)) != 0) {
 			var pcmsk = _portConfig.PinChange.PCMSK;
 			if ((_cpu.Mmio.Data[pcmsk] & (1 << (index + _portConfig.PinChange.Offset))) != 0) {
-				_cpu.SetInterruptFlag (_pcint);
+				// Figure 13-1 "Timing of pin change interrupts": PCIF rises two clocks after pin_sync, the value
+				// PINx reads from cycle from
+				var due = (from == Written ? WrittenFrom : from) + 2;
+				if (due <= _cpu.Cycles) {
+					_cpu.SetInterruptFlag (_pcint);
+					return;
+				}
+				if (due > _pinChangeDue) _pinChangeDue = due;
+				if (_pinChangeScheduled) return;
+				_pinChangeScheduled = true;
+				_setPinChangeFlag ??= SetPinChangeFlag;
+				_cpu.ScheduleClockEvent (_setPinChangeFlag, (int)(due - _cpu.Cycles));
 			}
 		}
+	}
+
+	private void SetPinChangeFlag ()
+	{
+		_pinChangeScheduled = false;
+		_cpu.SetInterruptFlag (_pcint!);
+		// Another change came while this one was on its way: its flag is still to come
+		if (_pinChangeDue <= _cpu.EventCycle) return;
+		_pinChangeScheduled = true;
+		_cpu.ScheduleClockEvent (_setPinChangeFlag!, (int)Math.Max (1, (long)(_pinChangeDue - _cpu.Cycles)));
 	}
 
 	private ExternalInterrupt? GetExternalInterrupt (byte index)

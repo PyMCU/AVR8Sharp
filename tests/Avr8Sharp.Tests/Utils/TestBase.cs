@@ -76,6 +76,19 @@ public abstract class AvrTestBase
     {
     }
 
+    // "Timing of pin change interrupts" (ATmega328P datasheet, Figure 13-1): PCIF rises two clocks after PINx shows the
+    // change, which PINx does one clock after a level the host sets, and three after a register write the host makes
+    // (counted as one by the instruction about to run, a NOP in an empty flash)
+    protected const int HostLevelToPcif = 3;
+    protected const int HostWriteToPcif = 5;
+
+    /// <summary>Moves the clock on by <paramref name="cycles"/> and serves what came due: clock events, and an interrupt if one is pending and enabled.</summary>
+    protected void PassCycles(int cycles)
+    {
+        Cpu.Cycles += (ulong)cycles;
+        Cpu.Tick();
+    }
+
     [TearDown]
     public void TearDown()
     {

@@ -459,6 +459,7 @@ main:   LDI r16, 0x40   ; ADMUX: AVcc, ADC0
 		Cpu.WriteData (_config.ADCSRA, ADEN | ADATE | ADPS_128);
 
 		portB.SetPinValue (0, true);
+		PassCycles (HostLevelToPcif);
 
 		Assert.That (Cpu.ReadData (_config.ADCSRA) & ADSC, Is.EqualTo (ADSC));
 	}

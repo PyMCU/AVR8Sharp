@@ -53,7 +53,9 @@ public class UsiFidelity : AvrTestBase
         _usi = new UsiPeripheral(Cpu, UsiPeripheral.Attiny85UsiConfig);
     }
 
-    private bool PinHigh(byte pin) => (Cpu.ReadData(PINB) & (1 << pin)) != 0;
+    // The level at the pin. An instruction reads it through PINx a cycle later: "a single signal transition on the
+    // pin will be delayed between ½ and 1½ system clock period depending upon the time of assertion"
+    private bool PinHigh(byte pin) => (Cpu.Mmio.Data[PINB] & (1 << pin)) != 0;
 
     private void RunTo(ulong cycle)
     {
