@@ -544,6 +544,8 @@ public class GpioPort
 	/// </summary>
 	private void ResetState ()
 	{
+		// The reset dropped the samples on their way
+		_edgeSamplePending = 0;
 		_overrideMask = 0xff;
 		_overrideValue = 0;
 		_timer2Enabled = _timer2Value = 0;
@@ -1284,6 +1286,16 @@ public class GpioPort
 				TogglePinChangeInterrupt (index, from);
 				return;
 			}
+			// "The value on the INT0 pin is sampled before detecting edges. If edge or toggle interrupt is selected, pulses
+			// that last longer than one clock period will generate an interrupt" (ATtiny25/45/85, ATtiny24/44/84 and
+			// ATtiny13A, MCUCR; ATmega2560 INT7:4, EICRB), with the I/O clock: the edge is seen on the sampled pin, from
+			// the cycle PINx shows the level, and a pulse that is over by then is not seen
+			if (configuration != InterruptMode.LowLevel && externalConfig.EdgeNeedsIoClock) {
+				external.Constant = false;
+				SampleEdge (index, risingEdge, from);
+				TogglePinChangeInterrupt (index, from);
+				return;
+			}
 			var generateInterrupt = false;
 			switch (configuration) {
 				case InterruptMode.LowLevel:
@@ -1314,6 +1326,45 @@ public class GpioPort
 		TogglePinChangeInterrupt (index, from);
 	}
 	
+	// The sampled edge detectors of the INTn pins whose edges need the I/O clock: the level each saw last, and a clock
+	// event on its way to sample a pin that has changed
+	private byte _edgeSampled;
+	private byte _edgeSamplePending;
+	private Action?[]? _sampleEdgeActions;
+
+	private void SampleEdge (byte index, bool risingEdge, ulong from)
+	{
+		var mask = (byte)(1 << index);
+		if ((_edgeSamplePending & mask) != 0) return;
+		// The level before this change is the one the detector holds
+		_edgeSampled = (byte)(risingEdge ? _edgeSampled & ~mask : _edgeSampled | mask);
+		_edgeSamplePending |= mask;
+		_sampleEdgeActions ??= new Action?[8];
+		var action = _sampleEdgeActions[index] ??= () => SampledEdge (index);
+		_cpu.ScheduleClockEventAt (action, from == Written ? NextCycle : from);
+	}
+
+	// The detector samples the pin on the cycle PINx shows its level: an edge if the level differs from the last sample
+	private void SampledEdge (byte index)
+	{
+		var mask = (byte)(1 << index);
+		_edgeSamplePending &= (byte)~mask;
+		var level = (_lastPin & mask) != 0;
+		var was = (_edgeSampled & mask) != 0;
+		_edgeSampled = (byte)(level ? _edgeSampled | mask : _edgeSampled & ~mask);
+		if (level == was) return;
+		var externalConfig = GetExternalInterrupt (index);
+		var external = GetExternalInterruptConfig (index);
+		if (externalConfig == null || external == null) return;
+		var edge = (InterruptMode)((_cpu.Mmio.Data[externalConfig.EICR] >> externalConfig.IscOffset) & 0x3) switch {
+			InterruptMode.Change => true,
+			InterruptMode.RisingEdge => level,
+			InterruptMode.FallingEdge => !level,
+			_ => false,
+		};
+		if (edge) _cpu.SetInterruptFlag (external);
+	}
+
 	// The latest cycle a pin change already on its way sets PCIF on, and whether a clock event serves it
 	private ulong _pinChangeDue;
 	private bool _pinChangeScheduled;

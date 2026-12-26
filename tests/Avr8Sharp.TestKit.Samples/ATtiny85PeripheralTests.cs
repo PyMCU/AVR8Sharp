@@ -242,9 +242,13 @@ public class ATtiny85PeripheralTests
         ");
 
         tiny.RunToBreak();
+        // A level held at least a cycle: "pulses that last longer than one clock period will generate an interrupt"
         tiny.PortB.SetPinValue(2, true);
+        tiny.RunCycles(2);
         Assert.That(tiny.Data[GIFR] & 0x40, Is.Zero);
         tiny.PortB.SetPinValue(2, false);
+        // "The value on the INT0 pin is sampled before detecting edges": the edge is seen from the cycle PINB shows it
+        tiny.RunCycles(2);
 
         Assert.That(tiny.Data[GIFR] & 0x40, Is.EqualTo(0x40));
     }

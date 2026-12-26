@@ -223,6 +223,8 @@ public class ArduinoMegaPeripheralsTests
         Assert.That(mega.Cpu.ReadData(0x3C) & 0x10, Is.Zero);
 
         mega.PortE.SetPinValue(4, false);
+        // "The value on the INT7:4 pins are sampled before detecting edges": the edge is seen from the cycle PINE shows it
+        mega.RunCycles(2);
 
         Assert.That(mega.Cpu.ReadData(0x3C) & 0x10, Is.EqualTo(0x10), "EIFR.INTF4");
     }
