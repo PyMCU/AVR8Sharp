@@ -71,6 +71,34 @@ public class SleepFirmwareTests
         });
     }
 
+    [Test(Description = "A host that steps the chip a few hundred cycles at a time sees the same sleep: every step ends on its cycle, also in the middle of a wake-up")]
+    public void SleepMode_PowerDown_InShortSteps()
+    {
+        var uno = new ArduinoUnoSimulation();
+        uno.WithHex(SleepPowerDown);
+        var whole = new ArduinoUnoSimulation();
+        whole.WithHex(SleepPowerDown);
+        whole.RunCycles(56_000_000);
+
+        // 363 cycles: one step of a circuit simulator at 44.1 kHz
+        var late = 0L;
+        for (var target = 363L; target <= 56_000_000; target += 363)
+        {
+            uno.RunCycles(target - (long)uno.Cpu.Cycles);
+            late = Math.Max(late, (long)uno.Cpu.Cycles - target);
+        }
+        uno.RunCycles(56_000_000 - (long)uno.Cpu.Cycles);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(late, Is.LessThan(8), "no step ran on past its end by more than an instruction");
+            Assert.That(uno.Data[0x3E], Is.EqualTo(3), "watchdog interrupts");
+            Assert.That(uno.Data[0x700] | uno.Data[0x701] << 8, Is.EqualTo(3));
+            Assert.That(uno.Cpu.Cycles, Is.EqualTo(whole.Cpu.Cycles));
+            Assert.That(uno.Cpu.Pc, Is.EqualTo(whole.Cpu.Pc));
+        });
+    }
+
     [Test(Description = "Runs that count instructions pass a sleep too: a second asleep costs a handful of them, not sixteen million")]
     public void SleepMode_PowerDown_InstructionBudgetedRunsPassTheSleep()
     {
