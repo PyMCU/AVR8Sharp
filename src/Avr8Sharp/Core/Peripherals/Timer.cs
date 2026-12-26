@@ -617,6 +617,8 @@ public class TimerPeripheral
 
         _countAction = () => Count(true, false);
         _externalClockAction = ExternalClockCallback;
+        _tnLine = new EdgeLine(cpu, _clock, TnEdgeArrived);
+        _captureLine = new EdgeLine(cpu, _clock, CaptureInputChanged);
 
         _ovf = new InterruptConfig(
             address: config.OverflowInterrupt,
@@ -975,6 +977,9 @@ public class TimerPeripheral
         _clock.Kind = SynchronousKind;
         _prescalerEpoch = _clock.Cycles;
         _comparatorCapture = false;
+        // Cpu.Reset() dropped the events that served them
+        _tnLine.Clear();
+        _captureLine.Clear();
         _prescalerHeld = false;
         _highByteTemp = 0;
         _compA = 0;
@@ -988,6 +993,9 @@ public class TimerPeripheral
         UpdateWgmConfig();
     }
 
+    private readonly EdgeLine _tnLine;
+    private readonly EdgeLine _captureLine;
+    private GpioPort? _icpPort;
     private bool _icpAttached;
     private bool _icpFiltered;
     private Action? _icncAction;
@@ -1008,20 +1016,26 @@ public class TimerPeripheral
         if (port == null) return;
         _icncAction ??= IcncElapsed;
         port.ExternalClockListeners[_config.IcpPin] = IcpPinChanged;
+        _icpPort = port;
         _icpAttached = true;
     }
 
+    // "Both the Input Capture pin (ICP1) and the Analog Comparator output (ACO) inputs are sampled using the same
+    // technique as for the T1 pin. The edge detector is also identical": see TnEdgeDelay
     private void IcpPinChanged(bool level)
     {
         _icpPinLevel = level;
-        if (!_comparatorCapture) CaptureInputChanged(level);
+        if (!_comparatorCapture && _clock.Running)
+            _captureLine.Add(level, _icpPort!.ListenerSyncedCycle + TnEdgeDelay);
     }
 
     /// <summary>The analog comparator output (ACO) changed; it reaches the capture logic while ACIC selects it.</summary>
     internal void ComparatorOutputChanged(bool level)
     {
         _comparatorLevel = level;
-        if (_comparatorCapture) CaptureInputChanged(level);
+        // ACO has been through the comparator's own synchroniser ("a delay of 1 - 2 clock cycles"), which stands
+        // for the pin synchroniser of ICPn: the edge detector's two clocks are left
+        if (_comparatorCapture && _clock.Running) _captureLine.Add(level, _cpu.EventCycle + TnEdgeDelay);
     }
 
     /// <summary>
@@ -1032,10 +1046,12 @@ public class TimerPeripheral
     {
         if (comparator == _comparatorCapture) return;
         _comparatorCapture = comparator;
-        CaptureInputChanged(comparator ? _comparatorLevel : _icpPinLevel);
+        // Left as it was: the datasheet gives no delay for the switch of the source
+        CaptureInputChanged(comparator ? _comparatorLevel : _icpPinLevel, 0);
     }
 
-    private void CaptureInputChanged(bool level)
+    // The capture source as the edge detector (or the noise canceller before it) sees it, from late clock cycles ago
+    private void CaptureInputChanged(bool level, ulong late)
     {
         if (!_clock.Running) return;
         if ((_cpu.Mmio.Data[_config.TCCRB] & 0x80) == 0)
@@ -1048,9 +1064,17 @@ public class TimerPeripheral
 
         _icncAction ??= IcncElapsed;
 
-        // ICNCn: the edge detector sees the pin once four successive samples agree
+        // ICNCn: the edge detector sees the pin once four successive samples agree, "which increases the delay by
+        // four system clock cycles"
         _cpu.CancelClockEvent(_icncEvent);
-        if (level != _icpFiltered) _icncEvent = _cpu.ScheduleClockEvent(_icncAction!, 4, _clock);
+        if (level == _icpFiltered) return;
+        if (late >= 4)
+        {
+            _icpFiltered = level;
+            CaptureOnEdge();
+            return;
+        }
+        _icncEvent = _cpu.ScheduleClockEvent(_icncAction!, (int)(4 - late), _clock);
     }
 
     private void IcncElapsed()
@@ -1059,6 +1083,8 @@ public class TimerPeripheral
         CaptureOnEdge();
     }
 
+    // ICRn takes the count as the edge reaches it: an event served late by the instruction in progress captures late
+    // by as much, as every clock event of the timer acts
     private void CaptureOnEdge()
     {
         var risingEdgeSelected = (_cpu.Mmio.Data[_config.TCCRB] & 0x40) != 0;
@@ -1607,12 +1633,103 @@ public class TimerPeripheral
         OnTimerEvent?.Invoke(name);
     }
 
+    // "The synchronization and edge detector logic introduces a delay of 2.5 to 3.5 system clock cycles from an edge
+    // has been applied to the T1/T0 pin to the counter is updated" (Figure 17-1: a latch and a flip-flop that make the
+    // pin synchroniser, the flip-flop of the edge detector, then the counter). A level the host applies at the start
+    // of cycle t reads in PINx from t + 1, as the pin synchroniser gives it, and counts at t + 3, two clocks later
+    private const ulong TnEdgeDelay = 2;
+
     private void ExternalClockCallback(bool value)
     {
         // The Tn pin is sampled with the I/O clock: no clock, no count
         if (value == _externalClockRisingEdge && _clock.Running)
         {
+            _tnLine.Add(value, _externalClockPort!.ListenerSyncedCycle + TnEdgeDelay);
+        }
+    }
+
+    private void TnEdgeArrived(bool value, ulong late)
+    {
+        // Still clocked by this edge of Tn when it reaches the counter
+        if (_externalClockPort?.ExternalClockListeners[_config.ExternalClockPin] == _externalClockAction &&
+            value == _externalClockRisingEdge)
+        {
             Count(false, true);
+        }
+    }
+
+    /// <summary>
+    /// Edges on their way through a synchroniser and an edge detector, in order. "Each half period of the external
+    /// clock applied must be longer than one system clock cycle", so a few are on their way at most; one clock event
+    /// serves them all, and nothing is allocated per edge.
+    /// </summary>
+    private sealed class EdgeLine
+    {
+        private const int Capacity = 8;
+        private readonly Cpu _cpu;
+        private readonly ClockGate _clock;
+        private readonly Action<bool, ulong> _arrive;
+        private readonly Action _serve;
+        // When each edge arrives, on the clock's own count (it stands still in a sleep that stops the clock)
+        private readonly ulong[] _due = new ulong[Capacity];
+        private readonly bool[] _level = new bool[Capacity];
+        private int _head;
+        private int _count;
+        private ClockEventHandle _event;
+
+        public EdgeLine(Cpu cpu, ClockGate clock, Action<bool, ulong> arrive)
+        {
+            _cpu = cpu;
+            _clock = clock;
+            _arrive = arrive;
+            _serve = Serve;
+        }
+
+        /// <summary>An edge that arrives on CPU cycle <paramref name="cycle"/>.</summary>
+        public void Add(bool level, ulong cycle)
+        {
+            var now = _clock.Cycles;
+            var due = cycle > _cpu.Cycles ? now + (cycle - _cpu.Cycles) : now - Math.Min(_cpu.Cycles - cycle, now);
+            if (_count == 0 && due <= now && !_serving)
+            {
+                _arrive(level, now - due);
+                return;
+            }
+            // shortcut: edges far closer than the datasheet allows; the oldest arrives early to make room
+            if (_count == Capacity) ArriveHead(now);
+            var tail = (_head + _count) & (Capacity - 1);
+            _due[tail] = due;
+            _level[tail] = level;
+            // While Serve runs, it schedules what is left when it ends
+            if (++_count == 1 && !_serving) _event = _cpu.ScheduleClockEvent(_serve, (int)(due - now), _clock);
+        }
+
+        // An edge arriving can move a pin whose listener adds another
+        private bool _serving;
+
+        private void Serve()
+        {
+            var now = _clock.Cycles;
+            _serving = true;
+            while (_count > 0 && _due[_head] <= now) ArriveHead(now);
+            _serving = false;
+            if (_count > 0) _event = _cpu.ScheduleClockEvent(_serve, (int)(_due[_head] - now), _clock);
+        }
+
+        private void ArriveHead(ulong now)
+        {
+            var due = _due[_head];
+            var level = _level[_head];
+            _head = (_head + 1) & (Capacity - 1);
+            _count--;
+            _arrive(level, now > due ? now - due : 0);
+        }
+
+        public void Clear()
+        {
+            _cpu.CancelClockEvent(_event);
+            _count = 0;
+            _serving = false;
         }
     }
 

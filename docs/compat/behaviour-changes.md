@@ -15,6 +15,9 @@ and the other API changes are in `CHANGELOG.md`.
   clears it. At clk/64 a compare interrupt comes 64 cycles later than before, and a CTC handler
   that reads TCNTn finds BOTTOM, not TOP. In the phase correct modes TOVn, ICFn and the update
   of the buffered OCRnx moved the same way. Periods and duty cycles are unchanged.
+- **An edge on a timer's Tn or ICPn pin acts three clocks later** (seven with the noise
+  canceller), as the synchroniser and edge detector of the chip delay it; ICRn holds the counter
+  of that later cycle.
 - **A write to TCNTn blocks the compare match of the next timer clock** in every mode. Written
   equal to an OCRnA or ICRn that is TOP, the counter misses TOP and runs on to MAX.
 - **Timers share one free-running prescaler** that starts at CPU reset. A timer enabled with a

@@ -470,6 +470,10 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   clock in every mode, flags included, and written equal to an OCRnA or ICRn that is TOP it
   makes the counter miss TOP and run on to MAX.
 - **GTCCR did nothing to Timer/Counter0 of the ATtiny85**: TSM with PSR0 now holds it.
+- **An edge on Tn or ICPn acted in the instruction it arrived in.** "The synchronization and edge
+  detector logic introduces a delay of 2.5 to 3.5 system clock cycles": the counter counts, and
+  the capture is taken, three clocks after the edge, seven with the noise canceller. Edges closer
+  together than that each count on their own cycle.
 - **OC0A and OC1C of the ATmega2560 fought over PB7.** With both enabled the pin carried the
   waveform of whichever timer wrote last. They go through the output compare modulator: the pin
   is their AND with PORTB7 at 0 and their OR with PORTB7 at 1.

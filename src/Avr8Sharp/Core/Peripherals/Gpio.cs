@@ -282,6 +282,15 @@ public class GpioPort
 	}
 
 	public Action<bool>?[] ExternalClockListeners { get; } = new Action<bool>?[8];
+
+	// The change an ExternalClockListeners callback is told about, as UpdatePinRegister dates it
+	private ulong _listenerFrom;
+
+	/// <summary>
+	/// In an <see cref="ExternalClockListeners"/> callback: the cycle from which the pin synchroniser shows the
+	/// change, the cycle PINx reads it from. The timers' Tn and ICPn inputs go through the same sampling.
+	/// </summary>
+	internal ulong ListenerSyncedCycle => _listenerFrom == Written ? WrittenFrom : _listenerFrom;
 	
 	public Action<byte, PinOverrideMode> TimerOverridePin { get; set; }
 
@@ -871,6 +880,7 @@ public class GpioPort
 			var listener = ExternalClockListeners[index];
 			if (listener != null)
 			{
+				_listenerFrom = from;
 				listener(value);
 			}
 			_inputListeners[index]?.Invoke (value);

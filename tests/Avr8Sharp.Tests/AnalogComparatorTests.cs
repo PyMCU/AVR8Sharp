@@ -253,7 +253,10 @@ public class AnalogComparatorTests : AvrTestBase
 
 	// Input capture
 
-	[Test (Description = "ACIC: the comparator output captures TCNT1 through the edge select, on the cycle ACO changes")]
+	// ACO "inputs are sampled using the same technique as for the T1 pin. The edge detector is also identical". ACO
+	// has been through the comparator's own synchroniser, which stands for the pin synchroniser; the edge detector and
+	// the capture take two more cycles
+	[Test (Description = "ACIC: the comparator output captures TCNT1 through the edge select, two cycles after ACO changes")]
 	public void AcicCapturesTimer1 ()
 	{
 		Cpu.WriteData (TCCR1B, ICES1 | CS10);
@@ -261,13 +264,13 @@ public class AnalogComparatorTests : AvrTestBase
 		RunTo (100);
 		var tcnt = _timer1.DebugTCNT;
 		_comparator.Ain0Volts = 1.0;
-		RunTo (101);
+		RunTo (103);
 		Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.Zero);
-		RunTo (102);
+		RunTo (104);
 		Assert.Multiple (() =>
 		{
 			Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.EqualTo (ICF1));
-			Assert.That (Icr1, Is.EqualTo (tcnt + 2));
+			Assert.That (Icr1, Is.EqualTo (tcnt + 4));
 		});
 
 		// The falling edge is not selected
@@ -277,16 +280,16 @@ public class AnalogComparatorTests : AvrTestBase
 		Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.Zero);
 	}
 
-	[Test (Description = "ACIC with ICNC1: the capture comes four cycles after ACO changes")]
+	[Test (Description = "ACIC with ICNC1: the capture comes four cycles later than without")]
 	public void AcicUsesNoiseCanceller ()
 	{
 		Cpu.WriteData (TCCR1B, ICNC1 | ICES1 | CS10);
 		Cpu.WriteData (ACSR, ACIC);
 		RunTo (100);
 		_comparator.Ain0Volts = 1.0;
-		RunTo (105);
+		RunTo (107);
 		Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.Zero);
-		RunTo (106);
+		RunTo (108);
 		Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.EqualTo (ICF1));
 	}
 
@@ -340,7 +343,9 @@ public class AnalogComparatorTests : AvrTestBase
 		{
 			Assert.That (Cpu.Mmio.Data[GPIOR0], Is.EqualTo (1), "ANALOG_COMP_vect ran once");
 			var captured = Cpu.Mmio.Data[GPIOR1] | (Cpu.Mmio.Data[GPIOR2] << 8);
-			Assert.That (captured, Is.InRange (tcnt + 2, tcnt + 5), "ICR1 holds TCNT1 at the synchronised edge");
+			// Two cycles of ACO synchronisation, two of the edge detector, and up to five more for the event to be
+			// served after what is in progress: here the entry into ANALOG_COMP_vect, raised by the same edge
+			Assert.That (captured, Is.InRange (tcnt + 4, tcnt + 9), "ICR1 holds TCNT1 at the synchronised edge");
 		});
 	}
 

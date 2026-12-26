@@ -1653,13 +1653,18 @@ public class Timer : AvrTestBase
 			Cpu.Cycles = 1;
 			Cpu.Tick();
 			
+			// "A delay of 2.5 to 3.5 system clock cycles from an edge has been applied to the T1/T0 pin to the counter
+			// is updated": an edge the host applies on cycle t counts on t + 3
 			_portD.SetPinValue (T0, true); // Rising edge
-			Cpu.Cycles = 2;
+			Cpu.Cycles = 5;
 			Cpu.Tick();
 			Assert.That(Cpu.ReadData(TCNT0), Is.Zero);
 			
 			_portD.SetPinValue (T0, false); // Falling edge
-			Cpu.Cycles = 3;
+			Cpu.Cycles = 7;
+			Cpu.Tick();
+			Assert.That(Cpu.ReadData(TCNT0), Is.Zero);
+			Cpu.Cycles = 8;
 			Cpu.Tick();
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1));
 		}
@@ -1671,13 +1676,17 @@ public class Timer : AvrTestBase
 			Cpu.Cycles = 1;
 			Cpu.Tick();
 			
+			// An edge the host applies on cycle t counts on t + 3 (see FallingEdgeT0)
 			_portD.SetPinValue (T0, true); // Rising edge
-			Cpu.Cycles = 2;
+			Cpu.Cycles = 3;
+			Cpu.Tick();
+			Assert.That(Cpu.ReadData(TCNT0), Is.Zero);
+			Cpu.Cycles = 4;
 			Cpu.Tick();
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1));
 			
 			_portD.SetPinValue (T0, false); // Falling edge
-			Cpu.Cycles = 3;
+			Cpu.Cycles = 8;
 			Cpu.Tick();
 			Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1));
 		}
@@ -1702,6 +1711,7 @@ public class Timer : AvrTestBase
 
 			Assert.Multiple (() => {
 				_portD.SetPinValue (T0, true); // TCNT0 0 -> 1 leaves OCR0A and toggles PD6
+				PassCycles (3); // The T0 synchronisation and edge detector
 				Assert.That(Cpu.ReadData(TCNT0), Is.EqualTo(1), "TCNT0 after one rising edge");
 				PassCycles (HostLevelToPcif);
 				Assert.That(Cpu.Mmio.Data[PCIFR] & PCIF2, Is.EqualTo(PCIF2), "PCIF2 after PD6 toggled");
@@ -1737,7 +1747,10 @@ public class Timer : AvrTestBase
 			Cpu.Tick();
 			calls = 0;
 
-			Assert.DoesNotThrow (() => _portD.SetPinValue (T0, true));
+			Assert.DoesNotThrow (() => {
+				_portD.SetPinValue (T0, true);
+				PassCycles (3); // The T0 synchronisation and edge detector
+			});
 			Assert.That (calls, Is.EqualTo (1), "compare output updates for one count");
 		}
 	}

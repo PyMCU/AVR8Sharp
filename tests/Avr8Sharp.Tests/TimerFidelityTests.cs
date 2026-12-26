@@ -106,11 +106,15 @@ public class TimerFidelity : AvrTestBase
 		RunTo (100);
 		var tcnt = ReadTcnt1 ();
 		_portB.SetPinValue (0, true);
+		// ICP1 is "sampled using the same technique as for the T1 pin": the edge reaches the capture three cycles later
+		RunTo (102);
+		Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.Zero);
+		RunTo (103);
 
 		Assert.Multiple (() =>
 		{
 			Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.EqualTo (ICF1));
-			Assert.That (Icr1, Is.EqualTo (tcnt));
+			Assert.That (Icr1, Is.EqualTo (tcnt + 3));
 		});
 	}
 
@@ -166,20 +170,21 @@ public class TimerFidelity : AvrTestBase
 		Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.EqualTo (ICF1));
 	}
 
-	[Test (Description = "With ICNC1 set, the capture comes four system clocks after the edge")]
+	[Test (Description = "With ICNC1 set, the capture comes four system clocks later than without")]
 	public void NoiseCancellerDelaysCaptureByFourClocks ()
 	{
 		Cpu.WriteData (TCCR1B, ICNC1 | ICES1 | CS10);
 		RunTo (100);
 		var tcnt = ReadTcnt1 ();
 		_portB.SetPinValue (0, true);
-		RunTo (103);
+		// Three cycles of the T1 sampling and edge detector, "which increases the delay by four system clock cycles"
+		RunTo (106);
 		Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.Zero);
-		RunTo (104);
+		RunTo (107);
 		Assert.Multiple (() =>
 		{
 			Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.EqualTo (ICF1));
-			Assert.That (Icr1, Is.EqualTo (tcnt + 4));
+			Assert.That (Icr1, Is.EqualTo (tcnt + 7));
 		});
 	}
 
@@ -203,7 +208,8 @@ public class TimerFidelity : AvrTestBase
 		_portB.SetPinValue (0, false);
 		RunTo (300);
 		Assert.That (Cpu.Mmio.Data[TIFR1] & ICF1, Is.EqualTo (ICF1));
-		Assert.That (Icr1, Is.EqualTo (tcnt + (risingEdge ? 4 : 8)));
+		// Three cycles of sampling and edge detector, four of the noise canceller
+		Assert.That (Icr1, Is.EqualTo (tcnt + (risingEdge ? 7 : 11)));
 	}
 
 	[Test (Description = "A TCNT0 write blocks the fast PWM compare match of the next timer clock")]
@@ -276,7 +282,8 @@ public class TimerFidelity : AvrTestBase
 		_timer1.OnTimerEvent = raised.Add;
 		Cpu.WriteData (TCCR1B, ICES1 | CS10);
 		_portB.SetPinValue (0, true);
-		Assert.That (raised, Is.EqualTo (new[] { TimerEvent.Capture }));
+		RunTo (Cpu.Cycles + 3); // The edge reaches the capture three cycles later, as on T1; the count matches OCR1A meanwhile
+		Assert.That (raised.Count (e => e == TimerEvent.Capture), Is.EqualTo (1));
 	}
 
 	[Test (Description = "The first prescaled count comes on the next tick of the shared prescaler, not N cycles after TCCRnB is written")]

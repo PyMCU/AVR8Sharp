@@ -505,6 +505,7 @@ public class ArduinoMegaPeripheralsTests
         Assert.That(mega.Cpu.ReadData(0x38) & 0x20, Is.Zero);
 
         mega.PortE.SetPinValue(7, true);
+        mega.RunCycles(4);   // ICP3 is sampled as T3 is: three cycles to the capture, and the rjmp in progress
 
         Assert.That(mega.Cpu.ReadData(0x38) & 0x20, Is.EqualTo(0x20), "TIFR3.ICF3 from ICP3 = PE7");
     }
