@@ -276,6 +276,9 @@ public class GpioPort
 	private byte _disconnected;
 	// Pins the fuses or a register take the driver of while their digital input stays on (an external clock input)
 	private byte _undriven;
+	// Clock inputs whose row keeps the digital input on in every sleep mode but power-down, whatever the other terms say,
+	// and off in power-down even against them (ATtiny24/44/84 PB0 with an external clock)
+	private byte _clockInput;
 	private byte _takenNoPullUp;
 	private byte _clockOut;
 	// Pull-up overrides of the pins the fuses take (PUOE): kept where the override is off, forced on where PUOV is 1
@@ -505,8 +508,10 @@ public class GpioPort
 	/// are not driven and read 0 in PINx; <paramref name="clockOut"/> is the clock output, an output whose level the
 	/// port does not set (see <see cref="SelfProgrammingPeripheral"/>).
 	/// </summary>
-	internal void TakePins (byte disconnected, byte clockOut, byte pullUp = 0, byte noPullUp = 0, byte undriven = 0)
+	internal void TakePins (byte disconnected, byte clockOut, byte pullUp = 0, byte noPullUp = 0, byte undriven = 0,
+		byte clockInput = 0)
 	{
+		_clockInput = clockInput;
 		// Undriven pins lose their driver (DDOE 1, DDOV 0) and keep their digital input
 		var changed = (byte)(_disconnected | _clockOut | _undriven | disconnected | clockOut | undriven);
 		_undriven = undriven;
@@ -1215,7 +1220,7 @@ public class GpioPort
 		// A pin change pin keeps its input while its interrupt is enabled (DIEOE = PCINTn • PCIEx, DIEOV = 1); otherwise
 		// it was clamped, and the pin change logic, which takes that input ("PCINTn INPUT"), saw the clamp fall on a high
 		// pin and rise again under one: as the external interrupt pins, its flag is set when the sleep ends
-		var kept = KeptInputs ();
+		var kept = KeptInSleep (_cpu.SleepMode);
 		var clamped = ClampedPinChangePins (kept);
 		if (clamped != 0 && ((_lastPin | _highAtClamp) & clamped) != 0) _cpu.SetInterruptFlag (_pcint!);
 		for (byte index = 0; index < _externalInts.Count; index++) {
@@ -1246,7 +1251,7 @@ public class GpioPort
 			// "is halted in all sleep modes except Idle mode": such an edge is not seen at all
 			// A masked pin is clamped in the deeper sleep modes, and the edges in front of the clamp are not seen either
 			if (configuration != InterruptMode.LowLevel && _cpu.IsSleeping &&
-			    (externalConfig.EdgeNeedsIoClock ? _cpu.SleepMode != SleepMode.Idle : ClampsInputs (_cpu.SleepMode) && (KeptInputs () & (1 << index)) == 0)) {
+			    (externalConfig.EdgeNeedsIoClock ? _cpu.SleepMode != SleepMode.Idle : ClampsInputs (_cpu.SleepMode) && (KeptInSleep (_cpu.SleepMode) & (1 << index)) == 0)) {
 				// The pin change interrupt of the same pin needs no clock
 				TogglePinChangeInterrupt (index, from);
 				return;
@@ -1292,7 +1297,17 @@ public class GpioPort
 	/// USI's USISIE) adds that condition itself.
 	/// </summary>
 	internal bool SleepClamps (byte pin) =>
-		_cpu.IsSleeping && ClampsInputs (_cpu.SleepMode) && (KeptInputs () & (1 << pin)) == 0;
+		_cpu.IsSleeping && ClampsInputs (_cpu.SleepMode) && (KeptInSleep (_cpu.SleepMode) & (1 << pin)) == 0;
+
+	// The pins whose input a clamping sleep mode leaves on: the row's terms, and a clock input's own term. ATtiny24/44/84
+	// Table 10-9, PB0 with an external clock: DIEOE = EXT_CLOCK + EXT_OSC + (PCINT8 • PCIE1), DIEOV = (EXT_CLOCK •
+	// PWR_DOWN barred) + (EXT_CLOCK barred • EXT_OSC barred • PCINT8 • PCIE1): on in standby whatever PCINT8 and PCIE1
+	// say, off in power-down even with them set.
+	private int KeptInSleep (SleepMode mode)
+	{
+		var kept = KeptInputs ();
+		return mode == SleepMode.PowerDown ? kept & ~_clockInput : kept | _clockInput;
+	}
 
 	/// <summary>
 	/// The pins whose digital input the sleep leaves on: one input per pin, enabled while any term of its DIEOE holds, and

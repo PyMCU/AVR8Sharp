@@ -130,4 +130,65 @@ public class TakenPinRowTests
         Assert.That(Probe(clocked, clocked.PortB, 3, 0x36, s => ((ATtiny13Simulation)s).SelfProgramming.LowFuse = 0x78),
             Is.EqualTo((PinState.High, 1)), "PB3");
     }
+
+    // ATtiny24/44/84 Table 10-9, PB0 with an external clock: DIEOE = EXT_CLOCK + EXT_OSC + (PCINT8 • PCIE1), DIEOV =
+    // (EXT_CLOCK • PWR_DOWN barred) + (EXT_CLOCK barred • EXT_OSC barred • PCINT8 • PCIE1). Firmware: INT0 vector and
+    // PCINT1 vector return; PCMSK1, GIMSK and MCUCR are set from the test, then SEI and SLEEP; GIFR into r20, and r21
+    // counts the PCINT1 vector.
+    private static string Tiny84Sleep(int gimsk, int mcucr) => $@"
+            rjmp main
+            reti
+            reti
+            inc r21
+            reti
+            .org 0x40
+        main:
+            ldi r16, 0x01
+            out 0x20, r16      ; PCMSK1: PCINT8
+            ldi r16, 0x70
+            out 0x3A, r16      ; GIFR: clear the flags
+            ldi r16, {gimsk}
+            out 0x3B, r16
+            ldi r16, {mcucr}
+            out 0x35, r16
+            sei
+            sleep
+            in r20, 0x3A
+            break
+        ";
+
+    private static ATtinyX4Simulation ExternalClockTiny84(int gimsk, int mcucr, out bool woke)
+    {
+        var tiny = ATtinyX4Simulation.ATtiny84();
+        tiny.SelfProgramming.LowFuse = 0xE0;
+        tiny.PortB.SetPinValue(0, false);
+        tiny.WithAsm(Tiny84Sleep(gimsk, mcucr));
+        tiny.RunCycles(300);
+        Assume.That(tiny.Cpu.IsSleeping, Is.True, "asleep");
+        tiny.PortB.SetPinValue(0, true);
+        tiny.RunCycles(50);
+        tiny.PortB.SetPinValue(0, false);
+        tiny.RunCycles(50);
+        woke = !tiny.Cpu.IsSleeping;
+        return tiny;
+    }
+
+    [Test(Description = "ATtiny84 PB0 with an external clock in standby, PCINT8 set and PCIE1 clear: the row keeps the input on, so a pulse sets PCIF1")]
+    public void Attiny84_ExternalClockInputStaysOnInStandby()
+    {
+        var tiny = ExternalClockTiny84(gimsk: 0x00, mcucr: 0x38, out _);
+        Assert.That(tiny.Data[0x5A] & 0x20, Is.EqualTo(0x20), "PCIF1");
+    }
+
+    [Test(Description = "ATtiny84 PB0 with an external clock in power-down, PCINT8 and PCIE1 set: the row turns the input off, so a pulse sets nothing and does not wake the chip")]
+    public void Attiny84_ExternalClockInputOffInPowerDown()
+    {
+        var tiny = ExternalClockTiny84(gimsk: 0x20, mcucr: 0x30, out var woke);
+        Assert.Multiple(() =>
+        {
+            Assert.That(woke, Is.False, "the chip woke");
+            Assert.That(tiny.Data[21], Is.Zero, "the PCINT1 vector ran");
+            Assert.That(tiny.Data[0x5A] & 0x20, Is.Zero, "PCIF1");
+        });
+    }
 }

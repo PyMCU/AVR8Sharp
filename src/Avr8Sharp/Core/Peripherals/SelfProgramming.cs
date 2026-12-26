@@ -168,7 +168,9 @@ public class SelfProgrammingPeripheral
         var xtal2 = cksel >= 4 ? 0x80 : 0;
         var reset = Unprogrammed(fuses, 15) ? 0x40 : 0;
         var clockOut = Unprogrammed(fuses, 6) ? 0 : 0x01;
-        // Table 14-7: PC6 has PUOE RSTDISBL and PUOV 1, the reset pin's pull-up
+        // Table 14-7: PC6 has PUOE RSTDISBL and PUOV 1, the reset pin's pull-up. Table 14-4, PB6 with an external clock:
+        // DIEOE = "INTRC + AS2 + PCINT6 • PCIE0" (INTRC barred), DIEOV = "INTRC • AS2": the input is off awake and in
+        // every sleep mode, PCINT6 or not, which the readZero mask already gives: no sleep term of its own
         return [new(0x25, (byte)(xtal1 | xtal2), 0, (byte)clockOut), new(0x28, (byte)reset, 0, 0, PullUp: (byte)reset)];
     }
 
@@ -188,7 +190,8 @@ public class SelfProgrammingPeripheral
         // An entry whatever AS2 says, so that clearing it gives the pins back. Table 14-4 overrides PB7 with AS2 alone
         // (PUOE = DDOE = "INTRC • EXTCK + AS2" barred as printed, PUOV = DDOV = 0, DIEOV = "(INTRC + EXTCK) • AS2" with AS2
         // barred: 0): with EXCLK set it is no clock pin, so its registers keep what is written, but its driver, pull-up and
-        // input are off all the same
+        // input are off all the same. PB6 with AS2, EXCLK or not: DIEOV = "INTRC • AS2" (AS2 barred) = 0, off awake and
+        // asleep. Both inputs are off in every mode, so neither has a sleep term of its own
         if (!As2(read)) return [new(0x25, 0, 0, 0)];
         return Exclk(read) ? [new(0x25, 0x40, 0x80, 0, NoPullUp: 0x80)] : [new(0x25, 0xc0, 0, 0)];
     }
@@ -210,7 +213,8 @@ public class SelfProgrammingPeripheral
         // Tables 13-22 and 13-23 give PG4 and PG3 PUOV 0; Table 13-19 gives PF7, PF5 and PF4 PUOV 1 ("the pull-up resistors
         // on pins PF7(TDI), PF5(TMS), and PF4(TCK) will be activated even if a Reset occurs") and PF6 PUOV 0
         // With EXCLK, PG4 keeps its digital input (DIEOE = AS2, DIEOV = EXCLK) and loses its driver and pull-up, and PG3
-        // is a port pin (AS2 • EXCLK barred)
+        // is a port pin (AS2 • EXCLK barred). DIEOE = AS2 overrides SLEEP as well, so PG4's input stays on in every sleep
+        // mode; nothing behind it can show that (it has no pin change or external interrupt), so it has no sleep term
         var as2 = As2(read);
         var exclk = Exclk(read);
         byte oscillator = !as2 ? (byte)0 : exclk ? (byte)0x10 : (byte)0x18;
@@ -246,7 +250,7 @@ public class SelfProgrammingPeripheral
         // barred); EXT_CLOCK on XTAL1 takes driver and pull-up and keeps the input (DIEOV "EXT_CLOCK • PWR_DOWN", PWR_DOWN
         // barred: on but in power-down)
         return [new(0x38, 0, (byte)((crystal ? clockPins : 0) | resetPin), (byte)output, PullUp: (byte)resetPin,
-            NoPullUp: (byte)clockPins, Undriven: (byte)(crystal ? 0 : clockPins))];
+            NoPullUp: (byte)clockPins, Undriven: (byte)(crystal ? 0 : clockPins), ClockInput: (byte)(crystal ? 0 : clockPins))];
     }
 
     /// <summary>ATtiny25/45/85: RESET on PB5, XTAL1/CLKI on PB3, XTAL2 on PB4, CLKO on PB4.</summary>
@@ -867,7 +871,7 @@ public class SelfProgrammingPeripheral
             mmio.SetTakenBits((ushort)(set.Port - 1), set.ReadZero);
             mmio.SetTakenBits(set.Port, set.ReadZero);
             if (_cpu.GpioByPort.TryGetValue(set.Port, out var port))
-                port.TakePins(set.Disconnected, set.ClockOut, set.PullUp, set.NoPullUp, set.Undriven);
+                port.TakePins(set.Disconnected, set.ClockOut, set.PullUp, set.NoPullUp, set.Undriven, set.ClockInput);
         }
     }
 
@@ -878,7 +882,7 @@ public class SelfProgrammingPeripheral
             if (sets[i].Port != set.Port) continue;
             sets[i] = new(set.Port, (byte)(sets[i].ReadZero | set.ReadZero), (byte)(sets[i].Disconnected | set.Disconnected),
                 (byte)(sets[i].ClockOut | set.ClockOut), (byte)(sets[i].PullUp | set.PullUp), (byte)(sets[i].NoPullUp | set.NoPullUp),
-                (byte)(sets[i].Undriven | set.Undriven));
+                (byte)(sets[i].Undriven | set.Undriven), (byte)(sets[i].ClockInput | set.ClockInput));
             return;
         }
         sets[count++] = set;
@@ -1294,4 +1298,4 @@ public class SelfProgrammingConfig
 /// <param name="NoPullUp">Pins whose pull-up the override turns off (PUOE 1, PUOV 0).</param>
 /// <param name="Undriven">Pins whose driver is taken (DDOE 1, DDOV 0) while their digital input stays on: an external clock input.</param>
 public readonly record struct FusePinSet(ushort Port, byte ReadZero, byte Disconnected, byte ClockOut, byte PullUp = 0, byte NoPullUp = 0,
-    byte Undriven = 0);
+    byte Undriven = 0, byte ClockInput = 0);

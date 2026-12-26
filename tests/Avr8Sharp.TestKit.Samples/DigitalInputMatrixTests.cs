@@ -27,6 +27,11 @@ public class DigitalInputMatrixTests
         public Action<AvrTestSimulation>? Fuses { get; init; }
         /// <summary>The pin's row turns its digital input off whatever the other terms say (DIEOE 1, DIEOV 0).</summary>
         public bool InputOff { get; init; }
+        /// <summary>
+        /// An external clock input whose row keeps the input on in every mode but power-down and off in power-down,
+        /// whatever the other terms say (ATtiny24/44/84 Table 10-9, PB0: DIEOV "EXT_CLOCK • PWR_DOWN", PWR_DOWN barred).
+        /// </summary>
+        public bool ClockInput { get; init; }
     }
 
     private sealed record Mode(string Name, ushort Register, byte Value, bool Clamps);
@@ -54,8 +59,9 @@ public class DigitalInputMatrixTests
     // The reference: whether the row's terms keep the input (DIEOV), and whether DIDR asks to disable it
     private static bool Kept(int c) => (c & 0b00011) == 0b00011 || (c & 0b00100) != 0 || (c & 0b01000) != 0;
     private static bool Disabled(int c) => (c & 0b10000) != 0;
-    private static bool OnAwake(Pin pin, int c) => !pin.InputOff && (!Disabled(c) || Kept(c));
-    private static bool OnAsleep(Pin pin, int c, Mode mode) => !pin.InputOff && (mode.Clamps ? Kept(c) : OnAwake(pin, c));
+    private static bool OnAwake(Pin pin, int c) => pin.ClockInput || !pin.InputOff && (!Disabled(c) || Kept(c));
+    private static bool OnAsleep(Pin pin, int c, Mode mode) =>
+        pin.ClockInput ? mode.Name != "power-down" : !pin.InputOff && (mode.Clamps ? Kept(c) : OnAwake(pin, c));
 
     // Flash: word 0 SLEEP, word 1 RJMP to itself
     private static readonly ushort[] Program = [0x9588, 0xCFFF];
@@ -235,6 +241,8 @@ public class DigitalInputMatrixTests
             (new("ATtiny84 PB1, crystal", t84, b84, 1, 0x36, 0x40, 0x02, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0, 0)
                 { Fuses = s => ((ATtinyX4Simulation)s).SelfProgramming.LowFuse = 0xFF, InputOff = true }, Tiny84Modes),
             (new("ATtiny84 PB3, RESET", t84, b84, 3, 0x36, 0x40, 0x08, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0, 0) { InputOff = true }, Tiny84Modes),
+            (new("ATtiny84 PB0, external clock", t84, b84, 0, 0x36, 0x40, 0x01, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0, 0)
+                { Fuses = s => ((ATtinyX4Simulation)s).SelfProgramming.LowFuse = 0xE0, ClockInput = true }, Tiny84Modes),
             (new("ATtiny85 PB3, crystal", t85, b85, 3, 0x36, 0x35, 0x08, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0x34, 0x08)
                 { Fuses = s => ((ATtiny85Simulation)s).SelfProgramming.LowFuse = 0xFF }, Tiny85Modes),
             (new("ATtiny85 PB4, crystal", t85, b85, 4, 0x36, 0x35, 0x10, 0x5B, 0x20, 0x5A, 0x20, 0, 0, 0, 0x34, 0x10)
