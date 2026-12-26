@@ -1330,7 +1330,19 @@ public class TwiPeripheral
             }
         }
         // Only the address match runs on the bus clock: the bits of a data byte need clkI/O, which sleep stops
-        if (!_clock.Running && _slavePins is not (SlavePins.Address or SlavePins.AddressAck)) return;
+        if (!_clock.Running && _slavePins is not (SlavePins.Address or SlavePins.AddressAck))
+        {
+            // A choice, as the datasheet does not decide it: the hold of SCL while TWINT is set ("As long as the TWINT
+            // Flag is set, the SCL line is held low", Control Unit) takes the next SCL low period in every sleep mode, as
+            // the address match does ("the TWI will hold the SCL clock low during the wake up", Address Match Unit): it
+            // needs no clkI/O. So 0x38 and 0x00 stretch the bus asleep as awake.
+            if (!high && SlaveHoldsScl)
+            {
+                _slaveHold = true;
+                ApplyPins();
+            }
+            return;
+        }
 
         if (high)
         {

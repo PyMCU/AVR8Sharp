@@ -7,8 +7,10 @@ namespace Avr8Sharp.Tests;
 /// The SCL hold of 0x38 and 0x00 when a sleep mode that stops clkI/O begins before the next SCL low period (fourth datasheet
 /// audit, ATmega328P 22.5.5 against 22.7.3 and 10.5). The datasheet does not decide it: "As long as the TWINT Flag is set, the
 /// SCL line is held low" (Control Unit), against "In all sleep modes other than Idle mode, the clock system to the TWI is
-/// turned off" (22.7.3) and Power-down, where only "the 2-wire Serial Interface address watch" continues (10.5). These
-/// tests pin what the emulator does: the hold needs clkI/O unless the bus has started an address the address watch follows.
+/// turned off" (22.7.3) and Power-down, where only "the 2-wire Serial Interface address watch" continues (10.5). The
+/// emulator's choice: the hold needs no clkI/O, as the address match's hold of SCL during the wake-up does not ("the TWI
+/// will hold the SCL clock low during the wake up", Address Match Unit), so the next SCL low period is held asleep in
+/// all three cases.
 /// </summary>
 [TestFixture]
 public class TwiSclHoldInSleep : AvrTestBase
@@ -50,8 +52,8 @@ public class TwiSclHoldInSleep : AvrTestBase
     private void Fall() { _portC.SetPinValue(SCL, false); Run(4); }
     private void Rise() { _portC.SetPinValue(SCL, true); Run(4); }
 
-    [Test(Description = "0x38 after a loss in a data byte, sleep begun before the next SCL fall: the fall asleep is not held; the first fall after the wake-up is, TWINT still set")]
-    public void LostInData_HoldTakenAfterTheWakeUp()
+    [Test(Description = "0x38 after a loss in a data byte, sleep begun before the next SCL fall: the fall asleep is held, and SCL stays low after the wake-up, TWINT still set")]
+    public void LostInData_HoldTakenAsleep()
     {
         _portC.SetPinValue(SDA, true);
         _portC.SetPinValue(SCL, true);
@@ -81,14 +83,14 @@ public class TwiSclHoldInSleep : AvrTestBase
         Rise();
         Assert.Multiple(() =>
         {
-            Assert.That(heldAsleep, Is.False);
+            Assert.That(heldAsleep, Is.True);
             Assert.That(SclHeld, Is.True);
             Assert.That(TwintSet, Is.True);
         });
     }
 
-    [Test(Description = "0x00, sleep begun before the next SCL fall: after a START inside a data byte the fall asleep is not held; after a STOP inside a data byte and a new START on the free bus it is (the address watch follows that START)")]
-    public void BusError_HoldAsleepOnlyAfterANewStart([Values] bool byStart)
+    [Test(Description = "0x00, sleep begun before the next SCL fall: after a START inside a data byte, and after a STOP inside a data byte and a new START on the free bus, the fall asleep is held")]
+    public void BusError_HoldAsleep([Values] bool byStart)
     {
         _portC.SetPinValue(SDA, true);
         _portC.SetPinValue(SCL, true);
@@ -113,6 +115,6 @@ public class TwiSclHoldInSleep : AvrTestBase
         _twi.ClockGate.SetStoppedBySleep(true);
         Fall();
         Rise();
-        Assert.That(SclHeld, Is.EqualTo(!byStart));
+        Assert.That(SclHeld, Is.True);
     }
 }
