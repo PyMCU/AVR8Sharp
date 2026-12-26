@@ -249,30 +249,33 @@ public class TimerFidelity : AvrTestBase
 		Assert.That (Cpu.Mmio.Data[TIFR0] & OCF0A, Is.Zero);
 	}
 
-	[Test (Description = "FlagRaised reports each flag at its cycle, only when it goes from 0 to 1")]
-	public void FlagRaisedAtExactCycle ()
+	[Test (Description = "OnTimerEvent reports every match and overflow at its cycle, with the flags left set and the interrupts off")]
+	public void TimerEventsAtExactCycle ()
 	{
-		var raised = new List<(TimerFlag Flag, ulong Cycle)> ();
-		_timer0.FlagRaised = flag => raised.Add ((flag, Cpu.Cycles));
+		var raised = new List<(TimerEvent Flag, ulong Cycle)> ();
+		_timer0.OnTimerEvent = flag => raised.Add ((flag, Cpu.Cycles));
 		Cpu.WriteData (OCR0A, 100);
 		Cpu.WriteData (TCCR0B, CS01 | CS00); // Prescaler 64, interrupts disabled
 		RunTo (2 * 256 * 64 + 2);
 
 		Assert.That (raised, Is.EqualTo (new[] {
-			(TimerFlag.CompareA, 100UL * 64),
-			(TimerFlag.CompareB, 256UL * 64), // OCR0B = 0 matches on the wrap
-			(TimerFlag.Overflow, 256UL * 64),
+			(TimerEvent.CompareA, 100UL * 64),
+			(TimerEvent.CompareB, 256UL * 64), // OCR0B = 0 matches on the wrap
+			(TimerEvent.Overflow, 256UL * 64),
+			(TimerEvent.CompareA, 356UL * 64),
+			(TimerEvent.CompareB, 512UL * 64),
+			(TimerEvent.Overflow, 512UL * 64),
 		}));
 	}
 
-	[Test (Description = "FlagRaised reports input capture")]
-	public void FlagRaisedOnCapture ()
+	[Test (Description = "OnTimerEvent reports input capture")]
+	public void TimerEventOnCapture ()
 	{
-		var raised = new List<TimerFlag> ();
-		_timer1.FlagRaised = raised.Add;
+		var raised = new List<TimerEvent> ();
+		_timer1.OnTimerEvent = raised.Add;
 		Cpu.WriteData (TCCR1B, ICES1 | CS10);
 		_portB.SetPinValue (0, true);
-		Assert.That (raised, Is.EqualTo (new[] { TimerFlag.Capture }));
+		Assert.That (raised, Is.EqualTo (new[] { TimerEvent.Capture }));
 	}
 
 	[Test (Description = "The first prescaled count comes on the next tick of the shared prescaler, not N cycles after TCCRnB is written")]

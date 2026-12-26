@@ -496,8 +496,11 @@ public class TimerPeripheral
     private readonly InterruptConfig _ocfc;
     private readonly InterruptConfig? _capt; // Input Capture — only for 16-bit timers
 
-    /// <summary>Raised on the cycle the timer sets a TIFRn flag that was clear, whether or not its interrupt is enabled.</summary>
-    public Action<TimerFlag>? FlagRaised;
+    /// <summary>
+    /// Raised on the cycle of every overflow, compare match and input capture, whether or not its flag was
+    /// already set or its interrupt is enabled. The USI takes its clock from the compare match this way.
+    /// </summary>
+    public Action<TimerEvent>? OnTimerEvent;
 
     /// <summary>
     /// The CPU clock in Hz (16,000,000 by default), which converts TOSC1 periods into CPU cycles while
@@ -755,7 +758,7 @@ public class TimerPeripheral
         if (config.Assr != 0)
         {
             _asyncLatchActions = [() => Latch(AsyncTcnt), () => Latch(AsyncOcra), () => Latch(AsyncOcrb), () => Latch(AsyncTccra), () => Latch(AsyncTccrb)];
-            _flagActions = [() => RaiseFlag(_ovf, TimerFlag.Overflow), () => RaiseFlag(_ocfa, TimerFlag.CompareA), () => RaiseFlag(_ocfb, TimerFlag.CompareB), () => { }, () => { }];
+            _flagActions = [() => RaiseFlag(_ovf, TimerEvent.Overflow), () => RaiseFlag(_ocfa, TimerEvent.CompareA), () => RaiseFlag(_ocfb, TimerEvent.CompareB), () => { }, () => { }];
             _asyncPrescalerResetAction = AsyncPrescalerReset;
             // Reading OCR2x and TCCR2x returns the temporary register, TCNT2 the counter
             cpu.Mmio.RegisterRead(config.OCRA, ReadAsyncTemp);
@@ -1190,7 +1193,7 @@ public class TimerPeripheral
         _cpu.Mmio.Data[_config.ICR] = (byte)(_icr & 0xff);
         _cpu.Mmio.Data[_config.ICR + 1] = (byte)(_icr >> 8);
 
-        SetFlag(_capt, TimerFlag.Capture);
+        SetFlag(_capt, TimerEvent.Capture);
     }
 
     private void UpdateWgmConfig()
@@ -1293,7 +1296,7 @@ public class TimerPeripheral
                     // Thus we only handle TOVUpdateMode.Top or TOVUpdateMode.Max here.
                     clocks = Wrap(val, _cachedTop, clocks, _tovUpdateMode == TovUpdateMode.Top || _cachedTop == _max);
                     // With ICRn as TOP, ICFn is set with TOVn in fast PWM: on the clock from TOP to BOTTOM
-                    if (_topValue == TOP_ICR && _capt != null) SetFlag(_capt, TimerFlag.Capture);
+                    if (_topValue == TOP_ICR && _capt != null) SetFlag(_capt, TimerEvent.Capture);
                     if (clocks <= _cachedTop)
                     {
                         Advance(clocks, 0, (ulong)clocks);
@@ -1404,7 +1407,7 @@ public class TimerPeripheral
 
         if (overflow)
         {
-            SetFlag(_ovf, TimerFlag.Overflow);
+            SetFlag(_ovf, TimerEvent.Overflow);
         }
     }
 
@@ -1560,7 +1563,7 @@ public class TimerPeripheral
         }
     }
 
-    private void SetFlag(InterruptConfig flag, TimerFlag name)
+    private void SetFlag(InterruptConfig flag, TimerEvent name)
     {
         if (_async)
         {
@@ -1572,24 +1575,17 @@ public class TimerPeripheral
     }
 
     // "the synchronization of the interrupt flags for the asynchronous timer takes 3 processor cycles plus one timer cycle"
-    private void DeferFlag(TimerFlag name)
+    private void DeferFlag(TimerEvent name)
     {
         var i = (int)name;
         if (_cpu.IsClockEventPending(_flagEvents[i])) return;
         _flagEvents[i] = _cpu.ScheduleClockEvent(_flagActions![i], CyclesUntil(_lastCycle + _divider) + 3);
     }
 
-    private void RaiseFlag(InterruptConfig flag, TimerFlag name)
+    private void RaiseFlag(InterruptConfig flag, TimerEvent name)
     {
-        var raised = FlagRaised;
-        if (raised == null || (_cpu.Mmio.Data[flag.FlagRegister] & flag.FlagMask) != 0)
-        {
-            _cpu.SetInterruptFlag(flag);
-            return;
-        }
-
         _cpu.SetInterruptFlag(flag);
-        raised(name);
+        OnTimerEvent?.Invoke(name);
     }
 
     private void ExternalClockCallback(bool value)
@@ -1622,7 +1618,7 @@ public class TimerPeripheral
                 if (value == _cachedTop && !_tcntUpdated)
                 {
                     _countingUp = false;
-                    if (_topValue == TOP_ICR && _capt != null) SetFlag(_capt, TimerFlag.Capture);
+                    if (_topValue == TOP_ICR && _capt != null) SetFlag(_capt, TimerEvent.Capture);
                     if (_ocrUpdateMode == OcrUpdateMode.Top)
                     {
                         _ocrA = _nextOcrA;
@@ -1638,7 +1634,7 @@ public class TimerPeripheral
                 if (value == 0 && !_tcntUpdated)
                 {
                     _countingUp = true;
-                    SetFlag(_ovf, TimerFlag.Overflow);
+                    SetFlag(_ovf, TimerEvent.Overflow);
                     if (_ocrUpdateMode == OcrUpdateMode.Bottom)
                     {
                         _ocrA = _nextOcrA;
@@ -1651,9 +1647,9 @@ public class TimerPeripheral
 
             if (!_tcntUpdated)
             {
-                if (value == _ocrA) { SetFlag(_ocfa, TimerFlag.CompareA); if (_compA != 0) UpdateCompPin(_compA, 'A'); }
-                if (value == _ocrB) { SetFlag(_ocfb, TimerFlag.CompareB); if (_compB != 0) UpdateCompPin(_compB, 'B'); }
-                if (_hasOcrC && value == _ocrC) { SetFlag(_ocfc, TimerFlag.CompareC); if (_compC != 0) UpdateCompPin(_compC, 'C'); }
+                if (value == _ocrA) { SetFlag(_ocfa, TimerEvent.CompareA); if (_compA != 0) UpdateCompPin(_compA, 'A'); }
+                if (value == _ocrB) { SetFlag(_ocfb, TimerEvent.CompareB); if (_compB != 0) UpdateCompPin(_compB, 'B'); }
+                if (_hasOcrC && value == _ocrC) { SetFlag(_ocfc, TimerEvent.CompareC); if (_compC != 0) UpdateCompPin(_compC, 'C'); }
             }
 
             return value & _max;
@@ -1667,7 +1663,7 @@ public class TimerPeripheral
                 if (value == _cachedTop && !_tcntUpdated)
                 {
                     _countingUp = false;
-                    if (_topValue == TOP_ICR && _capt != null) SetFlag(_capt, TimerFlag.Capture);
+                    if (_topValue == TOP_ICR && _capt != null) SetFlag(_capt, TimerEvent.Capture);
                     if (_ocrUpdateMode == OcrUpdateMode.Top)
                     {
                         _ocrA = _nextOcrA;
@@ -1683,7 +1679,7 @@ public class TimerPeripheral
                 if (value == 0 && !_tcntUpdated)
                 {
                     _countingUp = true;
-                    SetFlag(_ovf, TimerFlag.Overflow);
+                    SetFlag(_ovf, TimerEvent.Overflow);
                     if (_ocrUpdateMode == OcrUpdateMode.Bottom)
                     {
                         _ocrA = _nextOcrA;
@@ -1698,7 +1694,7 @@ public class TimerPeripheral
             {
                 if (value == _ocrA)
                 {
-                    SetFlag(_ocfa, TimerFlag.CompareA);
+                    SetFlag(_ocfa, TimerEvent.CompareA);
                     if (_compA != 0)
                     {
                         UpdateCompPin(_compA, 'A');
@@ -1707,7 +1703,7 @@ public class TimerPeripheral
 
                 if (value == _ocrB)
                 {
-                    SetFlag(_ocfb, TimerFlag.CompareB);
+                    SetFlag(_ocfb, TimerEvent.CompareB);
                     if (_compB != 0)
                     {
                         UpdateCompPin(_compB, 'B');
@@ -1716,7 +1712,7 @@ public class TimerPeripheral
 
                 if (_hasOcrC && value == _ocrC)
                 {
-                    SetFlag(_ocfc, TimerFlag.CompareC);
+                    SetFlag(_ocfc, TimerEvent.CompareC);
                     if (_compC != 0)
                     {
                         UpdateCompPin(_compC, 'C');
@@ -1742,7 +1738,7 @@ public class TimerPeripheral
         // clock later in fast PWM. See PinCompareValue.
         if (CompareReached(value, prevNumber, _ocrA))
         {
-            SetFlag(_ocfa, TimerFlag.CompareA);
+            SetFlag(_ocfa, TimerEvent.CompareA);
         }
 
         if (_compA != 0 && CompareReached(value, prevNumber, PinCompareValue(_ocrA, _compA)) && !PinBlocked(_ocrA, _compA, prevNumber))
@@ -1752,7 +1748,7 @@ public class TimerPeripheral
 
         if (CompareReached(value, prevNumber, _ocrB))
         {
-            SetFlag(_ocfb, TimerFlag.CompareB);
+            SetFlag(_ocfb, TimerEvent.CompareB);
         }
 
         if (_compB != 0 && CompareReached(value, prevNumber, PinCompareValue(_ocrB, _compB)) && !PinBlocked(_ocrB, _compB, prevNumber))
@@ -1764,7 +1760,7 @@ public class TimerPeripheral
 
         if (CompareReached(value, prevNumber, _ocrC))
         {
-            SetFlag(_ocfc, TimerFlag.CompareC);
+            SetFlag(_ocfc, TimerEvent.CompareC);
         }
 
         if (_compC != 0 && CompareReached(value, prevNumber, PinCompareValue(_ocrC, _compC)) && !PinBlocked(_ocrC, _compC, prevNumber))
@@ -1781,12 +1777,12 @@ public class TimerPeripheral
     /// </summary>
     private void WholePeriodUpdated(int prevNumber, ulong clocks)
     {
-        if (Matches(prevNumber, clocks, _ocrA) != 0) SetFlag(_ocfa, TimerFlag.CompareA);
+        if (Matches(prevNumber, clocks, _ocrA) != 0) SetFlag(_ocfa, TimerEvent.CompareA);
         if (_compA != 0 && PinActs(Matches(prevNumber, clocks, PinCompareValue(_ocrA, _compA)), _compA)) UpdateCompPin(_compA, 'A');
-        if (Matches(prevNumber, clocks, _ocrB) != 0) SetFlag(_ocfb, TimerFlag.CompareB);
+        if (Matches(prevNumber, clocks, _ocrB) != 0) SetFlag(_ocfb, TimerEvent.CompareB);
         if (_compB != 0 && PinActs(Matches(prevNumber, clocks, PinCompareValue(_ocrB, _compB)), _compB)) UpdateCompPin(_compB, 'B');
         if (!_hasOcrC) return;
-        if (Matches(prevNumber, clocks, _ocrC) != 0) SetFlag(_ocfc, TimerFlag.CompareC);
+        if (Matches(prevNumber, clocks, _ocrC) != 0) SetFlag(_ocfc, TimerEvent.CompareC);
         if (_compC != 0 && PinActs(Matches(prevNumber, clocks, PinCompareValue(_ocrC, _compC)), _compC)) UpdateCompPin(_compC, 'C');
     }
 
@@ -2184,7 +2180,7 @@ public class WgmConfig(
     public readonly int Flags = flags;
 }
 
-public enum TimerFlag
+public enum TimerEvent
 {
     Overflow,
     CompareA,

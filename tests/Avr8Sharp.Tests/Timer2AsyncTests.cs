@@ -132,7 +132,7 @@ public class Timer2AsyncTests : AvrTestBase
 	public void OverflowFlagSynchronisationDelay ()
 	{
 		var raised = new List<ulong> ();
-		_timer2.FlagRaised = flag => { if (flag == TimerFlag.Overflow) raised.Add (Cpu.Cycles); };
+		_timer2.OnTimerEvent = flag => { if (flag == TimerEvent.Overflow) raised.Add (Cpu.Cycles); };
 		Cpu.WriteData (ASSR, AS2);
 		Cpu.WriteData (TCCR2B, CS20);
 		// Counting from edge 3, 255 -> 0 on edge 258, flag after edge 259 plus 3 cycles
