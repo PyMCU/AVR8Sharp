@@ -8,11 +8,11 @@ Sketches compiled with the standard Arduino toolchain (avr-gcc, arduino-cli, Ard
 run without modification. Load the `.hex` output directly:
 
 ```csharp
-var uno = new ArduinoUnoSimulation()
-    .WithHex(File.ReadAllText("build/sketch.ino.hex"));
+var uno = new ArduinoUnoSimulation();
+uno.WithHex(File.ReadAllText("build/sketch.ino.hex"));
 ```
 
-The three supported targets and their arduino-cli FQBNs:
+The Arduino targets with a preset and their arduino-cli FQBNs:
 
 | Board | FQBN | Preset |
 |---|---|---|
@@ -29,14 +29,29 @@ uses Avr8Sharp as its ATmega/ATtiny integration testkit.
 ## Instruction set coverage
 
 All instructions of the AVR Enhanced Architecture (ATmega328P / ATmega2560) are
-emulated. The ATtiny85 uses the Reduced Core (no `MUL`/`MULS`, no `MOVW` on all
-registers), which is a strict subset.
+emulated. The ATtiny85, ATtiny13 and ATtiny24/44/84 use the classic core without the
+hardware multiplier and without `JMP` and `CALL` (`MOVW` is present), which is a subset.
+The emulator does not check the chip: it runs `MUL`, `JMP` and `CALL` on a tiny instead
+of rejecting them. It does reject `ELPM` on parts without RAMPZ, `EIJMP` and `EICALL` on
+parts without EIND, and `XCH`, `LAC`, `LAS` and `LAT` on every classic core.
 
 Known limitations:
 
 - `SPM` (Store Program Memory) — not emulated; self-programming flash is not modelled.
 - TWI and SPI slave modes work by bytes, with the host as the master. Arbitration between TWI
   masters, TWI bus errors and the SPI SS pin (mode fault included) are not modelled.
+- USART, SPI and TWI do not drive or read their pins on the GPIO port: bytes go through the
+  peripheral's API, and a pin listener does not see a TX line toggle.
+- No analog comparator on any chip, and no PLL or USB controller. The ATmega32U4 is not
+  supported.
+- The ATtiny85 preset does not mount the USI, the ADC or the watchdog. The ATtiny13 and
+  ATtiny x4 presets mount GPIO only (no timers, external or pin-change interrupts, ADC,
+  USI, watchdog or EEPROM).
+- The ATmega2560 external memory interface (XMCRA/XMCRB) is not modelled.
+- Peripherals read the CPU frequency when they are created. A board preset creates them at
+  its default clock, so calling `WithFrequency` on a preset afterwards changes run times
+  but not baud rates or EEPROM write times.
+- No ELF or `.eep` loading, and no state snapshot in C#.
 
 ## Accuracy fixes vs. avr8js
 

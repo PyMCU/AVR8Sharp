@@ -10,14 +10,18 @@ dotnet add package Avr8Sharp.TestKit --prerelease      # fluent harness for firm
 ```
 
 ```{note}
-The current release (`1.1.0-beta1`) is a pre-release. Pass `--prerelease` (or set
-`<Version>*-*</Version>` in your `.csproj`) until the first stable release is published.
+These pages describe the code that will be released as `2.0.0-beta1`, which is not on NuGet
+yet. The latest published release is `1.1.0`, where several types still carry the `Avr`
+prefix (`AvrIoPort` for `GpioPort`, `AvrUsart` for `UsartPeripheral` and so on; the
+changelog lists them all). Once `2.0.0-beta1` is published, pass `--prerelease` (or set
+`<Version>*-*</Version>` in your `.csproj`) to get it.
 ```
 
 | Package | Purpose |
 |---|---|
 | [`Avr8Sharp`](https://www.nuget.org/packages/Avr8Sharp) | CPU, peripherals, instruction decoders. AOT-compatible, trimmable. |
-| [`Avr8Sharp.TestKit`](https://www.nuget.org/packages/Avr8Sharp.TestKit) | `AvrTestSimulation`, board presets, probes, and FluentAssertions-based health checks. |
+| [`Avr8Sharp.TestKit.Core`](https://www.nuget.org/packages/Avr8Sharp.TestKit.Core) | `AvrTestSimulation`, board presets and probes, without FluentAssertions. |
+| [`Avr8Sharp.TestKit`](https://www.nuget.org/packages/Avr8Sharp.TestKit) | TestKit.Core plus the FluentAssertions-based `.Should()` checks. |
 
 ## From source
 

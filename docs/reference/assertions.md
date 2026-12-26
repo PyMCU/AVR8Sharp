@@ -1,7 +1,9 @@
 # Assertions reference
 
-All assertion classes live in the `Avr8Sharp.TestKit.Assertions` namespace and are
-available via `.Should()` extension methods after `using FluentAssertions`.
+All assertion classes live in the `Avr8Sharp.TestKit.Assertions` namespace. The `.Should()`
+extension methods that return them are in `Avr8Sharp.TestKit`, so a test file needs
+`using Avr8Sharp.TestKit;` (`using Avr8Sharp.TestKit.Boards;` alone is not enough). They come
+with the `Avr8Sharp.TestKit` package, not with `Avr8Sharp.TestKit.Core`.
 
 ---
 
@@ -24,7 +26,8 @@ Obtained from any `AvrTestSimulation` via `sim.Cpu.Should()`.
 |---|---|
 | `HaveSreg(byte)` | SREG byte equals the given value exactly |
 
-**SREG bit constants** (defined in test base class and usable as arguments):
+**SREG bits.** The library defines no constants for them; declare your own, as the
+example below does:
 
 | Constant | Bit | Flag |
 |---|---|---|
@@ -56,6 +59,8 @@ Pass `false` to assert the flag is clear.
 **Examples:**
 
 ```csharp
+const byte SREG_C = 0x01, SREG_Z = 0x02;
+
 sim.Cpu.Should().HaveRegister(16, 0xAB);
 sim.Cpu.Should().HavePC(0x0040);
 sim.Cpu.Should().HaveSreg(SREG_Z | SREG_C);
@@ -78,20 +83,20 @@ Obtained from any `GpioPort` via `port.Should()`.
 | `HavePinInput(index)` | Pin `index` is configured as floating input (DDR=0, PORT=0) |
 | `HavePinInputPullup(index)` | Pin `index` is input with pull-up enabled (DDR=0, PORT=1) |
 | `HavePinState(index, state)` | Pin `index` matches the given `PinState` enum value |
-| `HavePinsHigh(params int[])` | All listed pins are high |
-| `HavePinsLow(params int[])` | All listed pins are low |
-| `HaveOutputValue(byte)` | The PORT register value equals `byte` (all 8 pins at once) |
+| `HavePinsHigh(IEnumerable<int>)` | All listed pins are high |
+| `HavePinsLow(IEnumerable<int>)` | All listed pins are low |
+| `HaveOutputValue(byte)` | The mask of output pins driven high equals `byte` (input pins count as 0) |
 
 **Pin states:**
 
 ```csharp
-using AVR8Sharp.Core.Peripherals;
+using Avr8Sharp.TestKit;
 
 uno.PortB.Should().HavePinHigh(5);                    // LED_BUILTIN on
 uno.PortD.Should().HavePinLow(2);                     // INT0 driven low
 uno.PortC.Should().HavePinInputPullup(4);             // A4/SDA as pulled-up input
-uno.PortB.Should().HavePinsHigh(1, 2, 3);             // multiple pins
-uno.PortA.Should().HaveOutputValue(0b00001111);       // lower nibble high
+uno.PortB.Should().HavePinsHigh([1, 2, 3]);           // multiple pins
+uno.PortD.Should().HaveOutputValue(0b00001111);       // PD0-PD3 driven high, the rest low or input
 ```
 
 ---
@@ -145,7 +150,7 @@ Obtained from any `SerialProbe` via `serial.Should()`.
 
 | Assertion | What it checks |
 |---|---|
-| `HaveLineCount(n)` | Output split by `'\n'` has exactly `n` lines |
+| `HaveLineCount(n)` | Output split by `'\n'` has exactly `n` lines (text after the last `'\n'`, even empty, counts as a line) |
 | `ContainLine(string)` | At least one line equals `string` exactly |
 
 ### Binary / byte-level

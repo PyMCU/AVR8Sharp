@@ -8,7 +8,8 @@ you use to observe or drive them from your tests.
 ## Arduino Uno (ATmega328P)
 
 **Preset class:** `ArduinoUnoSimulation`  
-**Properties:** `PortB`, `PortC`, `PortD`, `Timer0`, `Timer1`, `Timer2`, `Serial`, `Eeprom`
+**Properties:** `PortB`, `PortC`, `PortD`, `Timer0`, `Timer1`, `Timer2`, `Serial`, `Eeprom`,
+`Spi`, `SpiBus`, `Twi`, `TwiBus`, `Adc`, `Watchdog`
 
 ### Digital pins → GPIO port
 
@@ -31,8 +32,8 @@ you use to observe or drive them from your tests.
 
 ### Analog pins → ADC / GPIO
 
-| Arduino pin | AVR port | Pin index | ADC channel | Simulator property |
-|---|---|---|---|---|
+| Arduino pin | AVR port | Pin index | ADC channel | Simulator property | Notes |
+|---|---|---|---|---|---|
 | A0 | PortC | 0 | 0 | `uno.PortC` pin 0 |
 | A1 | PortC | 1 | 1 | `uno.PortC` pin 1 |
 | A2 | PortC | 2 | 2 | `uno.PortC` pin 2 |
@@ -60,7 +61,8 @@ uno.Serial.Should().ContainLine("hello");
 ## Arduino Mega 2560 (ATmega2560)
 
 **Preset class:** `ArduinoMegaSimulation`  
-**Properties:** `PortA`–`PortL`, `Timer0`–`Timer5`, `Serial0`–`Serial3`, `Eeprom`
+**Properties:** `PortA`–`PortL`, `Timer0`–`Timer5`, `Serial0`–`Serial3`, `Eeprom`, `Spi`,
+`SpiBus`, `Twi`, `TwiBus`, `Adc`, `Watchdog`
 
 ### Serial channels
 
@@ -117,7 +119,9 @@ mega.PortA.Should().HaveOutputValue(0xFF);   // all Port A pins high
 **Preset class:** `ATtiny85Simulation`  
 **Properties:** `PortB`, `Timer0`, `Timer1`, `Eeprom`
 
-The ATtiny85 has a single 6-pin I/O port (PB0–PB5; PB3 = RESET, disabled by default).
+The ATtiny85 has a single 6-pin I/O port (PB0–PB5; PB5 is RESET unless a fuse makes it an
+I/O pin). The preset has no USART, and it does not mount the USI or the ADC: the USI and ADC
+names below are the chip's pin functions.
 
 ### Physical pins → port
 
@@ -126,8 +130,8 @@ The ATtiny85 has a single 6-pin I/O port (PB0–PB5; PB3 = RESET, disabled by de
 | 1 | PB5 / RESET | 5 | `tiny.PortB` pin 5 | RESET (fuse-dependent) |
 | 2 | PB3 / ADC3 | 3 | `tiny.PortB` pin 3 | ADC3 |
 | 3 | PB4 / ADC2 | 4 | `tiny.PortB` pin 4 | ADC2, OC1B |
-| 5 | PB0 / MOSI | 0 | `tiny.PortB` pin 0 | USI DO, OC0A |
-| 6 | PB1 / MISO | 1 | `tiny.PortB` pin 1 | USI DI, OC0B, OC1A |
+| 5 | PB0 / MOSI | 0 | `tiny.PortB` pin 0 | USI DI/SDA, OC0A |
+| 6 | PB1 / MISO | 1 | `tiny.PortB` pin 1 | USI DO, OC0B, OC1A |
 | 7 | PB2 / SCK | 2 | `tiny.PortB` pin 2 | USI SCK, INT0 |
 
 ### Common assertions
@@ -141,10 +145,39 @@ tiny.PortB.Should().HavePinLow(0);    // PB0 (physical pin 5) driven low
 
 ```csharp
 // Drive PB2 low to simulate a button press (active-low)
-tiny.PortB.SetPin(2, false);
+tiny.PortB.SetPinValue(2, false);
 tiny.RunMilliseconds(10);
 
-// Release
-tiny.PortB.SetPin(2, true);
-tiny.RunUntilSerial(...);
+// Release: the pin floats and reads its pull-up
+tiny.PortB.ReleasePin(2);
+tiny.RunMilliseconds(10);
+tiny.PortB.Should().HavePinHigh(0);   // the firmware's response on PB0
+```
+
+---
+
+## ATtiny13
+
+**Preset class:** `ATtiny13Simulation`  
+**Properties:** `PortB`
+
+One port, PB0–PB5 (PB5 is RESET by default). The preset mounts GPIO only: no timer, no
+external or pin-change interrupt, no ADC. Default clock 9.6 MHz.
+
+---
+
+## ATtiny24 / ATtiny44 / ATtiny84
+
+**Preset class:** `ATtinyX4Simulation`, created with `ATtinyX4Simulation.ATtiny24()`,
+`ATtiny44()` or `ATtiny84()`  
+**Properties:** `PortA`, `PortB`
+
+Port A has PA0–PA7 and Port B PB0–PB3 (PB3 is RESET by default). The preset mounts GPIO
+only. Default clock 8 MHz.
+
+```csharp
+var tiny = ATtinyX4Simulation.ATtiny84();
+tiny.WithHex(hex);
+tiny.RunMilliseconds(100);
+tiny.PortA.Should().HavePinHigh(7);
 ```

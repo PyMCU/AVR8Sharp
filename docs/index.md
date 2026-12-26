@@ -14,11 +14,11 @@ dotnet add package Avr8Sharp.TestKit   # fluent harness for firmware tests
 ```
 
 ```csharp
+using Avr8Sharp.TestKit;
 using Avr8Sharp.TestKit.Boards;
 
-var sim = new ArduinoUnoSimulation()
-    .WithHex(File.ReadAllText("sketch.hex"));
-
+var sim = new ArduinoUnoSimulation();
+sim.WithHex(File.ReadAllText("sketch.hex"));
 sim.RunMilliseconds(500);
 
 sim.PortB.Should().HavePinHigh(5);    // digital pin 13 (LED_BUILTIN)
@@ -53,8 +53,9 @@ instructions. Accuracy bugs inherited from the parent avr8js repo have been corr
 :::
 
 :::{grid-item-card} Board presets
-`ArduinoUnoSimulation`, `ArduinoMegaSimulation`, and `ATtiny85Simulation` wire up all
-peripherals automatically — ports, timers, serial, EEPROM, ready to use.
+`ArduinoUnoSimulation` and `ArduinoMegaSimulation` wire up ports, timers, serial, EEPROM,
+SPI, TWI, ADC and the watchdog. The ATtiny85, ATtiny13 and ATtiny24/44/84 presets wire
+fewer peripherals; see [Peripherals](peripherals/index.md).
 :::
 
 :::{grid-item-card} AOT-friendly
@@ -72,7 +73,7 @@ tools, or circuit simulators.
 | Language | TypeScript | **C# (.NET 10)** |
 | Half-carry accuracy | Several bugs | **Fixed (ADC, CPI, NEG, SBIW, SUBI)** |
 | Test harness | — | **Fluent TestKit + assertions** |
-| Board presets | — | **Uno, Mega 2560, ATtiny85** |
+| Board presets | — | **Uno, Mega 2560, ATtiny85, ATtiny13, ATtiny24/44/84** |
 | CI guardrails | — | **Bounded runs, health assertions** |
 | Deterministic clock | Yes | **Yes** |
 | AOT / trimming | n/a | **Yes** |

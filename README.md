@@ -19,11 +19,11 @@ dotnet add package Avr8Sharp.TestKit   # fluent harness for firmware tests
 ```
 
 ```csharp
+using Avr8Sharp.TestKit;
 using Avr8Sharp.TestKit.Boards;
 
-var uno = new ArduinoUnoSimulation()
-    .WithHex(File.ReadAllText("sketch.hex"));
-
+var uno = new ArduinoUnoSimulation();
+uno.WithHex(File.ReadAllText("sketch.hex"));
 uno.RunMilliseconds(500);
 
 uno.PortB.Should().HavePinHigh(5);    // LED_BUILTIN
@@ -38,17 +38,24 @@ uno.Serial.Should().Contain("Hello");
 |---|---|---|---|---|---|
 | `ArduinoUnoSimulation` | ATmega328P | 32 KB | 2 KB | 0–2 | USART0 |
 | `ArduinoMegaSimulation` | ATmega2560 | 256 KB | 8 KB | 0–5 | USART0–3 |
-| `ATtiny85Simulation` | ATtiny85 | 8 KB | 512 B | TC0, TC1 | USI |
+| `ATtiny85Simulation` | ATtiny85 | 8 KB | 512 B | TC0, TC1 | none |
+| `ATtiny13Simulation` | ATtiny13 | 1 KB | 64 B | none wired | none |
+| `ATtinyX4Simulation` | ATtiny24/44/84 | 2/4/8 KB | 128/256/512 B | none wired | none |
 
-Any AVR 8-bit device can be modelled via `AvrTestSimulation.Create()` with custom
-peripheral configs.
+The ATtiny85 has no USART, and its preset does not mount the USI or the ADC. The ATtiny13
+and ATtiny x4 presets wire the GPIO ports only.
+
+Other AVR 8-bit devices can be modelled with `AvrTestSimulation.Create()` and custom
+peripheral configs, within the limits listed on the
+[compatibility page](docs/compat/index.md).
 
 ## Features
 
 - **Full AVR Enhanced instruction set** — all ATmega328P / ATmega2560 instructions
 - **Datasheet-accurate flags** — half-carry, overflow, sign, and carry verified against
   Microchip datasheets; accuracy bugs from avr8js corrected
-- **Board presets** — Uno, Mega 2560, ATtiny85 with all peripherals wired up
+- **Board presets** — Uno and Mega 2560 with their peripherals wired up; ATtiny85 with
+  GPIO, both timers and EEPROM; ATtiny13 and ATtiny24/44/84 with GPIO only
 - **Peripherals** — GPIO, USART, Timers (8/16-bit), SPI, TWI (I²C), ADC, EEPROM, USI,
   Watchdog
 - **Fluent TestKit** — `RunUntilSerial`, `RunToBreak`, `RunUntilMs` with bounded,
@@ -75,10 +82,11 @@ dotnet test
 ## TestKit
 
 ```csharp
+using Avr8Sharp.TestKit;
 using Avr8Sharp.TestKit.Boards;
 
-var uno = new ArduinoUnoSimulation()
-    .WithHex(File.ReadAllText("blink.hex"));
+var uno = new ArduinoUnoSimulation();
+uno.WithHex(File.ReadAllText("blink.hex"));
 
 // Blocks until "PASS" appears on Serial, or throws TimeoutException after 5 s
 uno.RunUntilSerial(uno.Serial, "PASS", maxMs: 5000);
@@ -93,8 +101,8 @@ uno.PortB.Should().HavePinHigh(5);
 [Test]
 public void Firmware_output_matches_expected()
 {
-    var mega = new ArduinoMegaSimulation()
-        .WithHex(File.ReadAllText("firmware.hex"));
+    var mega = new ArduinoMegaSimulation();
+    mega.WithHex(File.ReadAllText("firmware.hex"));
 
     mega.RunUntilSerial(mega.Serial0, "done", maxMs: 3000);
 
@@ -109,7 +117,10 @@ public void Firmware_output_matches_expected()
 | Project | Description |
 |---|---|
 | `src/Avr8Sharp` | Core library — CPU, instruction decoders, peripherals |
-| `src/Avr8Sharp.TestKit` | Fluent test harness, board presets, probes, assertions |
+| `src/Avr8Sharp.TestKit.Core` | Test harness (`AvrTestSimulation`), board presets, probes; no FluentAssertions dependency |
+| `src/Avr8Sharp.TestKit` | FluentAssertions `.Should()` extensions on top of TestKit.Core |
+| `src/Avr8Sharp.Native` | C ABI over the TestKit, built with NativeAOT |
+| `bindings/python` | Python package over the C ABI (see its README) |
 | `tests/Avr8Sharp.Tests` | Unit and integration tests |
 
 ## Architecture notes
@@ -127,7 +138,8 @@ public void Firmware_output_matches_expected()
 
 ### Core / CPU
 - [x] Full AVR Enhanced instruction set (ATmega328P / ATmega2560)
-- [x] ATtiny85 Reduced Core
+- [x] ATtiny85, ATtiny13, ATtiny24/44/84 (classic core without MUL, JMP and CALL; the
+  emulator does not reject those instructions on them)
 - [x] Interrupts, SREG, SP, cycle-accurate timing
 - [x] Accuracy fixes: half-carry in ADC, CPI, NEG, SBIW, SUBI
 - [ ] `SPM` (self-programming flash)
@@ -137,16 +149,16 @@ public void Firmware_output_matches_expected()
 - [x] USART (multiple channels on Mega)
 - [x] Timers 0–5 (8-bit and 16-bit)
 - [x] SPI
-- [x] TWI / I²C (master mode)
+- [x] TWI / I²C (master mode, and slave mode by bytes)
+- [x] SPI slave mode by bytes
 - [x] ADC
 - [x] EEPROM (read/write/erase)
 - [x] USI
 - [x] Watchdog
-- [ ] ATtiny85 TC1 CTC and PWM modes
-- [ ] TWI slave mode
+- [x] ATtiny85 TC1 (Normal, CTC1, PWM1A/PWM1B)
 
 ### Ecosystem
-- [x] Board presets: Uno, Mega 2560, ATtiny85
+- [x] Board presets: Uno, Mega 2560, ATtiny85, ATtiny13, ATtiny24/44/84
 - [x] FluentAssertions extensions
 - [x] Inline AVR assembler
 - [ ] DocFX API reference

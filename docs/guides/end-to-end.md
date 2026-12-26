@@ -93,11 +93,11 @@ This produces `build/sketch.ino.hex`.
 
 ## 4. Write the test
 
-Replace `Tests.cs` with:
+Replace `UnitTest1.cs` with:
 
 ```csharp
+using Avr8Sharp.TestKit;
 using Avr8Sharp.TestKit.Boards;
-using FluentAssertions;
 using NUnit.Framework;
 
 [TestFixture]
@@ -110,8 +110,8 @@ public class FirmwareTests
     [Test]
     public void Counter_increments_and_prints_to_serial()
     {
-        var uno = new ArduinoUnoSimulation()
-            .WithHex(File.ReadAllText(HexPath));
+        var uno = new ArduinoUnoSimulation();
+        uno.WithHex(File.ReadAllText(HexPath));
 
         // Wait up to 3 s of simulated time for three lines to appear
         uno.RunUntilSerial(uno.Serial, "count=2", maxMs: 3000);
@@ -124,8 +124,8 @@ public class FirmwareTests
     [Test]
     public void Counter_stays_within_cycle_budget()
     {
-        var uno = new ArduinoUnoSimulation()
-            .WithHex(File.ReadAllText(HexPath));
+        var uno = new ArduinoUnoSimulation();
+        uno.WithHex(File.ReadAllText(HexPath));
 
         uno.RunUntilSerial(uno.Serial, "count=2", maxMs: 3000);
 
@@ -154,7 +154,7 @@ Passed!  - Failed: 0, Passed: 2, Skipped: 0, Total: 2
 ## 6. What just happened
 
 - `ArduinoUnoSimulation` wired up an ATmega328P with 16 MHz clock, PortB/C/D, three timers,
-  USART0, and EEPROM — all in one line.
+  USART0, EEPROM, SPI, TWI, the ADC and the watchdog, all in one line.
 - `WithHex(...)` loaded the compiled firmware into flash.
 - `RunUntilSerial(uno.Serial, "count=2", maxMs: 3000)` ran the simulation until `"count=2"`
   appeared in the captured serial output, or threw `TimeoutException` after 3 s of simulated
@@ -184,11 +184,12 @@ void loop() {
 }
 ```
 
-Add an assertion on pin state after an odd number of blink cycles:
+Add an assertion on the pin during the LED's on phase:
 
 ```csharp
-// After 3 toggles the LED should be HIGH
+// "2" is printed just before the third digitalWrite(HIGH); 10 ms later the LED is on
 uno.RunUntilSerial(uno.Serial, "2", maxMs: 2000);
+uno.RunMilliseconds(10);
 uno.PortB.Should().HavePinHigh(5);   // PB5 = Arduino digital pin 13 = LED_BUILTIN
 ```
 
@@ -202,12 +203,11 @@ to the port/pin pairs used by the simulator.
 If the firmware reads a sensor, inject the simulated value before running:
 
 ```csharp
-var uno = new ArduinoUnoSimulation()
-    .WithHex(hex)
-    .AddAdc(AdcPeripheral.AdcConfig, out var adc);
+var uno = new ArduinoUnoSimulation();
+uno.WithHex(hex);
 
-// Simulate a temperature sensor reading ~25 °C (500 mV on a TMP36)
-adc.ChannelValues[0] = 500;   // millivolts on A0
+// Simulate a temperature sensor reading ~25 °C (0.75 V on a TMP36)
+uno.Adc.ChannelValues[0] = 0.75;   // volts on A0
 
 uno.RunUntilSerial(uno.Serial, "temp=25", maxMs: 2000);
 uno.Serial.Should().ContainLine("temp=25");
