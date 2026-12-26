@@ -286,4 +286,29 @@ public class Attiny13ClockAndSleepTests
         var expected = 6 + 14 + (int)Math.Round(watchdogCycles / 128_000.0 * 9_600_000);
         Assert.That(sim.Cpu.ResetDelayCycles, Is.EqualTo(expected));
     }
+
+    [Test(Description = "7.4.1: \"When the ADC is turned off and on again, the next conversion will be an extended conversion\" (25 ADC clocks against 13; ADPS 000, clk/2)")]
+    public void AdcTurnedOffAndOnGivesAnExtendedConversion()
+    {
+        var sim = new ATtiny13Simulation();
+        sim.WithAsm("loop: rjmp loop");
+        long Convert()
+        {
+            sim.Cpu.WriteData(0x26, 0xC0);   // ADEN | ADSC
+            var start = sim.Cpu.Cycles;
+            while ((sim.Data[0x26] & 0x40) != 0) sim.RunCycles(1);
+            return (long)(sim.Cpu.Cycles - start);
+        }
+        var first = Convert();
+        var second = Convert();
+        sim.Cpu.WriteData(0x26, 0x00);       // ADEN off
+        sim.RunCycles(20);
+        var third = Convert();
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Is.InRange(50, 54), "first conversion");
+            Assert.That(second, Is.InRange(26, 30), "normal conversion");
+            Assert.That(third, Is.InRange(50, 54), "after ADEN off and on");
+        });
+    }
 }
