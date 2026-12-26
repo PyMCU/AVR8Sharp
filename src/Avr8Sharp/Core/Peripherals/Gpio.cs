@@ -929,7 +929,12 @@ public class GpioPort
 	/// </summary>
 	/// <param name="index">Pin index to set from 0 to 7</param>
 	/// <param name="value">The value to set</param>
-	public void SetPinValue (byte index, bool value) => SetPinLevel (index, value, NextCycle);
+	public void SetPinValue (byte index, bool value)
+	{
+		// A dated level that is due is earlier than this one
+		if (_timedLevels is { Count: > 0 }) ApplyDueLevels ();
+		SetPinLevel (index, value, NextCycle);
+	}
 
 	// The level reaches the pin at the start of cycle from - 1 and PINx at from
 	private void SetPinLevel (byte index, bool value, ulong from)
@@ -975,6 +980,12 @@ public class GpioPort
 			return;
 		}
 		_timedLevels ??= new ();
+		if (atCycle <= _cpu.Cycles) {
+			// Passed: at once, after the waiting levels that are due before it
+			_timedLevels.Enqueue ((index, value), (atCycle, _timedLevelOrder++));
+			ApplyDueLevels ();
+			return;
+		}
 		_applyTimedLevel ??= ApplyTimedLevel;
 		// Due before the level the pending event waits for: that event would come too late for this one
 		if (_timedLevelScheduled && _timedLevels.TryPeek (out _, out var first) && atCycle < first.Cycle) {
@@ -1001,7 +1012,24 @@ public class GpioPort
 		if (_timedLevels!.Count == 0) return;
 		var (pin, value) = _timedLevels.Dequeue ();
 		// A listener may date more levels, or reset the chip: both end in ScheduleTimedLevel, which serves once
-		SetPinValue (pin, value);
+		SetPinLevel (pin, value, NextCycle);
+		ScheduleTimedLevel ();
+	}
+
+	// Applies, in the order of their cycles, the dated levels that are due though no clock event has served them yet
+	// (the host acts between two instructions, and an event due inside the last one waits for the next Tick), each
+	// dated by its own cycle
+	private void ApplyDueLevels ()
+	{
+		_applyTimedLevel ??= ApplyTimedLevel;
+		while (_timedLevels!.TryPeek (out _, out var first) && first.Cycle <= _cpu.Cycles) {
+			if (_timedLevelScheduled) {
+				_cpu.CancelClockEvent (_timedLevelEvent);
+				_timedLevelScheduled = false;
+			}
+			var (pin, value) = _timedLevels.Dequeue ();
+			SetPinLevel (pin, value, first.Cycle + 1);
+		}
 		ScheduleTimedLevel ();
 	}
 
@@ -1013,6 +1041,8 @@ public class GpioPort
 	/// <param name="index">Pin index to release from 0 to 7</param>
 	public void ReleasePin (byte index)
 	{
+		// A dated level that is due is earlier than the release
+		if (_timedLevels is { Count: > 0 }) ApplyDueLevels ();
 		var drivenLow = _driven & ~_pinValue;
 		var bitMask = 1 << index;
 		_driven &= ~bitMask;
