@@ -60,10 +60,11 @@ Two sources follow rules of their own:
 
 - **Edges on INTn.** Where the chip detects them with the I/O clock, an edge does nothing in the
   modes that stop that clock: INT7:4 of the ATmega2560 and INT0 of the ATtinies. INT3:0 of the
-  ATmega2560 detect edges without a clock and wake the chip from every mode. The ATmega328P
-  datasheet puts INT0 and INT1 in the first group, but the chips are reported to wake on edges,
-  so the Uno preset lets them. `ExternalInterrupt.EdgeNeedsIoClock` is the switch, one per
-  interrupt.
+  ATmega2560 detect edges without a clock and wake the chip from every mode, and so do INT0
+  and INT1 of the ATmega328P. The older datasheets of that chip say its edges need the clock;
+  Atmel's support called that an error of the datasheet in 2013 and again in 2015, people have
+  measured the wake-up, and the 2020 edition says "the edge interrupt ... detected
+  asynchronously". `ExternalInterrupt.EdgeNeedsIoClock` is the switch, one per interrupt.
 - **EEPROM ready and SPM ready** wake the chip from idle and ADC noise reduction only. In the
   deeper modes the request waits and is served once something else has woken the chip.
 - **The USI counter overflow** wakes the chip from idle only, although a master can clock the

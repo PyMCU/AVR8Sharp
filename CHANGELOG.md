@@ -376,9 +376,10 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   and SPM ready from idle and ADC noise reduction, the USI counter overflow from idle, and an
   edge on INT0 of an ATtiny or on INT7:4 of the ATmega2560 from idle, because those edges are
   detected with the I/O clock. The low level of INTn, the pin changes, the TWI address match, the
-  USI start condition and the watchdog wake it from every mode. On the ATmega328P the datasheet
-  puts the edges of INT0 and INT1 in the first group, but the chips are reported to wake on
-  them, so the Uno preset lets them (`ExternalInterrupt.EdgeNeedsIoClock` decides).
+  USI start condition and the watchdog wake it from every mode, and so do the edges of INT0 and
+  INT1 on the ATmega328P: its older datasheets say they need the clock, which Atmel's support
+  called an error of the datasheet and the 2020 edition no longer says
+  (`ExternalInterrupt.EdgeNeedsIoClock` decides, one flag per interrupt).
 - **A wake-up was one jump of the cycle counter.** The request now starts the oscillator, the
   start-up time passes like the sleep itself, and the interrupt is served after it, if it is
   still there: a low level on INTn that ends during the start-up time wakes the chip without an
