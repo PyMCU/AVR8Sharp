@@ -73,6 +73,35 @@ public class Attiny13Audit5PortsSpmAndRflbWindowTests
         Assert.That(sim.Cpu.ProgramMemory[0x100], Is.EqualTo(loaded ? 0x5A5A : 0xFFFF));
     }
 
+    [TestCase("out 0x37, r17", 3, true, TestName = "Page write: OUT SPMCSR in c, SPM in c + 4 writes the page")]
+    [TestCase("out 0x37, r17", 4, false, TestName = "Page write: OUT SPMCSR in c, SPM in c + 5 writes nothing")]
+    [TestCase("sts 0x57, r17", 3, true, TestName = "Page write: STS SPMCSR writing in c, SPM in c + 4 writes the page")]
+    [TestCase("sts 0x57, r17", 4, false, TestName = "Page write: STS SPMCSR writing in c, SPM in c + 5 writes nothing")]
+    [Description("16.3: \"To execute Page Write, set up the address in the Z-pointer, write \"00000101\" to SPMCSR and execute SPM " +
+                 "within four clock cycles after writing SPMCSR.\" A word is loaded and the page erased first")]
+    public void PageWriteTakesAnSpmWithinFourCycles(string write, int nops, bool written)
+    {
+        var sim = Programmer($"""
+                ldi r30, 0x00
+                ldi r31, 0x02
+                ldi r16, 0x5A
+                mov r0, r16
+                mov r1, r16
+                ldi r17, 0x01
+                out 0x37, r17
+                spm
+                ldi r17, 0x03
+                out 0x37, r17
+                spm
+                ldi r17, 0x05
+                {write}
+                {Nops(nops)}spm
+                break
+            """);
+        sim.RunToBreak();
+        Assert.That(sim.Cpu.ProgramMemory[0x100], Is.EqualTo(written ? 0x5A5A : 0xFFFF));
+    }
+
     [TestCase(0x01, "out 0x37, r17", "in r20, 0x37", 3, true, TestName = "SELFPRGEN: OUT in c, IN in c + 4 reads it set")]
     [TestCase(0x01, "out 0x37, r17", "in r20, 0x37", 4, false, TestName = "SELFPRGEN: OUT in c, IN in c + 5 reads it clear")]
     [TestCase(0x01, "out 0x37, r17", "lds r20, 0x57", 2, true, TestName = "SELFPRGEN: OUT in c, LDS reading in c + 4 reads it set")]
