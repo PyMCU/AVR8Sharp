@@ -252,6 +252,7 @@ public class AdcPeripheral
         TemperatureVoltage = AttinyTemperatureVoltage,
         RefsChangeExtendsConversion = true,
         FreeRunningClocks = 14,
+        AdifKeptByCbi = true,
         // REFS0 set: 01, the AREF pin, and the reserved 11 (Table 10-6: the override of PA0 is REFS0)
         ArefPort = 0x3b,
         ArefReferences = 0b1010,
@@ -511,7 +512,7 @@ public class AdcPeripheral
             return true;
         });
         
-        _cpu.Mmio.RegisterWrite(config.ADCSRA, (value, oldValue, _, _) =>
+        _cpu.Mmio.RegisterWrite(config.ADCSRA, (value, oldValue, _, mask) =>
         {
             if (_clock.PowerReduced) return true;
             if ((value & ADEN) != 0 && (oldValue & ADEN) == 0)
@@ -534,7 +535,10 @@ public class AdcPeripheral
 
             // ADIF is cleared by writing a one and never stored (datasheet 24.9.2, so sbi on
             // ADCSRA clears it); ADSC cannot be cleared by firmware while a conversion runs.
-            var written = value;
+            // SBI and CBI write back what they read, ADIF included: "Beware that if doing a Read-Modify-Write on ADCSRA, a
+            // pending interrupt can be disabled. This also applies if the SBI and CBI instructions are used" (ADIF). The
+            // ATtiny24/44/84 names SBI only; for its CBI the register summary's note stands, which acts on one bit.
+            var written = _config.AdifKeptByCbi && mask != 0xff && (value & mask) == 0 ? (byte)(value & mask) : value;
             value = (byte)((value & ~ADIF) | (oldValue & ADIF));
             if (_converting) value |= ADSC;
             // The ADC clock "is continuously reset when ADEN is low", so no conversion starts, and "ADSC will
@@ -1027,6 +1031,12 @@ public class AdcConfig(
 
     /// <summary>A change of the REFS bits makes the next conversion an extended one of 25 ADC clocks (ATtiny25/45/85, ATtiny24/44/84).</summary>
     public bool RefsChangeExtendsConversion { get; init; }
+
+    /// <summary>
+    /// CBI on ADCSRA leaves a pending ADIF (ATtiny24/44/84, whose ADIF description warns of SBI only); elsewhere CBI, like
+    /// SBI and any read-modify-write, writes the flag back as a one and clears it.
+    /// </summary>
+    public bool AdifKeptByCbi { get; init; }
 
     /// <summary>The bits of ADMUX the register table marks R/W; the others read as zero.</summary>
     public byte AdmuxMask { get; init; } = 0xff;
