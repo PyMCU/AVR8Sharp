@@ -655,9 +655,13 @@ public class SelfProgrammingPeripheral
                 // "If the RWWSRE bit is written while the Flash is being loaded, the Flash load operation will abort"
                 if ((value & RWWSRE) != 0) ClearBuffer();
                 var command = (byte)(value & Commands);
-                // Only these combinations have an effect; any other is ignored
+                // "Writing any other combination than "10001", "01001", "00101", "00011" or "00001" in the lower five bits
+                // will have no effect": SPMIE is stored, and the command armed before, its bits and its expiry stay
                 if (command is not (SPMEN or PGERS | SPMEN or PGWRT | SPMEN or BLBSET | SPMEN or RWWSRE | SPMEN or SIGRD | SPMEN))
-                    command = 0;
+                {
+                    data[config.Spmcsr] = (byte)((oldValue & ~SPMIE) | spmie);
+                    goto ready;
+                }
                 data[config.Spmcsr] = (byte)((oldValue & RWWSB) | spmie | command);
                 _command = command;
                 cpu.CancelClockEvent(_expireEvent);
@@ -669,6 +673,7 @@ public class SelfProgrammingPeripheral
                 }
                 UpdateRedirect();
             }
+            ready:
             if (_spmReady != null)
             {
                 if ((data[config.Spmcsr] & SPMEN) != 0) cpu.ClearInterrupt(_spmReady, false);

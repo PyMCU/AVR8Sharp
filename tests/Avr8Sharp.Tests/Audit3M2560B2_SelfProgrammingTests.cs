@@ -418,17 +418,16 @@ public class Audit3M2560B2_SelfProgrammingTests
 	}
 
 	// 29.7.1 SPMEN: "Writing any other combination than "10001", "01001", "00101", "00011" or "00001" in the lower five bits will
-	// have no effect", against RWWSRE: "If the RWWSRE bit is written while the Flash is being loaded, the Flash load operation will
-	// abort". What the emulator does (choice): a write with RWWSRE set empties the buffer whatever else is written, and a write of
-	// any other combination stores none of the command bits and disarms a command written before it.
-	[Test (Description = "Choice pinned: SPMCSR writes of combinations the text calls without effect")]
+	// have no effect", with RWWSRE: "If the RWWSRE bit is written while the Flash is being loaded, the Flash load operation will
+	// abort". A write of another combination empties the buffer if RWWSRE is set and leaves the command armed before it.
+	[Test (Description = "29.7.1: SPMCSR writes of combinations the text calls without effect")]
 	public void OtherCombinations ()
 	{
 		Build ();
 		LoadBoot (
-			// SPMEN armed, then RWWSRE alone: the armed page load is gone, and the word loaded before is lost
+			// SPMEN armed, then RWWSRE alone: the word loaded before is lost, the armed page load stays and loads R1:R0
 			LoadWord (0x0002, 0x0000) + Z (0x0000) + "ldi r16, 0x01\nout 0x37, r16\nldi r16, 0x10\nout 0x37, r16\nin r21, 0x37\nspm" +
-			// RWWSRE | PGERS | SPMEN: no erase
+			// RWWSRE | PGERS | SPMEN: no erase, and the buffer emptied
 			Spm (0x13) + "in r22, 0x37" +
 			Erase (0x0100, "e") + WritePage (0x0100, "p") + "in r23, 0x37" +
 			// SIGRD | RWWSRE | SPMEN does not re-enable the RWW section
@@ -436,12 +435,12 @@ public class Audit3M2560B2_SelfProgrammingTests
 		FillFlash (0x00, 2, 0x1234);
 		Run ();
 		Assert.Multiple (() => {
-			Assert.That (R (21), Is.Zero, "SPMEN disarmed by the RWWSRE write");
+			Assert.That (R (21), Is.EqualTo (0x01), "SPMEN still armed after the RWWSRE write");
 			Assert.That (R (22), Is.Zero, "no erase started");
 			Assert.That (_cpu.ProgramMemory[0x81], Is.EqualTo (0xffff), "the loaded word was lost");
-			Assert.That (_cpu.ProgramMemory[0x80], Is.EqualTo (0xffff), "the disarmed SPM loaded nothing");
+			Assert.That (_cpu.ProgramMemory[0x80], Is.EqualTo (0xffff), "the word the armed SPM loaded, emptied again by the RWWSRE of 0x13");
 			Assert.That (R (23), Is.EqualTo (0x40));
-			Assert.That (R (24), Is.EqualTo (0x40), "still blocked");
+			Assert.That (R (24), Is.EqualTo (0x40), "no effect, the RWW section still blocked");
 		});
 	}
 }
