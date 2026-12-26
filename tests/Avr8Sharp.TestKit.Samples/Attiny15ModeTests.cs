@@ -16,7 +16,12 @@ public class Attiny15ModeTests
 {
     const ushort TCCR1 = 0x50;
     const ushort TCNT1 = 0x4f;
+    const ushort OCR1A = 0x4e;
     const ushort OCR1B = 0x4b;
+    const ushort OCR1C = 0x4d;
+    const ushort DDRB = 0x37;
+    const byte PWM1A = 1 << 6;
+    const byte COM1A1 = 1 << 5;
     const ushort TIFR = 0x58;
     const ushort PLLCSR = 0x47;
     const ushort CLKPR = 0x46;
@@ -150,5 +155,28 @@ public class Attiny15ModeTests
         Assert.That(tiny.Cpu.ResetDelayCycles, Is.EqualTo(unprogrammed));
         // The wake-up start-up time is divided by the prescaler in force, which the mode keeps at 1
         Assert.That(tiny.Clock.Prescaler, Is.EqualTo(1), "prescaler");
+    }
+
+    // 13.2.1: D = ((OCR1A + 1) x TTCK1 - TPCK) / ((OCR1C + 1) x TTCK1), TPCK = 1/16 CPU cycle in the mode.
+    // CS1 = 1000 is CK/8 (Table 13-5): with OCR1C = 3 and OCR1A = 1 a period is 32 cycles, high for
+    // 2 x 8 - 1/16 = 15.94 cycles: 15 or 16 whole cycles sampled per period.
+    [Test(Description = "13.2.1 Timer/Counter1 in PWM Mode (ATtiny15 mode): \"The duty cycle of the PWM waveform can be calculated using the following equation: D = ((OCR1A + 1) x TTCK1 - TPCK) / ((OCR1C + 1) x TTCK1)\"")]
+    public void Attiny15PwmDutyCycleAtCkOver8()
+    {
+        var tiny = Tiny(3);
+        tiny.WithFrequency(1_600_000);
+        tiny.Cpu.WriteData(DDRB, 1 << 1);
+        tiny.Cpu.WriteData(OCR1C, 3);
+        tiny.Cpu.WriteData(OCR1A, 1);
+        tiny.Cpu.WriteData(TCCR1, PWM1A | COM1A1 | 8);
+        tiny.RunCycles(1000);
+        const int periods = 20;
+        var high = 0;
+        for (var i = 0; i < 32 * periods; i++)
+        {
+            tiny.RunCycles(1);
+            if (tiny.PortB.GetPinState(1) == PinState.High) high++;
+        }
+        Assert.That(high, Is.InRange(15 * periods, 16 * periods), "cycles high in 20 periods of 32");
     }
 }

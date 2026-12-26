@@ -164,6 +164,10 @@ public class AttinyTimer1Peripheral
     private readonly bool[] _wave = new bool[2];
     private readonly ulong[] _riseUnit = [ulong.MaxValue, ulong.MaxValue];
     private readonly bool[] _riseInverted = new bool[2];
+    // ATtiny15 mode, OC1A in PWM: the compare match level, which comes in the last PCK of the timer clock of the match
+    // (13.2.1), and its unit; ulong.MaxValue for none
+    private ulong _matchWaveUnit = ulong.MaxValue;
+    private bool _matchWaveHigh;
     // OC1A, OC1B, inverted OC1A, inverted OC1B: whether the timer holds the pin
     private readonly bool[] _connected = new bool[4];
 
@@ -743,6 +747,7 @@ public class AttinyTimer1Peripheral
         Array.Clear(_wave);
         Array.Clear(_connected);
         _riseUnit[0] = _riseUnit[1] = ulong.MaxValue;
+        _matchWaveUnit = ulong.MaxValue;
         _cpu.Mmio.Data[_config.TCCR1] = 0;
         _cpu.Mmio.Data[_config.GTCCR] = 0;
         _tccr1 = 0;
@@ -820,7 +825,8 @@ public class AttinyTimer1Peripheral
 
             _tckUnits = clockUnits;
             _clockUnits = clockUnits * (ulong)divider;
-            // shortcut: an edge still held back by the dead time lands at once when the clock changes
+            // shortcut: an edge still held back by the dead time or the match lands at once when the clock changes
+            ApplyMatchWave(ulong.MaxValue - 1);
             ApplyRise(0, ulong.MaxValue - 1);
             ApplyRise(1, ulong.MaxValue - 1);
             // The prescaler is one free-running counter and CS13:0 pick a tap of it: a write to TCCR1 does not
@@ -834,6 +840,7 @@ public class AttinyTimer1Peripheral
             return;
         }
 
+        ApplyMatchWave(now);
         ApplyRise(0, now);
         ApplyRise(1, now);
         if (reschedule)
@@ -939,6 +946,15 @@ public class AttinyTimer1Peripheral
             var ocr = channelA ? _ocrA : _ocrB;
             if (ocr == Top && ocr != 0) return;
             // COM1x1:0 = 11 is the inverting mode
+            if (_attiny15 && ocr != 0)
+            {
+                // "D = ((OCR1A + 1) x TTCK1 - TPCK) / ((OCR1C + 1) x TTCK1)": from BOTTOM, the level of the match
+                // comes one PCK before the end of the timer clock in which the counter reaches OCR1A. OCR1A = $00
+                // holds the output at its match level (Table 13-2), as in the normal mode
+                _matchWaveUnit = unit + _clockUnits - 1;
+                _matchWaveHigh = com == 3;
+                return;
+            }
             SetWave(channelA, com == 3, unit);
         }
         else
@@ -950,7 +966,7 @@ public class AttinyTimer1Peripheral
     /// <summary>Schedules the count event for the next timer clock that sets a flag or moves a pin.</summary>
     private void Schedule()
     {
-        var unit = Math.Min(_riseUnit[0], _riseUnit[1]);
+        var unit = Math.Min(Math.Min(_riseUnit[0], _riseUnit[1]), _matchWaveUnit);
         if (_clockUnits != 0)
         {
             var t = _tcnt;
@@ -1048,6 +1064,7 @@ public class AttinyTimer1Peripheral
     /// </summary>
     private void SetWave(bool channelA, bool high, ulong unit)
     {
+        if (channelA) ApplyMatchWave(unit);
         var ch = channelA ? 0 : 1;
         ApplyRise(ch, unit);
         if (_wave[ch] == high) return;
@@ -1076,6 +1093,14 @@ public class AttinyTimer1Peripheral
         var prescaler = _config.DTPS1 != 0 ? 1 << (_cpu.Mmio.Data[_config.DTPS1] & 0x3) : 1;
         _riseUnit[ch] = unit + (ulong)(ticks * prescaler) * _tckUnits;
         _riseInverted[ch] = !high;
+    }
+
+    private void ApplyMatchWave(ulong unit)
+    {
+        if (_matchWaveUnit > unit) return;
+        var at = _matchWaveUnit;
+        _matchWaveUnit = ulong.MaxValue;
+        SetWave(true, _matchWaveHigh, at);
     }
 
     private void ApplyRise(int channel, ulong unit)
@@ -1112,6 +1137,8 @@ public class AttinyTimer1Peripheral
     {
         var ch = channelA ? 0 : 1;
         _riseUnit[ch] = ulong.MaxValue;
+        // shortcut: a match level still to come lands with the new configuration's level at once
+        if (channelA) _matchWaveUnit = ulong.MaxValue;
         var com = channelA ? ComA : ComB;
         if (com == 0 || !(channelA ? PwmA : PwmB)) return;
         var ocr = channelA ? _ocrA : _ocrB;

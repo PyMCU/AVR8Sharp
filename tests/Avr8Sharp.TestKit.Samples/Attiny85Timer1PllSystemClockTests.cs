@@ -4,22 +4,15 @@ using Avr8Sharp.TestKit.Boards;
 namespace Avr8Sharp.TestKit.Samples;
 
 /// <summary>
-/// The ATtiny85's Timer/Counter1 against PLLCSR and the PWM chapters (ATtiny25/45/85 datasheet 2586Q), from an audit of
-/// those chapters.
+/// PLLCSR of the ATtiny85 with the PLL as the system clock (CKSEL = 0001), ATtiny25/45/85 datasheet 2586Q, 12.3.9.
 /// </summary>
 [TestFixture]
 public class Attiny85Timer1PllSystemClockTests
 {
-    const ushort TCCR1 = 0x50;
-    const ushort OCR1A = 0x4e;
-    const ushort OCR1C = 0x4d;
-    const ushort DDRB = 0x37;
     const ushort PLLCSR = 0x47;
     const byte LSM = 1 << 7;
     const byte PLLE = 1 << 1;
     const byte PLOCK = 1 << 0;
-    const byte PWM1A = 1 << 6;
-    const byte COM1A1 = 1 << 5;
 
     private static ATtiny85Simulation Tiny(int cksel)
     {
