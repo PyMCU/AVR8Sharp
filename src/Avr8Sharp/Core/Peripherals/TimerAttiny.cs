@@ -149,9 +149,11 @@ public class AttinyTimer1Peripheral
     private byte _ocrANext;
     private byte _ocrBNext;
     private byte _ocrC = 0xff;
-    // No count since a TCNT1 or OCR1C write reached the counter: "A software write that sets TCNT1 and OCR1C to the same
-    // value does not generate a compare match", so a counter left at OCR1C that way is not cleared on its next clock
-    // (nor sets TOV1 in PWM mode) and runs on to 0xFF, as from above TOP
+    // TCNT1 and OCR1C are equal because a write made them so, not the counter counting: "A compare match does only occur
+    // if Timer/Counter1 counts to the OCR1C value. A software write that sets TCNT1 and OCR1C to the same value does not
+    // generate a compare match", so a counter left at OCR1C that way is not cleared on its next clock (nor sets TOV1 in
+    // PWM mode) and runs on to 0xFF, as from above TOP. A count clears it; an OCR1C write of the value in force changes
+    // neither register and leaves it as it is
     private bool _writtenToTop;
     private bool _updateDivider;
     private ulong _tckUnits = 1;
@@ -511,8 +513,8 @@ public class AttinyTimer1Peripheral
                 break;
             case OCR1CInput:
                 Count(false);
+                if (value != _ocrC) _writtenToTop = _tcnt == value;
                 _ocrC = value;
-                _writtenToTop = true;
                 Reschedule();
                 break;
             case TCCR1Input:
@@ -816,7 +818,8 @@ public class AttinyTimer1Peripheral
             clockNow = true;
             _tcnt = _tcntNext;
             _tcntUpdated = false;
-            _writtenToTop = true;
+            // Also a TCNT1 write of the count it stands at: the write, not a count, makes it equal to OCR1C
+            _writtenToTop = _tcnt == _ocrC;
         }
 
         if (clockNow) _beforeNowUnit = now;

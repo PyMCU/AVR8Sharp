@@ -287,6 +287,10 @@ public class TimerAttinyFidelity : AvrTestBase
                 // Small prescalers and TOP values keep the interesting clocks close together
                 if (register == TCCR1) value = (byte)((value & 0xf0) | rng.Next(5));
                 if (register == OCR1C && rng.Next(2) == 0) value = (byte)rng.Next(20);
+                // "A software write that sets TCNT1 and OCR1C to the same value": OCR1C rewritten with its value, TCNT1
+                // written to OCR1C
+                if (register == OCR1C && rng.Next(4) == 0) value = lazy.Cpu.Mmio.Data[OCR1C];
+                if (register == TCNT1 && rng.Next(4) == 0) value = lazy.Cpu.Mmio.Data[OCR1C];
                 if ((register == OCR1A || register == OCR1B) && rng.Next(2) == 0) value = (byte)rng.Next(20);
                 lazy.Cpu.WriteData(register, value);
                 eager.Cpu.WriteData(register, value);

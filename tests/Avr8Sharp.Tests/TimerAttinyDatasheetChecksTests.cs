@@ -206,4 +206,184 @@ public class TimerAttinyDatasheetChecks : AvrTestBase
             Assert.That(Cpu.ReadData(TIFR) & flag, Is.Zero, "no compare match");
         });
     }
+
+    // CK/64: the count stands at OCR1C for a whole timer clock
+    [TestCase(CTC1, Description = "12.3.6 OCR1C: \"A compare match does only occur if Timer/Counter1 counts to the OCR1C value ... If the " +
+                                  "CTC1 bit in TCCR1 is set, a compare match will clear TCNT1.\" The counter counted to OCR1C = 9; firmware " +
+                                  "that writes the same 9 to OCR1C again while the count stands there (a loop that sets the period each pass) " +
+                                  "changes neither register, so the counter is cleared on its next clock as without the write")]
+    [TestCase(PWM1A, Description = "12.3.8 TIFR, TOV1: in PWM mode set \"when compare match occurs between Timer/Counter1 and data value in " +
+                                   "OCR1C\"; the counter counted to OCR1C, and rewriting OCR1C with its own value takes neither the clear nor TOV1 away")]
+    public void Ocr1cRewrittenWithItsValueAtTop_StillClears(int mode)
+    {
+        Cpu.WriteData(OCR1C, 9);
+        Cpu.WriteData(TCCR1, (byte)(mode | 7));
+        // Up to the count of 9, reached by counting (64 cycles per timer clock)
+        for (var i = 0; i < 2000 && Cpu.ReadData(TCNT1) != 9; i++) Step(1);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(9));
+        Cpu.WriteData(TIFR, TOV1);
+        Step(10);
+        Cpu.WriteData(OCR1C, 9); // same value
+        Step(200);
+        Assert.Multiple(() =>
+        {
+            Assert.That(Cpu.ReadData(TCNT1), Is.LessThan(9), "the counter ran on past OCR1C towards $FF");
+            if (mode == PWM1A) Assert.That(Cpu.ReadData(TIFR) & TOV1, Is.EqualTo(TOV1), "no TOV1 at OCR1C");
+        });
+    }
+
+    // ── How TCNT1 and OCR1C came to be equal ──────────────────────────────────
+    // 12.3.6: "A compare match does only occur if Timer/Counter1 counts to the OCR1C value. A software write that sets
+    // TCNT1 and OCR1C to the same value does not generate a compare match." Equal by counting: a match, whatever is
+    // written afterwards that leaves both registers as they are. Equal by a write (TCNT1 to the value, or OCR1C to the
+    // count): no match, and the counter runs on to $FF. Clocks: CK/1, CK/64, PCK/64 and the ATtiny15 mode's CS1 = 0111
+    // (CK/4), so the count stands at OCR1C for a while
+
+    private void Clocked(string clock, int mode)
+    {
+        if (clock == "PCK") EnablePck();
+        if (clock == "T15") _timer.Attiny15Mode = true;
+        Cpu.WriteData(OCR1C, 9);
+        Cpu.WriteData(TCCR1, (byte)(mode | (clock == "CK/1" ? 1 : 7)));
+    }
+
+    // Steps until TCNT1 reads value, then returns
+    private void UntilTcnt(int value)
+    {
+        for (var i = 0; i < 5000 && Cpu.ReadData(TCNT1) != value; i++) Step(1);
+        Assert.That(Cpu.ReadData(TCNT1), Is.EqualTo(value), "set-up");
+    }
+
+    // Over the next 300 timer clocks or so: the highest count read, and whether TOV1 was set
+    private (int Max, bool Tov1) Watch()
+    {
+        var max = 0;
+        var tov1 = false;
+        for (var i = 0; i < 20_000; i++)
+        {
+            Step(1);
+            max = Math.Max(max, Cpu.ReadData(TCNT1));
+            tov1 |= (Cpu.ReadData(TIFR) & TOV1) != 0;
+        }
+        return (max, tov1);
+    }
+
+    private void AssertCleared((int Max, bool Tov1) seen, int mode)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(seen.Max, Is.EqualTo(9), "cleared at OCR1C");
+            // In PWM mode TOV1 comes at the match with OCR1C; the clear of CTC1 is no overflow
+            Assert.That(seen.Tov1, Is.EqualTo(mode == PWM1A), "TOV1 at OCR1C in PWM mode only");
+        });
+    }
+
+    private void AssertRanOn((int Max, bool Tov1) seen, int mode)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(seen.Max, Is.GreaterThan(200), "no match: the counter ran on towards $FF");
+            // TOV1 "when Timer/Counter1 counts from $FF to $00", in both modes (12.2.2)
+            Assert.That(seen.Tov1, Is.True, "TOV1 at the wrap from $FF");
+        });
+    }
+
+    [Test, Description("OCR1C rewritten with its value before the count reaches it: the count then counts to it, a match")]
+    public void Ocr1cRewrittenBeforeTheCountReachesIt(
+        [Values("CK/1", "CK/64", "PCK", "T15")] string clock, [Values(CTC1, PWM1A)] int mode)
+    {
+        Clocked(clock, mode);
+        UntilTcnt(clock == "CK/1" ? 3 : 5);
+        Cpu.WriteData(OCR1C, 9);
+        AssertCleared(Watch(), mode);
+    }
+
+    [Test, Description("OCR1C rewritten with its value on the clock the count reaches it (CK/1: the write lands two cycles after OUT, in the cycle of that clock): a match")]
+    public void Ocr1cRewrittenOnTheClockTheCountReachesIt([Values(CTC1, PWM1A)] int mode)
+    {
+        Clocked("CK/1", mode);
+        for (var i = 0; i < 1000 && _timer.DebugTCNT != 7; i++) Step(1);
+        Cpu.WriteData(OCR1C, 9);
+        Step(2);
+        Assert.That(_timer.DebugTCNT, Is.EqualTo(9), "the write lands in the cycle the count reaches OCR1C");
+        AssertCleared(Watch(), mode);
+    }
+
+    [Test, Description("OCR1C rewritten with its value while the count stands at it: neither register changes, a match")]
+    public void Ocr1cRewrittenWhileTheCountStandsAtIt([Values("CK/64", "PCK", "T15")] string clock, [Values(CTC1, PWM1A)] int mode)
+    {
+        Clocked(clock, mode);
+        UntilTcnt(9);
+        Cpu.WriteData(OCR1C, 9);
+        AssertCleared(Watch(), mode);
+    }
+
+    [Test, Description("OCR1C changed to another value and back while the count stands at the old one: the write that makes them equal again is a write, no match")]
+    public void Ocr1cChangedAndBackWhileTheCountStandsAtIt([Values("CK/64", "PCK", "T15")] string clock, [Values(CTC1, PWM1A)] int mode)
+    {
+        Clocked(clock, mode);
+        UntilTcnt(9);
+        Cpu.WriteData(OCR1C, 20);
+        Cpu.WriteData(OCR1C, 9);
+        AssertRanOn(Watch(), mode);
+    }
+
+    [Test, Description("TCNT1 rewritten with its value while it stands at OCR1C after counting there: \"A software write that sets TCNT1 and OCR1C to the same value\", no match")]
+    public void TcntRewrittenWhileItStandsAtOcr1c([Values("CK/64", "PCK", "T15")] string clock, [Values(CTC1, PWM1A)] int mode)
+    {
+        Clocked(clock, mode);
+        UntilTcnt(9);
+        Cpu.WriteData(TCNT1, 9);
+        AssertRanOn(Watch(), mode);
+    }
+
+    [Test, Description("12.3.4 and 12.3.5: OCR1A or OCR1B rewritten with its value while the count stands at it, after the match of counting there: no second match")]
+    public void OcrRewrittenAtTheCountMatchesOnce([Values(0x4e, 0x4b)] int ocr, [Values("CK/64", "PCK")] string clock)
+    {
+        var flag = ocr == 0x4e ? 1 << 6 : 1 << 5;
+        if (clock == "PCK") EnablePck();
+        Cpu.WriteData((ushort)ocr, 5);
+        Cpu.WriteData(TCCR1, 7); // normal mode
+        UntilTcnt(5);
+        Step(2);
+        Assert.That(Cpu.ReadData(TIFR) & flag, Is.EqualTo(flag), "the match of counting to 5");
+        Cpu.WriteData(TIFR, (byte)flag);
+        Cpu.WriteData((ushort)ocr, 5);
+        UntilTcnt(6);
+        Step(2);
+        Assert.That(Cpu.ReadData(TIFR) & flag, Is.Zero, "no match from the rewrite");
+    }
+
+    [Test, Description("PWM1A with COM1A = 01 and a dead time, TCNT1 written to OCR1C: no match, so OC1A keeps its level after the compare match with OCR1A until the wrap from $FF, then rises DT1AH dead time clocks after the inverted output falls")]
+    public void PwmWaveformWithTheCounterWrittenToTop([Values("CK/1", "PCK", "T15")] string clock)
+    {
+        if (clock == "PCK") EnablePck();
+        if (clock == "T15") _timer.Attiny15Mode = true;
+        Cpu.WriteData(DDRB, 0x03);
+        Cpu.WriteData(0x45, 0x20); // DT1A: DT1AH = 2, DT1AL = 0
+        Cpu.WriteData(OCR1C, 20);
+        Cpu.WriteData(0x4e, 10);   // OCR1A
+        Cpu.WriteData(TCNT1, 20);
+        Step(5);
+        // In the ATtiny15 mode COM1A = 01 is "not connected" (Table 13-1): COM1A = 10 there, no inverted output
+        var com = clock == "T15" ? 0x20 : 0x10;
+        Cpu.WriteData(TCCR1, (byte)(PWM1A | com | 1));
+        var counts = new List<int>();
+        var pins = new List<string>();
+        for (var i = 0; i < 400; i++)
+        {
+            Step(1);
+            counts.Add(_timer.DebugTCNT);
+            pins.Add($"{(_portB.GetPinState(1) == PinState.High ? 1 : 0)}{(_portB.GetPinState(0) == PinState.High ? 1 : 0)}");
+        }
+        // The counter went on past OCR1C: OC1A low (OCR1A = 10 < count), and with COM1A = 01 the inverted output high
+        var past = counts.FindIndex(c => c > 20 && c < 0xf0);
+        Assert.That(past, Is.GreaterThanOrEqualTo(0), "the counter ran on past OCR1C");
+        Assert.That(pins[past][0], Is.EqualTo('0'), "OC1A low past OCR1A");
+        if (clock != "T15") Assert.That(pins[past][1], Is.EqualTo('1'), "inverted OC1A high");
+        // After the wrap from $FF the period is the normal one, with OC1A set at BOTTOM
+        var wrapped = counts.FindIndex(past, c => c < 10);
+        Assert.That(wrapped, Is.GreaterThan(past), "wrapped at $FF");
+        Assert.That(pins.Skip(wrapped).Take(40).Any(p => p[0] == '1'), Is.True, "OC1A set after BOTTOM");
+    }
 }
