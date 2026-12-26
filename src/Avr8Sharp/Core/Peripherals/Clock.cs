@@ -70,6 +70,7 @@ public class ClockPeripheral
     ];
 
     ulong _clockEnabledCycles = 0;
+    ClockEventHandle _closeWindowEvent;
     int _prescalerValue = 1;
     long _cyclesDelta = 0;
     uint _baseFreqHz = 0;
@@ -216,15 +217,22 @@ public class ClockPeripheral
                 return true;
             });
         }
+        // "CLKPCE is cleared by hardware four cycles after it is written": it reads one while the window is open
+        Action closeWindow = () => cpu.Mmio.Data[clockConfig.CLKPR] &= ~CLKPCE & 0xff;
         cpu.Mmio.RegisterWrite(clockConfig.CLKPR, (clkpr, _, _, _) =>
         {
-            if ((_clockEnabledCycles == 0 || _clockEnabledCycles < cpu.Cycles) && clkpr == CLKPCE)
+            var open = _clockEnabledCycles != 0 && _clockEnabledCycles >= cpu.Cycles;
+            if (!open && clkpr == CLKPCE)
             {
                 _clockEnabledCycles = cpu.Cycles + 4;
+                cpu.Mmio.Data[clockConfig.CLKPR] |= CLKPCE;
+                // The last write the window takes is four cycles on: the bit is gone at the cycle after it
+                _closeWindowEvent = cpu.ScheduleClockEvent(closeWindow, 5);
             }
-            else if (_clockEnabledCycles != 0 && _clockEnabledCycles >= cpu.Cycles)
+            else if (open)
             {
                 _clockEnabledCycles = 0;
+                cpu.CancelClockEvent(_closeWindowEvent);
                 var index = clkpr & 0xf;
                 cpu.Mmio.Data[clockConfig.CLKPR] = (byte)index;
                 SetFrequency(_baseFreqHz, Prescalers[index]);

@@ -47,6 +47,7 @@ public class Clock : AvrTestBase
 	{
 		Cpu.WriteData (CLKPC, CLKPCE);
 		Cpu.Cycles += 6;
+		Cpu.Tick (); // the clock event that clears CLKPCE comes due
 		Cpu.WriteData (CLKPC, 3); // Divide by 8 (16MHz / 8 = 2MHz)
 		Assert.Multiple(() =>
 		{

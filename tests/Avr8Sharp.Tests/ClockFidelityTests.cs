@@ -28,6 +28,23 @@ public class ClockFidelity : AvrTestBase
 		Assert.That (_changes, Is.EqualTo (new uint[] { 2_000_000 }));
 	}
 
+	[Test (Description = "ATmega328P 9.12.2 CLKPR: \"CLKPCE is cleared by hardware four cycles after it is written or when CLKPS bits are written\": it reads one while CLKPS can still be written")]
+	public void ClkpceReadsOneForItsFourCycles ()
+	{
+		Cpu.WriteData (CLKPR, CLKPCE);
+		PassCycles (4);
+		var lastCycle = Cpu.ReadData (CLKPR);
+		PassCycles (1);
+		var cleared = Cpu.ReadData (CLKPR);
+		Cpu.WriteData (CLKPR, CLKPCE);
+		Cpu.WriteData (CLKPR, 3);
+		Assert.Multiple (() => {
+			Assert.That (lastCycle, Is.EqualTo (CLKPCE));
+			Assert.That (cleared, Is.Zero, "cleared four cycles after the write");
+			Assert.That (Cpu.ReadData (CLKPR), Is.EqualTo (3), "cleared by the CLKPS write");
+		});
+	}
+
 	[Test (Description = "A reset returns CLKPR to division factor 1 and raises FrequencyChanged")]
 	public void ResetRaisesFrequencyChanged ()
 	{
