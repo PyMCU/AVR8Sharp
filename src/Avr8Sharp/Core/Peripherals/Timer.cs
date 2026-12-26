@@ -1860,6 +1860,13 @@ public class TimerPeripheral
             _tnLine.Add(value, due);
             return;
         }
+        // Sampled once a cycle: a change undone before the sample is none
+        if (_tnRecent1.Due == due)
+        {
+            _tnRecent1 = _tnRecent0;
+            _tnRecent0 = default;
+            return;
+        }
         _tnRecent0 = _tnRecent1;
         _tnRecent1 = (value, due);
     }
@@ -1912,6 +1919,15 @@ public class TimerPeripheral
         {
             var now = _clock.Cycles;
             var due = cycle > _cpu.Cycles ? now + (cycle - _cpu.Cycles) : now - Math.Min(_cpu.Cycles - cycle, now);
+            // "The T1/T0 pin is sampled once every system clock cycle by the pin synchronization logic", and ICPn "using the
+            // same technique": two changes the same sample would see (the level is changed and changed back before it) are
+            // no change at all. Each change turns the level over, so the one before is cancelled
+            if (_count > 0 && _due[(_head + _count - 1) & (Capacity - 1)] == due)
+            {
+                _count--;
+                if (_count == 0 && !_serving) _cpu.CancelClockEvent(_event);
+                return;
+            }
             if (_count == 0 && due <= now && !_serving)
             {
                 _arrive(level, now - due);

@@ -360,6 +360,8 @@ public class Allocations : AvrTestBase
 			Cpu.Cycles++;
 			Cpu.Tick ();
 			_portD.SetPinValue (T0, true);
+			Cpu.Cycles++; // a pulse of one cycle: T0 "is sampled once every system clock cycle"
+			Cpu.Tick ();
 			_portD.SetPinValue (T0, false); // counted
 			// "The synchronization and edge detector logic introduces a delay of 2.5 to 3.5 system clock cycles from
 			// an edge has been applied to the T1/T0 pin to the counter is updated": counted before the switch
@@ -370,6 +372,8 @@ public class Allocations : AvrTestBase
 			Cpu.Cycles++;
 			Cpu.Tick ();
 			_portD.SetPinValue (T0, true); // counted
+			Cpu.Cycles++;
+			Cpu.Tick ();
 			_portD.SetPinValue (T0, false);
 			Cpu.Cycles += 3;
 			Cpu.Tick ();
