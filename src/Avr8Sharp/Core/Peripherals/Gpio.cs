@@ -968,7 +968,9 @@ public class GpioPort
 	/// <param name="index">Pin index to set from 0 to 7</param>
 	/// <param name="value">The value to set</param>
 	/// <param name="atCycle">
-	/// The cycle of this CPU at which the pin takes the value. A cycle that has passed takes effect at once.
+	/// The cycle of this CPU at which the pin takes the value. A cycle that has passed takes effect at once:
+	/// PINx reads the level as of that cycle, and a listener is told now (it reads the present cycle in
+	/// <see cref="Cpu.EventCycle"/>), since that is when this chip sees it.
 	/// The dated values of a port are applied in the order of their cycles, whatever the order of the calls
 	/// (several chips may drive pins of one port), and those of one cycle in the order of the calls. A call
 	/// without a cycle, and <see cref="ReleasePin"/>, act at once and do not wait for them.
