@@ -1007,6 +1007,15 @@ public class TimerPeripheral
 
     private void ResetPrescaler(bool hold, ulong epoch)
     {
+        // "The Timer/Counter can be clocked directly by the system clock (by setting the CSn2:0 = 1)", and the prescaler
+        // figure takes that clock, and Tn, past the prescaler whose Clear the reset drives: a timer at clk/1 (clkT2S/1 for
+        // Timer/Counter2), on Tn or stopped counts on as before; only the phase is kept for a later prescaled clock. TSM,
+        // which by its own text halts the timers, is not this case
+        if (!hold && !_prescalerHeld && CS is 0 or 1 or 6 or 7)
+        {
+            _prescalerEpoch = epoch;
+            return;
+        }
         Sync();
         _boring = 0;
         _prescalerEpoch = epoch;
