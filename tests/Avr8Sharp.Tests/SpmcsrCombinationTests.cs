@@ -50,4 +50,19 @@ public class SpmcsrCombinationTests
 			Assert.That (_cpu.Mmio.Data[22], Is.EqualTo (0x43), "RWWSB, PGERS and SPMEN during the erase");
 		});
 	}
+
+	[Test (Description = "29.7.1 SIGRD: \"If this bit is written to one at the same time as SPMEN, the next LPM instruction within three clock cycles " +
+		"will read a byte from the signature row into the destination register\": SIGRD | RWWSRE | SPMEN, then LPM at Z = 0, reads 0x1E")]
+	public void SigrdWithRwwsreReadsTheSignatureRow ()
+	{
+		BuildAndRun (@"
+			clr r30
+			clr r31
+			ldi r16, 0x31
+			out 0x37, r16
+			lpm r22, Z
+			break
+		");
+		Assert.That (_cpu.Mmio.Data[22], Is.EqualTo (0x1E));
+	}
 }

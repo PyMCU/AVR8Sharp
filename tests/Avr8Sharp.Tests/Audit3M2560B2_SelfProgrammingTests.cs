@@ -419,8 +419,10 @@ public class Audit3M2560B2_SelfProgrammingTests
 
 	// 29.7.1 SPMEN: "Writing any other combination than "10001", "01001", "00101", "00011" or "00001" in the lower five bits will
 	// have no effect", with RWWSRE: "If the RWWSRE bit is written while the Flash is being loaded, the Flash load operation will
-	// abort". A write of another combination empties the buffer if RWWSRE is set and leaves the command armed before it.
-	[Test (Description = "29.7.1: SPMCSR writes of combinations the text calls without effect")]
+	// abort", and SIGRD: "If this bit is written to one at the same time as SPMEN, the next LPM instruction within three clock
+	// cycles will read a byte from the signature row". A write of another combination empties the buffer if RWWSRE is set and
+	// leaves the command armed before it; SIGRD with SPMEN arms the signature read whatever else is written.
+	[Test (Description = "29.7.1: SPMCSR writes of combinations the text calls without effect, and SIGRD written with another bit")]
 	public void OtherCombinations ()
 	{
 		Build ();
@@ -430,7 +432,7 @@ public class Audit3M2560B2_SelfProgrammingTests
 			// RWWSRE | PGERS | SPMEN: no erase, and the buffer emptied
 			Spm (0x13) + "in r22, 0x37" +
 			Erase (0x0100, "e") + WritePage (0x0100, "p") + "in r23, 0x37" +
-			// SIGRD | RWWSRE | SPMEN does not re-enable the RWW section
+			// SIGRD | RWWSRE | SPMEN arms the signature read and does not re-enable the RWW section
 			Spm (0x31) + "in r24, 0x37" + Rwwsre + "break");
 		FillFlash (0x00, 2, 0x1234);
 		Run ();
@@ -440,7 +442,7 @@ public class Audit3M2560B2_SelfProgrammingTests
 			Assert.That (_cpu.ProgramMemory[0x81], Is.EqualTo (0xffff), "the loaded word was lost");
 			Assert.That (_cpu.ProgramMemory[0x80], Is.EqualTo (0xffff), "the word the armed SPM loaded, emptied again by the RWWSRE of 0x13");
 			Assert.That (R (23), Is.EqualTo (0x40));
-			Assert.That (R (24), Is.EqualTo (0x40), "no effect, the RWW section still blocked");
+			Assert.That (R (24), Is.EqualTo (0x61), "the signature read armed, the RWW section still blocked");
 		});
 	}
 }

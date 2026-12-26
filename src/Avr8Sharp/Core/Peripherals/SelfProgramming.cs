@@ -655,9 +655,12 @@ public class SelfProgrammingPeripheral
                 // "If the RWWSRE bit is written while the Flash is being loaded, the Flash load operation will abort"
                 if ((value & RWWSRE) != 0) ClearBuffer();
                 var command = (byte)(value & Commands);
+                // SIGRD: "If this bit is written to one at the same time as SPMEN, the next LPM instruction within three
+                // clock cycles will read a byte from the signature row", whatever else is written with it
+                if ((command & (SIGRD | SPMEN)) == (SIGRD | SPMEN)) command = SIGRD | SPMEN;
                 // "Writing any other combination than "10001", "01001", "00101", "00011" or "00001" in the lower five bits
                 // will have no effect": SPMIE is stored, and the command armed before, its bits and its expiry stay
-                if (command is not (SPMEN or PGERS | SPMEN or PGWRT | SPMEN or BLBSET | SPMEN or RWWSRE | SPMEN or SIGRD | SPMEN))
+                else if (command is not (SPMEN or PGERS | SPMEN or PGWRT | SPMEN or BLBSET | SPMEN or RWWSRE | SPMEN))
                 {
                     data[config.Spmcsr] = (byte)((oldValue & ~SPMIE) | spmie);
                     goto ready;
