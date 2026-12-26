@@ -222,17 +222,27 @@ public class EepromPeripheral
     }
 
     /// <summary>
-    /// Resets EEPROM state after a CPU reset. A write in progress is completed at once, as the
-    /// datasheet says it completes across a reset (8.4.2 "Preventing EEPROM Corruption"). Then the
-    /// write-enable window and the write-in-progress flag are cleared, so stale cycle values from
-    /// before the reset cannot block or spuriously allow writes in the new execution context.
+    /// Resets EEPROM state after a CPU reset. "If a reset occurs while a write operation is in progress, the write
+    /// operation will be completed" (Preventing EEPROM Corruption), and "During reset, the EEPMn bits will be reset
+    /// to 0b00 unless the EEPROM is busy programming" (EECR): a write in progress goes on with EEPE and EEPM1:0 set
+    /// and ends on its own time. A write whose time has passed is completed now. The write-enable window is closed.
     /// </summary>
     public void Reset()
     {
-        CompletePendingWrite();
         _writeEnabledCycles = 0;
+        var data = _cpu.Mmio.Data;
+        if (_completionQueued && _cpu.Cycles < _writeCompleteCycles)
+        {
+            // Cpu.Reset dropped the completion; a direct call did not
+            _cpu.CancelClockEvent(_completeWriteEvent);
+            _completeWriteEvent = _cpu.ScheduleClockEvent(_completeWriteAction, (int)(_writeCompleteCycles - _cpu.Cycles));
+            var mode = (_pendingErase ? 0 : EEPM1) | (_pendingWrite ? 0 : EEPM0);
+            data[_config.EECR] = (byte)((data[_config.EECR] & ~(EEPM0 | EEPM1 | EEMPE)) | mode | EEPE);
+            return;
+        }
+        CompletePendingWrite();
         _writeCompleteCycles = 0;
-        _cpu.Mmio.Data[_config.EECR] &= unchecked((byte)~(EEPE | EEMPE));
+        data[_config.EECR] &= unchecked((byte)~(EEPE | EEMPE));
     }
 }
 

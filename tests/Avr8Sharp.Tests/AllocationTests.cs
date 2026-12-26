@@ -259,7 +259,9 @@ public class Allocations : AvrTestBase
 	public void EepromWriteAfterReset ()
 	{
 		StartEepromWrite (Cpu, 15, 0xa5);
-		Cpu.Reset (); // drops the completion event of that write
+		Cpu.Reset (); // drops the completion event of that write, which the EEPROM queues again
+		Cpu.Cycles += 60000;
+		Cpu.Tick ();
 
 		byte value = 0;
 		var written = 0;
@@ -476,11 +478,8 @@ public class Allocations : AvrTestBase
 	public void EepromOverlappingWritesKeepTheirData (bool viaReset)
 	{
 		StartEepromWrite (Cpu, 5, 0x11);
-		if (viaReset) {
-			_eeprom.Reset ();
-		} else {
-			Cpu.Cycles += 60000; // the write is over, but the clock has not been ticked
-		}
+		if (viaReset) _eeprom.Reset ();
+		Cpu.Cycles += 60000; // the write is over, but the clock has not been ticked
 		StartEepromWrite (Cpu, 6, 0x22);
 		Cpu.Cycles += 60000;
 		Cpu.Tick ();
@@ -501,6 +500,7 @@ public class Allocations : AvrTestBase
 		_ = new EepromPeripheral (cpu, backend);
 
 		cpu.Reset ();
+		cpu.Cycles += 60000; // the write is over, but the clock has not been ticked
 		StartEepromWrite (cpu, 6, 0x22);
 		cpu.Cycles += 60000;
 		cpu.Tick ();

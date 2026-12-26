@@ -143,4 +143,39 @@ public class EepromFidelity : AvrTestBase
 			Assert.That (Cpu.Mmio.Data[EEARH], Is.EqualTo (1), "EEARH written after the write");
 		});
 	}
+
+	// "If a reset occurs while a write operation is in progress, the write operation will be completed provided that
+	// the power supply voltage is sufficient" (8.4.2), and "During reset, the EEPMn bits will be reset to 0b00 unless
+	// the EEPROM is busy programming" (8.6.3): the write goes on across the reset, with EEPE and EEPM1:0 set
+	[Test (Description = "An erase-only write in progress at a reset keeps EEPE and EEPM0 set and ends on its own time")]
+	public void WriteGoesOnAcrossReset ()
+	{
+		var backend = new EepromMemoryBackend (1024);
+		var eeprom = new EepromPeripheral (Cpu, backend);
+		backend.WriteMemory (3, 0x12);
+		Cpu.WriteData (EEARL, 3);
+		Cpu.WriteData (EEDR, 0x34);
+		// Erase only: 1.8 ms, 28,800 cycles at 16 MHz
+		Cpu.WriteData (EECR, EEMPE | EEPM0);
+		var start = Cpu.Cycles;
+		Cpu.WriteData (EECR, EEPE | EEPM0);
+		Cpu.Cycles += 1000;
+		Cpu.Reset ();
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[EECR], Is.EqualTo (EEPM0 | EEPE), "EECR after the reset");
+			Assert.That (backend.ReadMemory (3), Is.EqualTo (0x12), "the byte right after the reset");
+		});
+
+		StartWrite (eeprom, 4, 0x56);
+		Cpu.Cycles = start + 28_799;
+		Cpu.Tick ();
+		Assert.That (Cpu.Mmio.Data[EECR] & EEPE, Is.EqualTo (EEPE), "EEPE one cycle before the end");
+		Cpu.Cycles++;
+		Cpu.Tick ();
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Mmio.Data[EECR] & EEPE, Is.Zero, "EEPE at the end");
+			Assert.That (backend.ReadMemory (3), Is.EqualTo (0xff), "the byte erased");
+			Assert.That (backend.ReadMemory (4), Is.EqualTo (0xff), "the byte a write started during the busy time was for");
+		});
+	}
 }

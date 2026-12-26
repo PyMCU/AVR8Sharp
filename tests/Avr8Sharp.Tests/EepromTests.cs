@@ -502,6 +502,7 @@ public class Eeprom : AvrTestBase
 		Cpu.WriteData(EECR, (byte)EEPE);
 
 		_eeprom.Reset(); // not Cpu.Reset(): the completion event stays queued
+		Cpu.Cycles += 100_000; // the write is over, but the clock has not been ticked
 
 		Cpu.WriteData(EEARL, 2);
 		Cpu.WriteData(EEDR, 0x22);
@@ -580,8 +581,8 @@ public class Eeprom : AvrTestBase
 			_eeprom = new EepromPeripheral(Cpu, _backend);
 		}
 
-		[Test(Description = "After CPU reset during a write-in-progress, EEPE must be clear and a new write must succeed")]
-		public void WriteInProgress_ResetClearsEepeAndAllowsNewWrite()
+		[Test(Description = "After CPU reset during a write-in-progress, EEPE stays set until the write is done, then a new write succeeds")]
+		public void WriteInProgress_EepeStaysSetAcrossResetThenNewWriteSucceeds()
 		{
 			// Start a write to address 5
 			Cpu.WriteData(EEARL, 5);
@@ -595,8 +596,11 @@ public class Eeprom : AvrTestBase
 			// Simulate a CPU reset (e.g. watchdog)
 			Cpu.Reset();
 
-			// EEPE must be cleared after reset
-			Assert.That(Cpu.ReadData(EECR) & EEPE, Is.Zero, "EEPE must be cleared by reset");
+			// "During reset, the EEPMn bits will be reset to 0b00 unless the EEPROM is busy programming"
+			Assert.That(Cpu.ReadData(EECR) & EEPE, Is.EqualTo(EEPE), "EEPE stays set: the write goes on across the reset");
+			Cpu.Cycles += 60_000;
+			Cpu.Tick();
+			Assert.That(Cpu.ReadData(EECR) & EEPE, Is.Zero, "EEPE once the write is done");
 
 			// A fresh write to a different address must succeed without stale _writeCompleteCycles blocking it
 			Cpu.WriteData(EEARL, 10);
@@ -627,14 +631,11 @@ public class Eeprom : AvrTestBase
 
 			Cpu.Reset();
 
-			Assert.Multiple(() =>
-			{
-				Assert.That(_backend.ReadMemory(5), Is.EqualTo(0xAA), "the byte being written at the reset");
-				Assert.That(Cpu.ReadData(EECR), Is.Zero, "EECR after the reset");
-			});
+			Assert.That(Cpu.ReadData(EECR), Is.EqualTo(EEPE), "EECR after the reset: the write goes on, EERIE is cleared");
 			Cpu.WriteData(SREG, 0x80);
 			Cpu.Cycles += 100_000;
 			Cpu.Tick();
+			Assert.That(_backend.ReadMemory(5), Is.EqualTo(0xAA), "the byte being written at the reset");
 			Assert.That(Cpu.Pc, Is.Zero, "no EE READY interrupt: the reset cleared EERIE");
 		}
 
@@ -652,6 +653,8 @@ public class Eeprom : AvrTestBase
 			Cpu.WriteData(EECR, (byte)EEPE);
 
 			Cpu.Reset();
+			Cpu.Cycles += 100_000;
+			Cpu.Tick();
 
 			Assert.Multiple(() =>
 			{
