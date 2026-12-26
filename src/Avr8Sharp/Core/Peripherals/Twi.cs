@@ -460,8 +460,12 @@ public class TwiPeripheral
         else if ((value & TWCR_TWSTO) != 0)
         {
             // Slave mode or bus error: "This will not generate a STOP condition, but the TWI returns to a
-            // well-defined unaddressed Slave mode" (TWCR, TWSTO)
+            // well-defined unaddressed Slave mode and releases the SCL and SDA lines to a high impedance state"
+            // (TWCR, TWSTO): on the pins it lets go and ignores the bus until the next START
             _slaveRole = SlaveRole.None;
+            if (_slavePins != SlavePins.Idle) _slavePins = SlavePins.Ignore;
+            _slaveSdaLow = _slaveHold = _wonByOther = false;
+            ApplyPins();
             _cpu.Mmio.Data[_config.TWCR] &= ~TWCR_TWSTO & 0xff;
             UpdateStatus(STATUS_TWI_IDLE);
         }
@@ -891,7 +895,8 @@ public class TwiPeripheral
         if (!clearInt || !_pinsTaken) return;
         // Writing TWINT ends the stretch; a slave transmitter puts the first bit of TWDR on SDA before SCL rises
         _slaveHold = false;
-        if (_slavePins == SlavePins.Transmit && _slaveBits == 0 && _slaveRole == SlaveRole.Transmitter)
+        if (_slavePins == SlavePins.Transmit && _slaveBits == 0 && _slaveRole == SlaveRole.Transmitter
+            && ((value & TWCR_TWSTO) == 0 || IsMasterStatus(Status)))
         {
             _slaveOut = _cpu.Mmio.Data[_config.TWDR];
             _slaveSdaLow = (_slaveOut & 0x80) == 0;
