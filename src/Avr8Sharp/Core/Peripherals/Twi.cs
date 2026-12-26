@@ -2,6 +2,22 @@ using AVR8Sharp.Core;
 
 namespace AVR8Sharp.Core.Peripherals;
 
+/// <summary>
+/// The 2-wire Serial Interface. With TWEN set it takes SDA and SCL as open-drain pins, as the chip does ("the
+/// TWI takes control over the I/O pins connected to the SCL and SDA pins"); the PORT bits still switch the
+/// pull-ups. When the pins carry the bus:
+/// <list type="bullet">
+/// <item>As a master, with no byte-level <see cref="EventHandler"/> (the default <see cref="NoopTwiEventHandler"/>),
+/// every START, bit, repeated START and STOP is driven on the pins at the bit rate and the bus is read from them:
+/// ACK, received data, clock stretching by a slave and lost arbitration. <see cref="EmulateBusTiming"/> does
+/// not apply, the pins set the pace.</item>
+/// <item>With a handler installed, the handler answers each event as before. While something watches the port
+/// the TWI also drives its own side of each event on the pins, with the timing of <see cref="EmulateBusTiming"/>;
+/// with nothing watching it the pins stay still and an event costs one clock event, as before.</item>
+/// <item>As a slave it always listens to the pins: a START, the address, data in both directions, a repeated
+/// START and a STOP on them drive the same states as the SimulateIncoming calls, which keep working.</item>
+/// </list>
+/// </summary>
 public class TwiPeripheral
 {
     // Register bits
@@ -62,10 +78,14 @@ public class TwiPeripheral
         TWAR = 0xba,
         TWDR = 0xbb,
         TWCR = 0xbc,
-        TWAMR = 0xbd
+        TWAMR = 0xbd,
+
+        Port = 0x28, // PORTC
+        SdaPin = 4,
+        SclPin = 5
     };
 
-    /// <summary>ATmega2560 TWI: same registers as the ATmega328P; TWI is vector 39 -> word 0x4E.</summary>
+    /// <summary>ATmega2560 TWI: same registers as the ATmega328P; TWI is vector 39 -> word 0x4E. SCL is PD0, SDA PD1.</summary>
     public static readonly TwiConfig Mega2560TwiConfig = new()
     {
         TwiInterrupt = 0x4e,
@@ -75,7 +95,11 @@ public class TwiPeripheral
         TWAR = 0xba,
         TWDR = 0xbb,
         TWCR = 0xbc,
-        TWAMR = 0xbd
+        TWAMR = 0xbd,
+
+        Port = 0x2b, // PORTD
+        SdaPin = 1,
+        SclPin = 0
     };
 
     private readonly Cpu _cpu;
@@ -129,6 +153,56 @@ public class TwiPeripheral
     const int START_SCL_PERIODS = 1;
     const int STOP_SCL_PERIODS = 1;
     const int BYTE_SCL_PERIODS = 9;
+
+    // SDA and SCL: the port, found when TWEN is first set, and whether the TWI holds the pins now
+    private GpioPort? _port;
+    private byte _sdaMask;
+    private byte _sclMask;
+    private bool _pinsTaken;
+    // The pins this TWI pulls low, as last handed to the port
+    private byte _driveLow;
+    private bool _applying;
+    private bool _applyAgain;
+    // Between a START and a STOP seen on the pins
+    private bool _busBusy;
+
+    // What the master drives on the pins for the event in flight
+    private enum Wire : byte { None, Start, RepeatedStart, Stop, Address, Write, Read }
+    private Wire _wire;
+    // The bus is read from the pins; otherwise the pins only show this TWI's side of a handler's event
+    private bool _wireSamples;
+    // The event in flight is carried by the pins alone, and its Complete call comes from them
+    private bool _onPins;
+    // A START waits for the STOP of another master
+    private bool _startPending;
+    private int _wireStage;
+    private int _bit;
+    private int _half;
+    private int _quarter;
+    private byte _out;
+    private int _in;
+    private bool _sendAck;
+    private bool _ackIn;
+    private bool _waitSclHigh;
+    private bool _masterSdaLow;
+    private bool _masterSclLow;
+    private Action? _wireStepAction;
+    private ClockEventHandle _wireEvent;
+    // The TWI clock cycle the next stage is due on: stages are timed from each other, not from when they ran
+    private ulong _wireDue;
+
+    // The slave's progress through a frame on the pins
+    private enum SlavePins : byte { Idle, Address, AddressAck, Receive, ReceiveAck, Transmit, TransmitAck, Ignore }
+    private SlavePins _slavePins;
+    private int _slaveBits;
+    private int _slaveShift;
+    private byte _slaveOut;
+    private bool _slaveAck;
+    private SlaveRole _slaveMatch;
+    // The address being shifted in is the one of the master that won arbitration against this one
+    private bool _wonByOther;
+    private bool _slaveSdaLow;
+    private bool _slaveHold;
 
     public ITwiEventHandler EventHandler { get; set; }
 
@@ -219,7 +293,10 @@ public class TwiPeripheral
 
         cpu.OnPeripheralReset += () =>
         {
-            // Cpu.Reset already dropped the pending clock events
+            // Cpu.Reset already dropped the pending clock events, and the port took the pins back
+            _pinsTaken = false;
+            _driveLow = 0;
+            _busBusy = false;
             EndTransfers();
             _eventWireCycles = 0;
             // Register reset values: TWSR 0xF8, TWAR 0xFE, TWDR 0xFF
@@ -284,6 +361,7 @@ public class TwiPeripheral
             }
             _cpu.ClearInterruptByFlag(_twi, value);
             _cpu.UpdateInterruptEnable(_twi, value);
+            if (_config.Port != 0) TwcrPins(value, clearInt);
             if (clearInt && (value & TWCR_TWEN) != 0 && !_busy)
             {
                 var twdrValue = _cpu.Mmio.Data[_config.TWDR];
@@ -320,8 +398,7 @@ public class TwiPeripheral
         {
             // TWSTA as well: "STOP condition followed by a START condition will be transmitted"
             _startAfterStop = (value & TWCR_TWSTA) != 0;
-            BeginEvent(STOP_SCL_PERIODS);
-            EventHandler.Stop();
+            if (!BeginEvent(STOP_SCL_PERIODS, Wire.Stop)) EventHandler.Stop();
         }
         else if ((value & TWCR_TWSTO) != 0)
         {
@@ -333,35 +410,37 @@ public class TwiPeripheral
         }
         else if ((value & TWCR_TWSTA) != 0)
         {
-            BeginEvent(START_SCL_PERIODS);
-            EventHandler.Start(master);
+            if (!BeginEvent(START_SCL_PERIODS, master ? Wire.RepeatedStart : Wire.Start)) EventHandler.Start(master);
         }
         else if (Status == STATUS_START || Status == STATUS_REPEATED_START)
         {
-            BeginEvent(BYTE_SCL_PERIODS);
-            EventHandler.ConnectToSlave((byte)(twdrValue >> 1), (twdrValue & 0x1) == 0);
+            if (!BeginEvent(BYTE_SCL_PERIODS, Wire.Address, twdrValue)) EventHandler.ConnectToSlave((byte)(twdrValue >> 1), (twdrValue & 0x1) == 0);
         }
         else if (Status is STATUS_SLAW_ACK or STATUS_SLAW_NACK or STATUS_DATA_SENT_ACK or STATUS_DATA_SENT_NACK)
         {
-            BeginEvent(BYTE_SCL_PERIODS);
-            EventHandler.WriteByte(twdrValue);
+            if (!BeginEvent(BYTE_SCL_PERIODS, Wire.Write, twdrValue)) EventHandler.WriteByte(twdrValue);
         }
         else if (Status == STATUS_SLAR_ACK || Status == STATUS_DATA_RECEIVED_ACK)
         {
-            BeginEvent(BYTE_SCL_PERIODS);
             var ack = (value & TWCR_TWEA) != 0;
-            EventHandler.ReadByte(ack);
+            if (!BeginEvent(BYTE_SCL_PERIODS, Wire.Read, 0xff, ack)) EventHandler.ReadByte(ack);
         }
     }
 
     private Action CaptureDispatch(byte value, byte twdrValue) => () => Dispatch(value, twdrValue);
 
-    private void BeginEvent(int sclPeriods)
+    // True when the pins carry the event alone and EventHandler is not called
+    private bool BeginEvent(int sclPeriods, Wire wire, byte data = 0, bool ack = false)
     {
         _busy = true;
         _awaitingCompletion = true;
         _eventStartCycle = _clock.Cycles;
-        _eventWireCycles = EmulateBusTiming ? (ulong)sclPeriods * (ulong)SclPeriodCycles : 0;
+        _onPins = _pinsTaken && EventHandler is NoopTwiEventHandler;
+        // On the pins the Complete call comes when the last edge is done: no wire time to add
+        _eventWireCycles = EmulateBusTiming && !_onPins ? (ulong)sclPeriods * (ulong)SclPeriodCycles : 0;
+        if (_onPins || (_pinsTaken && EmulateBusTiming && _port!.HasListeners))
+            WireBegin(wire, data, ack, _onPins);
+        return _onPins;
     }
 
     /// <summary>
@@ -394,6 +473,16 @@ public class TwiPeripheral
     // Ends every transfer, as clearing TWEN does: nothing in flight or queued is applied later
     private void EndTransfers()
     {
+        // An event on the pins is cancelled with its edges: no late Complete call to drop
+        if (_onPins) _awaitingCompletion = false;
+        _onPins = false;
+        _cpu.CancelClockEvent(_wireEvent);
+        _wire = Wire.None;
+        _waitSclHigh = _startPending = false;
+        _masterSdaLow = _masterSclLow = false;
+        _slavePins = SlavePins.Idle;
+        _slaveSdaLow = _slaveHold = _wonByOther = false;
+        ApplyPins();
         _dropNextCompletion |= _awaitingCompletion;
         _awaitingCompletion = false;
         _busy = false;
@@ -432,8 +521,7 @@ public class TwiPeripheral
             UpdateStatus(STATUS_TWI_IDLE);
             if (!_startAfterStop) return;
             _startAfterStop = false;
-            BeginEvent(START_SCL_PERIODS);
-            EventHandler.Start(false);
+            if (!BeginEvent(START_SCL_PERIODS, Wire.Start)) EventHandler.Start(false);
         });
     }
 
@@ -559,14 +647,21 @@ public class TwiPeripheral
             return false;
         }
 
-        _slaveRole = MatchAddress (address, isWrite);
-        if (_slaveRole == SlaveRole.None)
+        var role = MatchAddress (address, isWrite);
+        if (role == SlaveRole.None)
             return false;
 
-        UpdateStatus (_slaveRole == SlaveRole.GeneralCallReceiver ? STATUS_SLAVE_GCALL_ACK
-                    : _slaveRole == SlaveRole.Receiver            ? STATUS_SLAVE_SLAW_ACK
-                                                                  : STATUS_SLAVE_SLAR_ACK);
+        Addressed (role);
         return true;
+    }
+
+    // The address was acknowledged: the TWI enters the role it gives
+    private void Addressed (SlaveRole role)
+    {
+        _slaveRole = role;
+        UpdateStatus (role == SlaveRole.GeneralCallReceiver ? STATUS_SLAVE_GCALL_ACK
+                    : role == SlaveRole.Receiver            ? STATUS_SLAVE_SLAW_ACK
+                                                            : STATUS_SLAVE_SLAR_ACK);
     }
 
     // The role an address gives this device, or None when it does not acknowledge it
@@ -602,14 +697,20 @@ public class TwiPeripheral
         if (IsClockStretched || _slaveRole is not (SlaveRole.Receiver or SlaveRole.GeneralCallReceiver))
             return false;
 
-        _cpu.Mmio.Data[_config.TWDR] = data;
         var ack = (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEA) != 0;
+        ReceiveData (data, ack);
+        return ack;
+    }
+
+    // A data byte for the addressed receiver, acknowledged or not as TWEA said when the ACK bit was driven
+    private void ReceiveData (byte data, bool ack)
+    {
+        _cpu.Mmio.Data[_config.TWDR] = data;
         var status = _slaveRole == SlaveRole.GeneralCallReceiver
             ? (ack ? STATUS_SLAVE_GCALL_DATA_RX_ACK : STATUS_SLAVE_GCALL_DATA_RX_NACK)
             : (ack ? STATUS_SLAVE_DATA_RX_ACK : STATUS_SLAVE_DATA_RX_NACK);
         if (!ack) _slaveRole = SlaveRole.None;
         UpdateStatus (status);
-        return ack;
     }
 
     /// <summary>
@@ -622,9 +723,13 @@ public class TwiPeripheral
     /// </summary>
     public void SimulateIncomingStop ()
     {
-        if (IsClockStretched)
-            return;
+        if (!IsClockStretched)
+            BusStop ();
+    }
 
+    // A STOP or repeated START: 0xA0 for an addressed receiver, and nobody is addressed any more
+    private void BusStop ()
+    {
         var wasReceiver = _slaveRole is SlaveRole.Receiver or SlaveRole.GeneralCallReceiver;
         _slaveRole = SlaveRole.None;
         if (wasReceiver) UpdateStatus (STATUS_SLAVE_STOP);
@@ -648,9 +753,12 @@ public class TwiPeripheral
     /// </summary>
     public void SimulateIncomingAck (bool ack)
     {
-        if (IsClockStretched || _slaveRole != SlaveRole.Transmitter)
-            return;
+        if (!IsClockStretched && _slaveRole == SlaveRole.Transmitter)
+            TransmitAcked (ack);
+    }
 
+    private void TransmitAcked (bool ack)
+    {
         // TWEA as the firmware left it when it released this byte: clear announces the last byte
         var moreToSend = (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEA) != 0;
         if (ack && moreToSend)
@@ -661,6 +769,452 @@ public class TwiPeripheral
 
         _slaveRole = SlaveRole.None;
         UpdateStatus (ack ? STATUS_SLAVE_LAST_DATA_ACK : STATUS_SLAVE_DATA_TX_NACK);
+    }
+
+    // ── SDA and SCL ──────────────────────────────────────────────────────────
+
+    private bool SdaLevel => _port!.ReadPin(_config.SdaPin);
+    private bool SclLevel => _port!.ReadPin(_config.SclPin);
+
+    // "While the TWINT Flag is set, the SCL low period is stretched" (TWCR): for the statuses of an addressed
+    // slave. 0x38 and 0x00 release the bus, and a master holds SCL low itself.
+    private bool SlaveHoldsScl => IsClockStretched && Status is >= STATUS_SLAVE_SLAW_ACK and <= STATUS_SLAVE_LAST_DATA_ACK;
+
+    private void TwcrPins(byte value, bool clearInt)
+    {
+        var enable = (value & TWCR_TWEN) != 0;
+        if (enable != _pinsTaken)
+        {
+            if (_port == null)
+            {
+                _port = _cpu.GpioByPort.GetValueOrDefault(_config.Port);
+                if (_port == null) return;
+                _sdaMask = (byte)(1 << _config.SdaPin);
+                _sclMask = (byte)(1 << _config.SclPin);
+                _port.AddPeripheralInput(_config.SdaPin, SdaChanged);
+                _port.AddPeripheralInput(_config.SclPin, SclChanged);
+            }
+            // Overriding signals of the SCL and SDA pins: the direction follows what the TWI pulls low, the
+            // output value is 0 and the PORT bit still selects the pull-up (PUOE, DDOE, PVOE = TWEN; PVOV = 0)
+            var pins = (byte)(_sdaMask | _sclMask);
+            _driveLow = 0;
+            _busBusy = false;
+            _port.SetAlternateValue(_config.SdaPin, false);
+            _port.SetAlternateValue(_config.SclPin, false);
+            // Listening only while the TWI holds them: the levels the pins take now are no START or STOP
+            _pinsTaken = false;
+            _port.OverridePins(pins, enable ? pins : (byte)0, 0, enable ? pins : (byte)0);
+            _pinsTaken = enable;
+        }
+
+        if (!clearInt || !_pinsTaken) return;
+        // Writing TWINT ends the stretch; a slave transmitter puts the first bit of TWDR on SDA before SCL rises
+        _slaveHold = false;
+        if (_slavePins == SlavePins.Transmit && _slaveBits == 0 && _slaveRole == SlaveRole.Transmitter)
+        {
+            _slaveOut = _cpu.Mmio.Data[_config.TWDR];
+            _slaveSdaLow = (_slaveOut & 0x80) == 0;
+        }
+        ApplyPins();
+    }
+
+    private void ApplyPins()
+    {
+        if (!_pinsTaken) return;
+        // Driving a pin calls the pin listeners, which come back here: they only ask for another pass
+        if (_applying)
+        {
+            _applyAgain = true;
+            return;
+        }
+
+        _applying = true;
+        do
+        {
+            _applyAgain = false;
+            var low = (byte)((_masterSdaLow || _slaveSdaLow ? _sdaMask : 0) | (_masterSclLow || _slaveHold ? _sclMask : 0));
+            if (low == _driveLow) continue;
+            var pins = (byte)(_sdaMask | _sclMask);
+            // Outside a START or STOP, SDA moves only while SCL is low: SCL is let go after SDA has moved
+            var first = (byte)((low & _sdaMask) | ((low | _driveLow) & _sclMask));
+            if (first != _driveLow)
+            {
+                _driveLow = first;
+                _port!.OverridePins(pins, pins, first, pins);
+                if (_applyAgain) continue;
+            }
+            if (low == _driveLow) continue;
+            _driveLow = low;
+            _port!.OverridePins(pins, pins, low, pins);
+        } while (_applyAgain);
+        _applying = false;
+    }
+
+    // Timing of the master, from the bit rate generator: an SCL period of 16 + 2 * TWBR * prescaler cycles,
+    // low for one half and high for the other. SDA changes a quarter period into the low half, where the data
+    // is not sampled ("The level of the data line must be stable when the clock line is high", datasheet,
+    // 2-wire Serial Interface Bus Definition). The SCL high half is counted from the moment SCL reads high, so
+    // a slave that holds it low stretches the period ("slaves may prolong the SCL low period", Bit Rate
+    // Generator Unit). START: SDA falls, SCL follows half a period later and TWINT a period after the START.
+    // Repeated START and STOP take one period from SCL low, and a byte nine, as the event path's wire time.
+    private void WireBegin(Wire wire, byte data, bool ack, bool sample)
+    {
+        _cpu.CancelClockEvent(_wireEvent);
+        _wireSamples = sample;
+        _out = data;
+        _sendAck = ack;
+        _in = 0;
+        _ackIn = false;
+        _bit = 0;
+        _waitSclHigh = false;
+        var period = SclPeriodCycles;
+        _half = period / 2;
+        _quarter = period / 4;
+        _wireDue = ClockNow;
+        _wire = wire;
+        switch (wire)
+        {
+            case Wire.Start:
+                // "if the bus is not free, the TWI waits until a STOP condition is detected" (TWCR, TWSTA)
+                if (sample && _busBusy)
+                {
+                    _wire = Wire.None;
+                    _startPending = true;
+                    return;
+                }
+                StartCondition();
+                break;
+            case Wire.RepeatedStart:
+                ScheduleWire(20, _quarter);
+                break;
+            case Wire.Stop:
+                ScheduleWire(30, _quarter);
+                break;
+            default:
+                ScheduleWire(0, _quarter);
+                break;
+        }
+    }
+
+    private void StartCondition()
+    {
+        _wire = Wire.Start;
+        _wireDue = ClockNow;
+        _masterSdaLow = true;
+        ApplyPins();
+        ScheduleWire(10, _half);
+    }
+
+    private void ScheduleWire(int stage, int cycles)
+    {
+        _wireStage = stage;
+        _wireDue += (ulong)cycles;
+        var now = _clock.Cycles;
+        _wireEvent = _cpu.ScheduleClockEvent(_wireStepAction ??= WireStep, _wireDue > now ? (int)(_wireDue - now) : 0, _clock);
+    }
+
+    // The TWI clock's count on the cycle the event or edge being handled happened, which Cycles may have passed
+    private ulong ClockNow
+    {
+        get
+        {
+            var late = _cpu.Cycles - _cpu.EventCycle;
+            return _clock.Running && late < _clock.Cycles ? _clock.Cycles - late : _clock.Cycles;
+        }
+    }
+
+    private void WireStep()
+    {
+        switch (_wireStage)
+        {
+            case 0:
+                // Bit 8 is the acknowledge: the receiver drives it, the master only for its own ACK when it reads
+                _masterSdaLow = _bit < 8
+                    ? _wire != Wire.Read && (_out & (0x80 >> _bit)) == 0
+                    : _wire == Wire.Read && _sendAck;
+                ApplyPins();
+                ScheduleWire(1, _half - _quarter);
+                break;
+            case 1:
+                ReleaseScl();
+                break;
+            case 2:
+                _masterSclLow = true;
+                ApplyPins();
+                if (++_bit < 9) ScheduleWire(0, _quarter);
+                else WireEnd();
+                break;
+            case 10:
+                _masterSclLow = true;
+                ApplyPins();
+                ScheduleWire(11, _half);
+                break;
+            case 11:
+                WireEnd();
+                break;
+            case 20:
+            case 32:
+                // SDA released: high for the repeated START to fall from, or the STOP itself
+                _masterSdaLow = false;
+                ApplyPins();
+                ScheduleWire(_wireStage == 20 ? 1 : 33, _half - _quarter);
+                break;
+            case 22:
+                _masterSdaLow = true;
+                ApplyPins();
+                ScheduleWire(23, _half - _quarter);
+                break;
+            case 23:
+                _masterSclLow = true;
+                ApplyPins();
+                WireEnd();
+                break;
+            case 30:
+                _masterSdaLow = true;
+                ApplyPins();
+                ScheduleWire(1, _half - _quarter);
+                break;
+            case 33:
+                WireEnd();
+                break;
+        }
+    }
+
+    private void ReleaseScl()
+    {
+        _masterSclLow = false;
+        if (!_wireSamples)
+        {
+            ApplyPins();
+            MasterRise();
+            return;
+        }
+        // SCL rises when every device has let go of it: SclChanged goes on from there
+        _waitSclHigh = true;
+        ApplyPins();
+        if (!_waitSclHigh || !SclLevel) return;
+        _waitSclHigh = false;
+        MasterRise();
+    }
+
+    private void MasterRise()
+    {
+        if (_wireSamples && _wire is Wire.Address or Wire.Write or Wire.Read)
+        {
+            var sda = SdaLevel;
+            if (_bit < 8)
+            {
+                // "The masters trying to output a '1' on SDA while another Master outputs a zero will lose the arbitration"
+                if (_wire != Wire.Read && (_out & (0x80 >> _bit)) != 0 && !sda)
+                {
+                    LoseArbitration();
+                    return;
+                }
+                _in = (_in << 1) | (sda ? 1 : 0);
+            }
+            else if (_wire == Wire.Read)
+            {
+                // 0x38 in Master Receiver mode: "Arbitration lost in SLA+R or NOT ACK bit"
+                if (!_sendAck && !sda)
+                {
+                    LoseArbitration();
+                    return;
+                }
+            }
+            else
+            {
+                _ackIn = !sda;
+            }
+        }
+
+        switch (_wire)
+        {
+            case Wire.RepeatedStart:
+                ScheduleWire(22, _quarter);
+                break;
+            case Wire.Stop:
+                ScheduleWire(32, _quarter);
+                break;
+            default:
+                ScheduleWire(2, _half);
+                break;
+        }
+    }
+
+    // The master lets go of both lines. "Masters losing arbitration in SLA will switch to Slave mode to check if
+    // they are being addressed by the winning Master" (datasheet, Multi-master Systems and Arbitration): in an
+    // address it shifts in the rest as a slave; in a data byte or the NOT ACK bit 0x38 comes at once.
+    private void LoseArbitration()
+    {
+        var inAddress = _wire == Wire.Address;
+        _wire = Wire.None;
+        _masterSdaLow = _masterSclLow = false;
+        if (inAddress)
+        {
+            _slavePins = SlavePins.Address;
+            _slaveBits = _bit + 1;
+            _slaveShift = _in << 1;
+            _wonByOther = true;
+        }
+        else
+        {
+            _slavePins = SlavePins.Ignore;
+            CompleteArbitrationLost();
+        }
+        ApplyPins();
+    }
+
+    private void WireEnd()
+    {
+        var wire = _wire;
+        _wire = Wire.None;
+        if (!_wireSamples) return;
+        switch (wire)
+        {
+            case Wire.Start:
+            case Wire.RepeatedStart:
+                CompleteStart();
+                break;
+            case Wire.Stop:
+                CompleteStop();
+                break;
+            case Wire.Address:
+                CompleteConnect(_ackIn);
+                break;
+            case Wire.Write:
+                CompleteWrite(_ackIn);
+                break;
+            case Wire.Read:
+                CompleteRead((byte)_in);
+                break;
+        }
+    }
+
+    // A frame that a START or STOP may not interrupt: "Examples of such illegal positions are during the serial
+    // transfer of an address byte, a data byte, or an acknowledge bit" (datasheet, Miscellaneous States). The
+    // first SCL high of a byte is where a repeated START or a STOP belongs, so a receiver has shifted one bit.
+    private bool InsideFrame => _slaveRole != SlaveRole.None
+        && (_slavePins is SlavePins.AddressAck or SlavePins.ReceiveAck or SlavePins.TransmitAck
+            || (_slavePins == SlavePins.Receive && _slaveBits > 1)
+            || (_slavePins == SlavePins.Transmit && _slaveBits > 0));
+
+    // The address match needs no clock: "the interface can still acknowledge its own slave address or the general
+    // call address by using the 2-wire Serial Bus clock as a clock source. The part will then wake up from sleep
+    // and the TWI will hold the SCL clock low during the wake up" (datasheet, Address Match Unit)
+    private void SdaChanged(bool high)
+    {
+        // SDA moving while SCL is high is a START (falling) or a STOP (rising)
+        if (!_pinsTaken || _clock.PowerReduced || !SclLevel) return;
+        _busBusy = !high;
+        if (_wire != Wire.None) return;
+        if (InsideFrame && _clock.Running)
+        {
+            SimulateBusError();
+            return;
+        }
+
+        BusStop();
+        _slavePins = high ? SlavePins.Idle : SlavePins.Address;
+        _slaveBits = 0;
+        _slaveShift = 0;
+        _slaveSdaLow = false;
+        _wonByOther = false;
+        if (high && _startPending)
+        {
+            _startPending = false;
+            StartCondition();
+        }
+        ApplyPins();
+    }
+
+    private void SclChanged(bool high)
+    {
+        if (!_pinsTaken) return;
+        if (high && _waitSclHigh)
+        {
+            // The high half counts from the rise, later than planned when a slave stretched the clock
+            _waitSclHigh = false;
+            var now = ClockNow;
+            if (now > _wireDue) _wireDue = now;
+            MasterRise();
+            return;
+        }
+        if (_wire != Wire.None || _clock.PowerReduced) return;
+        // Only the address match runs on the bus clock: the bits of a data byte need clkI/O, which sleep stops
+        if (!_clock.Running && _slavePins is not (SlavePins.Address or SlavePins.AddressAck)) return;
+
+        if (high)
+        {
+            // Data is sampled while SCL is high
+            if (_slavePins is SlavePins.Address or SlavePins.Receive && _slaveBits < 8)
+            {
+                _slaveShift = (_slaveShift << 1) | (SdaLevel ? 1 : 0);
+                _slaveBits++;
+            }
+            else if (_slavePins == SlavePins.TransmitAck)
+            {
+                _slaveAck = !SdaLevel;
+            }
+            return;
+        }
+
+        // SCL low: the slave drives the next bit, its ACK or lets go of SDA
+        switch (_slavePins)
+        {
+            case SlavePins.Address when _slaveBits == 8:
+                _slaveMatch = MatchAddress((byte)(_slaveShift >> 1), (_slaveShift & 1) == 0);
+                if (_slaveMatch == SlaveRole.None)
+                {
+                    _slavePins = SlavePins.Ignore;
+                    if (_wonByOther) CompleteArbitrationLost();
+                }
+                else
+                {
+                    _slaveSdaLow = true;
+                    _slavePins = SlavePins.AddressAck;
+                }
+                break;
+            case SlavePins.AddressAck:
+                _slaveSdaLow = false;
+                if (_wonByOther) CompleteArbitrationLost((byte)(_slaveShift >> 1), (_slaveShift & 1) == 0);
+                else Addressed(_slaveMatch);
+                _slavePins = _slaveMatch == SlaveRole.Transmitter ? SlavePins.Transmit : SlavePins.Receive;
+                _slaveBits = 0;
+                _slaveShift = 0;
+                break;
+            case SlavePins.Receive when _slaveBits == 8:
+                _slaveAck = (_cpu.Mmio.Data[_config.TWCR] & TWCR_TWEA) != 0;
+                _slaveSdaLow = _slaveAck;
+                _slavePins = SlavePins.ReceiveAck;
+                break;
+            case SlavePins.ReceiveAck:
+                _slaveSdaLow = false;
+                ReceiveData((byte)_slaveShift, _slaveAck);
+                _slavePins = _slaveAck ? SlavePins.Receive : SlavePins.Ignore;
+                _slaveBits = 0;
+                _slaveShift = 0;
+                break;
+            case SlavePins.Transmit:
+                if (++_slaveBits < 8)
+                {
+                    _slaveSdaLow = ((_slaveOut << _slaveBits) & 0x80) == 0;
+                }
+                else
+                {
+                    _slaveSdaLow = false;
+                    _slavePins = SlavePins.TransmitAck;
+                }
+                break;
+            case SlavePins.TransmitAck:
+                TransmitAcked(_slaveAck);
+                // After 0xC0 or 0xC8 SDA stays released: a master that reads on gets 0xFF
+                _slavePins = _slaveRole == SlaveRole.Transmitter ? SlavePins.Transmit : SlavePins.Ignore;
+                _slaveBits = 0;
+                break;
+        }
+
+        if (SlaveHoldsScl) _slaveHold = true;
+        ApplyPins();
     }
 
     private void UpdateStatus(int value)
@@ -711,6 +1265,11 @@ public struct TwiConfig
     public byte TWDR { get; init; }
     public byte TWAR { get; init; }
     public byte TWAMR { get; init; }
+
+    /// <summary>PORTx address of the port that holds SDA and SCL, or 0 when the pins are not modelled.</summary>
+    public ushort Port { get; init; }
+    public byte SdaPin { get; init; }
+    public byte SclPin { get; init; }
 }
 
 public interface ITwiEventHandler
