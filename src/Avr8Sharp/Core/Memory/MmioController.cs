@@ -132,7 +132,8 @@ public unsafe class MmioController
         // Bits the register does not have: neither the hooks nor the store below see them
         value = (byte)(value & ~chain.Reserved);
         // A hooked address beyond Data (external memory) has no old value; if no hook takes the write, the store below throws
-        var oldValue = address < Data.Length ? Data[address] : (byte)0;
+        var data = Data;
+        var oldValue = (uint)address < (uint)data.Length ? data[address] : (byte)0;
 
         if (chain.Count > 0)
         {

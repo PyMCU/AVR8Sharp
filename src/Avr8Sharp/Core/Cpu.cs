@@ -842,7 +842,16 @@ public unsafe partial class Cpu
 	
 	private void ProcessClockEvents()
 	{
-		while (_clockEventCount > 0 && _clockEvents[_clockHead].Cycles <= Cycles)
+		// Often nothing is due: SEI, RETI and a write that sets I come here only to end their hold
+		if (_clockEventCount > 0 && _clockEvents[_clockHead].Cycles <= Cycles) RunDueClockEvents ();
+		_nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
+	}
+
+	// Apart from ProcessClockEvents, whose common path then needs no frame for the loop's registers
+	[MethodImpl(MethodImplOptions.NoInlining)]
+	private void RunDueClockEvents ()
+	{
+		do
 		{
 			var callback = _clockEvents[_clockHead].Callback;
 			_eventCycle = _clockEvents[_clockHead].Cycles;
@@ -850,10 +859,9 @@ public unsafe partial class Cpu
 			_clockHead = (_clockHead + 1) & (_clockEvents.Length - 1);
 			_clockEventCount--;
 			callback();
-		}
+		} while (_clockEventCount > 0 && _clockEvents[_clockHead].Cycles <= Cycles);
 
 		_eventCycle = ulong.MaxValue;
-		_nextEventCycle = _clockEventCount > 0 ? _clockEvents[_clockHead].Cycles : ulong.MaxValue;
 	}
 }
 
