@@ -245,4 +245,70 @@ public class WatchdogFidelity : AvrTestBase
 		Cpu.Tick ();
 		Assert.That (Cpu.Pc, Is.EqualTo (vector));
 	}
+
+	const int WDIF = 1 << 7;
+
+	// "If WDE is set, the Watchdog Timer is in Interrupt and System Reset Mode. The first time-out in the Watchdog Timer
+	// will set WDIF. Executing the corresponding interrupt vector will clear WDIE and WDIF automatically by hardware
+	// (the Watchdog goes to System Reset Mode). ... If the interrupt is not executed before the next time-out, a
+	// System Reset will be applied." (ATmega328P, WDTCSR; the same in the ATmega2560 and the ATtiny13A)
+	[Test (Description = "ATmega328P: WDIE stays set at the first time-out, and a second one before the vector resets")]
+	public void InterruptAndResetModeKeepsWdieUntilTheVector ()
+	{
+		Create ();
+		Cpu.Pc = 0x20;
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, WDE | WDIE);
+		Cpu.Cycles += Timeout16Ms;
+		Cpu.Tick ();
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (WDTCSR), Is.EqualTo (WDIF | WDIE | WDE), "WDTCSR after the first time-out");
+			Assert.That (Cpu.Pc, Is.EqualTo (0x20), "no reset at the first time-out");
+		});
+
+		Cpu.Cycles += Timeout16Ms;
+		Cpu.Tick ();
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Pc, Is.Zero, "the second time-out with the interrupt not executed");
+			Assert.That (Cpu.ReadData (MCUSR) & WDRF, Is.EqualTo (WDRF), "WDRF");
+		});
+	}
+
+	[Test (Description = "ATmega328P: executing the WDT vector clears WDIE and WDIF, and the next time-out resets")]
+	public void WdtVectorClearsWdie ()
+	{
+		Create ();
+		Cpu.Pc = 0x20;
+		Cpu.WriteData (WDTCSR, WDCE | WDE);
+		Cpu.WriteData (WDTCSR, WDE | WDIE);
+		Cpu.Cycles += Timeout16Ms;
+		Cpu.Tick ();
+		Cpu.Mmio.Data[SREG] = SREG_I;
+		Cpu.Tick ();
+		Assert.Multiple (() => {
+			Assert.That (Cpu.Pc, Is.EqualTo (0x0c), "the WDT vector");
+			Assert.That (Cpu.ReadData (WDTCSR), Is.EqualTo (WDE), "WDTCSR once the vector has run");
+		});
+
+		// Re-enabling WDIE after the interrupt keeps the watchdog in interrupt and system reset mode
+		Cpu.WriteData (WDTCSR, (byte)(Cpu.ReadData (WDTCSR) | WDIE));
+		Cpu.Pc = 0x20;
+		Cpu.Cycles += Timeout16Ms;
+		Cpu.Tick ();
+		Assert.That (Cpu.ReadData (WDTCSR), Is.EqualTo (WDIF | WDIE | WDE), "WDTCSR at the time-out after WDIE was set again");
+	}
+
+	// "If WDE is set, WDIE is automatically cleared by hardware when a time-out occurs" (ATtiny25/45/85, WDTCR; the
+	// same in the ATtiny24/44/84)
+	[Test (Description = "ATtiny85: WDIE is cleared at the time-out itself")]
+	public void Attiny85ClearsWdieAtTheTimeout ()
+	{
+		Create (config: WatchdogPeripheral.Tiny85WatchdogConfig);
+		Cpu.Pc = 0x20;
+		Cpu.WriteData (0x41, WDCE | WDE);
+		Cpu.WriteData (0x41, WDE | WDIE);
+		Cpu.Cycles += Timeout16Ms;
+		Cpu.Tick ();
+		Assert.That (Cpu.ReadData (0x41), Is.EqualTo (WDIF | WDE), "WDTCR after the first time-out");
+	}
 }

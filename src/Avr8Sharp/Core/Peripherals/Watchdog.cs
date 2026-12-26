@@ -44,6 +44,7 @@ public class WatchdogPeripheral
     public static readonly WatchdogConfig Tiny85WatchdogConfig = new WatchdogConfig
     {
         WatchdogInterrupt = 0x0c,
+        ClearsWdieAtTimeout = true,
 
         MCUSR = 0x54,
         WDTCSR = 0x41
@@ -62,6 +63,7 @@ public class WatchdogPeripheral
     public static readonly WatchdogConfig TinyX4WatchdogConfig = new WatchdogConfig
     {
         WatchdogInterrupt = 0x04,
+        ClearsWdieAtTimeout = true,
 
         MCUSR = 0x54,
         WDTCSR = 0x41
@@ -79,6 +81,8 @@ public class WatchdogPeripheral
     private bool _watchdogReset = false;
     private bool _brownOutReset;
     private bool _alwaysOn;
+    // A time-out in interrupt and system reset mode set WDIF: the vector that clears WDIF clears WDIE too
+    private bool _wdieFollowsWdif;
     // CPU frequency _watchdogTimeout was computed at
     private uint _timeoutFrequency;
 
@@ -171,6 +175,7 @@ public class WatchdogPeripheral
         {
             // WDTCSR was zeroed by Cpu.Reset; a clock reset handler may have rescheduled the check already
             _cpu.CancelClockEvent(_checkWatchdogEvent);
+            _wdieFollowsWdif = false;
             _cpu.Mmio.Data[config.MCUSR] |= (byte)(_watchdogReset ? MCUSR_WDRF : _brownOutReset ? MCUSR_BORF : MCUSR_EXTRF);
             // The bootloader ran before the sketch: it cleared MCUSR, which lets it turn the watchdog off
             if (BootloaderClearsReset) _cpu.Mmio.Data[config.MCUSR] = 0;
@@ -182,8 +187,16 @@ public class WatchdogPeripheral
             _checkWatchdogEvent = _cpu.ScheduleClockEvent(_checkWatchdogAction, (int)(_watchdogTimeout - _cpu.Cycles));
         };
 
+        _cpu.Mmio.RegisterRead(config.WDTCSR, _ =>
+        {
+            SettleWdie();
+            return _cpu.Mmio.Data[config.WDTCSR];
+        });
+
         _cpu.Mmio.RegisterWrite(config.WDTCSR, (value, oldValue, _, _) =>
         {
+            SettleWdie();
+            oldValue = _cpu.Mmio.Data[config.WDTCSR];
             // WDIF is cleared by writing a one (at the end of this hook); writing zero keeps it.
             var written = value;
             value = (byte)((value & ~WDTCSR_WDIF) | (oldValue & WDTCSR_WDIF));
@@ -200,6 +213,8 @@ public class WatchdogPeripheral
 
             _enabledValue = (value & WDTCSR_WDE) != 0 || (value & WDTCSR_WDIE) != 0;
             _cpu.Mmio.Data[config.WDTCSR] = value;
+            // Cleared by software, WDIF no longer stands for an interrupt still to be executed
+            if ((written & WDTCSR_WDIF) != 0) _wdieFollowsWdif = false;
 
             _cpu.CancelClockEvent(_checkWatchdogEvent);
             if (Enabled)
@@ -235,6 +250,14 @@ public class WatchdogPeripheral
         finally { _brownOutReset = false; }
     }
 
+    // The vector has run since the time-out (it cleared WDIF): it cleared WDIE as well
+    private void SettleWdie()
+    {
+        if (!_wdieFollowsWdif || (_cpu.Mmio.Data[_config.WDTCSR] & WDTCSR_WDIF) != 0) return;
+        _wdieFollowsWdif = false;
+        _cpu.Mmio.Data[_config.WDTCSR] &= ~WDTCSR_WDIE & 0xff;
+    }
+
     private void ResetWatchdog()
     {
         // The timeout is counted on the 128 kHz oscillator, whatever the CPU clock
@@ -257,17 +280,22 @@ public class WatchdogPeripheral
         if (Enabled && _cpu.Cycles >= _watchdogTimeout)
         {
             // Watchdog timed out!
+            SettleWdie();
             var wdtcsr = _cpu.Mmio.Data[_config.WDTCSR];
-            if ((wdtcsr & WDTCSR_WDIE) != 0)
+            var interruptAndReset = (wdtcsr & (WDTCSR_WDE | WDTCSR_WDIE)) == (WDTCSR_WDE | WDTCSR_WDIE);
+            // "If the interrupt is not executed before the next time-out, a System Reset will be applied"
+            var notExecuted = interruptAndReset && !_config.ClearsWdieAtTimeout && (wdtcsr & WDTCSR_WDIF) != 0;
+            if ((wdtcsr & WDTCSR_WDIE) != 0 && !notExecuted)
             {
                 _cpu.SetInterruptFlag(_watchdog);
             }
 
             if ((wdtcsr & WDTCSR_WDE) != 0)
             {
-                if ((wdtcsr & WDTCSR_WDIE) != 0)
+                if (interruptAndReset && !notExecuted)
                 {
-                    _cpu.Mmio.Data[_config.WDTCSR] &= ~WDTCSR_WDIE & 0xff;
+                    if (_config.ClearsWdieAtTimeout) _cpu.Mmio.Data[_config.WDTCSR] &= ~WDTCSR_WDIE & 0xff;
+                    else _wdieFollowsWdif = true;
                 }
                 else
                 {
@@ -294,4 +322,11 @@ public class WatchdogConfig
 
     public byte MCUSR { get; set; }
     public byte WDTCSR { get; set; }
+
+    /// <summary>
+    /// In interrupt and system reset mode, the time-out itself clears WDIE: "If WDE is set, WDIE is automatically
+    /// cleared by hardware when a time-out occurs" (ATtiny25/45/85, ATtiny24/44/84). False, the default, for the
+    /// ATmega328P, ATmega2560 and ATtiny13A: "Executing the corresponding interrupt vector will clear WDIE and WDIF".
+    /// </summary>
+    public bool ClearsWdieAtTimeout { get; set; }
 }
