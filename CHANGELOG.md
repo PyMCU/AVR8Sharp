@@ -675,7 +675,9 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   the fuses now take these pins from the ports of the ATmega328P, and on the ATtinies the RESET
   and clock pins are not driven and read 0 in PINx. A programmed CKOUT fuse takes the clock
   output pin "regardless of the PORTB0 and DDB0 settings". Changing a fuse from the host gives
-  the pins back.
+  the pins back. AS2 takes the oscillator pins of Timer/Counter2 (PB6 and PB7, PG4 and PG3), and
+  a programmed JTAGEN takes PF4 to PF7 of the ATmega2560 until JTD is set, which needs "this bit
+  to the desired value twice within four cycles".
 - **BODS was an ordinary bit.** It is set only by its timed sequence and "is automatically
   cleared after three clock cycles".
 - **Timer/Counter1 of the ATtiny85 acted on a write at once.** Its registers, TCNT1 and its

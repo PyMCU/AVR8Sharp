@@ -105,7 +105,9 @@ and the other API changes are in `CHANGELOG.md`.
   read 0 whatever is written; on the ATtiny presets the RESET pin (PB5, PB3 on the x4) is not
   driven and reads 0 in PINx. A test that used one of them as an ordinary pin programs the fuse
   that frees it, as the hardware needs. A level a host sets on a pin the chip does not have is
-  not seen.
+  not seen. With AS2 set, PG3 and PG4 of a Mega (PB6 and PB7 of an ATmega328P on its internal
+  oscillator) belong to the crystal of Timer/Counter2. JTD in MCUCR of the ATmega2560 needs its
+  double write.
 - **An INTn edge sets INTFn while EIMSK masks it**, so the stale-edge interrupt right after
   `attachInterrupt` now happens, as on the chip.
 - **A write to PCICR (GIMSK on the ATtinies)** runs a pin change vector whose flag was already

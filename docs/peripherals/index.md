@@ -136,6 +136,14 @@ cannot show the clock's two edges per cycle, so the pin reads low. A host that c
 (`LowFuse`, `HighFuse`) gives the pins back or takes them at once, and a level set with
 `SetPinValue` on a taken pin, or on one the chip does not have, is not seen.
 
+Two more take-overs need no fuse. Setting AS2 in ASSR hands the oscillator pins of
+Timer/Counter2 to its crystal: PB6, and PB7 unless EXCLK is set, on the ATmega328P (they read 0
+in DDRB, PORTB and PINB), PG4, and PG3 unless EXCLK is set, on the ATmega2560 (disconnected,
+0 in PING); clearing AS2 or a reset gives them back. And with the JTAGEN fuse programmed, which
+the Arduino Mega's fuses do not, PF4 to PF7 of the ATmega2560 are the JTAG pins and read 0 in
+PINF until the firmware sets JTD in MCUCR, a bit that changes only when the same value is
+written twice within four cycles.
+
 ## USART
 
 Board presets attach a `SerialProbe` to every USART. It records what the firmware sends,
