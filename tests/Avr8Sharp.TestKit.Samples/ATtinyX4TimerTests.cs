@@ -199,3 +199,26 @@ public class ATtinyOcRegisterTests
     [Test(Description = "ATtiny13A Timer/Counter0, OC0A on PB0")]
     public void ATtiny13Timer0() { var t = new ATtiny13Simulation(); Check(t.Cpu, t.PortB, 0, DDRB, PORTB, 0x4F, 0xC0, 0x80, 0x53, 0x80); }
 }
+
+/// <summary>
+/// An edge on T0 (PB2) of the ATtiny85 just before and just after the TCCR0B write that selects the external clock:
+/// "The synchronization and edge detector logic introduces a delay of 2.5 to 3.5 system clock cycles from an edge has
+/// been applied to the T0 pin to the counter is updated" (ATtiny85 11.3.3, Figure 11-2): the synchroniser runs
+/// whatever CS02:0 selects, so both edges reach a counter that takes them.
+/// </summary>
+[TestFixture]
+public class ATtiny85T0SelectTests
+{
+    [TestCase(-1, TestName = "EdgeOneCycleBeforeTheWriteCounts")]
+    [TestCase(1, TestName = "EdgeOneCycleAfterTheWriteCounts")]
+    public void EdgeAroundTheWriteThatSelectsT0(int offset)
+    {
+        var tiny = new ATtiny85Simulation();
+        tiny.RunCycles(100);
+        if (offset < 0) { tiny.PortB.SetPinValue(2, true); tiny.RunCycles(1); }
+        tiny.Cpu.WriteData(0x53, 7);           // TCCR0B: T0, rising edge
+        if (offset > 0) { tiny.RunCycles(1); tiny.PortB.SetPinValue(2, true); }
+        tiny.RunCycles(10);
+        Assert.That(tiny.Cpu.ReadData(0x52), Is.EqualTo(1));   // TCNT0
+    }
+}

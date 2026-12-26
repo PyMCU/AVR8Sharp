@@ -506,7 +506,6 @@ public class TimerPeripheral
     private ulong _divider = 0;
     private int _cachedTop;
     private GpioPort? _externalClockPort;
-    private bool _externalClockRisingEdge = false;
     private readonly Action _countAction;
     private ClockEventHandle _countEvent;
     private readonly Action<bool> _externalClockAction;
@@ -832,6 +831,7 @@ public class TimerPeripheral
         _prescalerEpoch = _clock.Cycles;
         cpu.OnPeripheralReset += ResetFromCpu;
         TryAttachIcp();
+        TryAttachTn();
     }
 
     private void WriteTccra(byte value)
@@ -1041,10 +1041,7 @@ public class TimerPeripheral
         _compA = 0;
         _compB = 0;
         _compC = 0;
-        if (_externalClockPort != null)
-        {
-            _externalClockPort.ExternalClockListeners[_config.ExternalClockPin] = null;
-        }
+        _tnRecent0 = _tnRecent1 = default;
 
         UpdateWgmConfig();
     }
@@ -1493,25 +1490,17 @@ public class TimerPeripheral
             _lastCycle = newDivider != 0 ? now - (now - _prescalerEpoch) % newDivider : 0;
             _updateDivider = false;
             _divider = newDivider;
-            if (_config.ExternalClockPort != 0 && _externalClockPort == null)
-            {
-                _externalClockPort = _cpu.GpioByPort.GetValueOrDefault(_config.ExternalClockPort);
-            }
-
-            if (_externalClockPort != null)
-            {
-                _externalClockPort.ExternalClockListeners[_config.ExternalClockPin] = null;
-            }
+            TryAttachTn();
 
             if (newDivider != 0)
             {
                 Schedule(!reschedule);
             }
-            else if (_externalClockPort != null &&
-                     (CS == (int)ExternalClockMode.FallingEdge || CS == (int)ExternalClockMode.RisingEdge))
+            else if (ExternalClockSelected)
             {
-                _externalClockPort.ExternalClockListeners[_config.ExternalClockPin] = _externalClockAction;
-                _externalClockRisingEdge = CS == (int)ExternalClockMode.RisingEdge;
+                // The edges still in the synchroniser and edge detector reach the counter now that it takes them
+                ReplayTn(ref _tnRecent0);
+                ReplayTn(ref _tnRecent1);
             }
 
             return;
@@ -1842,20 +1831,49 @@ public class TimerPeripheral
     // of cycle t reads in PINx from t + 1, as the pin synchroniser gives it, and counts at t + 3, two clocks later
     private const ulong TnEdgeDelay = 2;
 
+    // "The T1/T0 pin is sampled once every system clock cycle by the pin synchronization logic. The synchronized
+    // (sampled) signal is then passed through the edge detector" (External Clock Source): the synchroniser and the edge
+    // detector run whatever CSn2:0 selects, and the clock select logic takes their output. An edge counts if it reaches
+    // the counter while CSn2:0 selects the external clock on its polarity: one still in the synchroniser when the
+    // selection takes effect counts, one still there when the selection ends does not
+    private bool ExternalClockSelected => CS is (int)ExternalClockMode.FallingEdge or (int)ExternalClockMode.RisingEdge;
+
+    private void TryAttachTn()
+    {
+        if (_externalClockPort != null || _config.ExternalClockPort == 0) return;
+        _externalClockPort = _cpu.GpioByPort.GetValueOrDefault(_config.ExternalClockPort);
+        if (_externalClockPort != null) _externalClockPort.ExternalClockListeners[_config.ExternalClockPin] += _externalClockAction;
+    }
+
+    // The last two changes of Tn while the external clock was not selected, with the CPU cycle each reaches the counter:
+    // "Each half period of the external clock applied must be longer than one system clock cycle", so no more than two
+    // are on their way at once
+    private (bool Level, ulong Due) _tnRecent0, _tnRecent1;
+
     private void ExternalClockCallback(bool value)
     {
         // The Tn pin is sampled with the I/O clock: no clock, no count
-        if (value == _externalClockRisingEdge && _clock.Running)
+        if (!_clock.Running) return;
+        var due = _externalClockPort!.ListenerSyncedCycle + TnEdgeDelay;
+        if (ExternalClockSelected)
         {
-            _tnLine.Add(value, _externalClockPort!.ListenerSyncedCycle + TnEdgeDelay);
+            _tnLine.Add(value, due);
+            return;
         }
+        _tnRecent0 = _tnRecent1;
+        _tnRecent1 = (value, due);
+    }
+
+    private void ReplayTn(ref (bool Level, ulong Due) recent)
+    {
+        if (recent.Due != 0 && recent.Due >= _cpu.Cycles) _tnLine.Add(recent.Level, recent.Due);
+        recent = default;
     }
 
     private void TnEdgeArrived(bool value, ulong late)
     {
-        // Still clocked by this edge of Tn when it reaches the counter
-        if (_externalClockPort?.ExternalClockListeners[_config.ExternalClockPin] == _externalClockAction &&
-            value == _externalClockRisingEdge)
+        // Clocked by this edge of Tn if CSn2:0 selects its polarity as it reaches the counter
+        if (value ? CS == (int)ExternalClockMode.RisingEdge : CS == (int)ExternalClockMode.FallingEdge)
         {
             Count(false, true);
         }
