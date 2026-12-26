@@ -28,7 +28,9 @@ public class TimerFidelity : AvrTestBase
 	const int ICR1H = 0x87;
 	const int OCR1AL = 0x88;
 	const int OCR1AH = 0x89;
+	const int DDRB = 0x24;
 	const int DDRD = 0x2a;
+	const int OCR1BL = 0x8a;
 	const int PORTD = 0x2b;
 
 	const int OCF0A = 1 << 1;
@@ -526,5 +528,137 @@ public class TimerFidelity : AvrTestBase
 		Cpu.WriteData (TCCR0B, FOC0A);          // OC0A = 1, the pin an input
 		Cpu.WriteData (DDRD, 1 << 6);
 		Assert.That (_portD.GetPinState (6), Is.EqualTo (PinState.High));
+	}
+
+	[Test (Description = "15.9.2: \"If external pin modes are used for the Timer/Counter0, transitions on the T0 pin will clock " +
+	                     "the counter even if the pin is configured as an output. This feature allows software control of the counting.\"")]
+	public void T0TransitionsCountWithThePinAnOutput ()
+	{
+		Cpu.WriteData (DDRD, 1 << 4);
+		Cpu.WriteData (TCCR0B, 7); // rising edge on T0
+		RunTo (Cpu.Cycles + 2);
+		for (var i = 0; i < 5; i++) {
+			Cpu.WriteData (PORTD, 1 << 4);
+			RunTo (Cpu.Cycles + 4);
+			Cpu.WriteData (PORTD, 0);
+			RunTo (Cpu.Cycles + 4);
+		}
+		Assert.That (Cpu.ReadData (TCNT0), Is.EqualTo (5));
+	}
+
+	[Test (Description = "15.7.3: \"If the OCR0A is set equal to BOTTOM, the output will be a narrow spike for each MAX+1 timer " +
+	                     "clock cycle. Setting the OCR0A equal to MAX will result in a constantly high or low output\"")]
+	public void FastPwmExtremeValues ()
+	{
+		Cpu.WriteData (DDRD, 1 << 6);
+		Cpu.WriteData (TCCR0A, COM0A1 | WGM01 | WGM00);
+		Cpu.WriteData (TCCR0B, CS00);
+		RunTo (300);
+		var high = 0;
+		for (var i = 0; i < 512; i++) {
+			RunTo (Cpu.Cycles + 1);
+			if (_portD.GetPinState (6) == PinState.High) high++;
+		}
+		Assert.That (high, Is.EqualTo (2), "OCR0A = 0: one clock in 256");
+
+		Cpu.WriteData (OCR0A, 0xff);
+		RunTo (Cpu.Cycles + 300);
+		var low = 0;
+		for (var i = 0; i < 512; i++) {
+			RunTo (Cpu.Cycles + 1);
+			if (_portD.GetPinState (6) == PinState.Low) low++;
+		}
+		Assert.That (low, Is.Zero, "OCR0A = MAX: constantly high");
+	}
+
+	[TestCase (0x00ff, PinState.High, TestName = "PhaseCorrectOcr1aAtTopIsContinuouslyHigh")]
+	[TestCase (0x0000, PinState.Low, TestName = "PhaseCorrectOcr1aAtBottomIsContinuouslyLow")]
+	[Description ("16.9.4: \"If the OCR1x is set equal to BOTTOM the output will be continuously low and if set equal to TOP " +
+	              "the output will be continuously high for non-inverted PWM mode\"")]
+	public void PhaseCorrectExtremeValues (int ocr, PinState level)
+	{
+		Cpu.WriteData (DDRB, 1 << 1);                // OC1A
+		Cpu.WriteData (OCR1AH, (byte)(ocr >> 8));
+		Cpu.WriteData (OCR1AL, (byte)ocr);
+		Cpu.WriteData (TCCR1A, (1 << 7) | WGM10);    // COM1A1, mode 1 (8-bit, TOP 0xFF)
+		Cpu.WriteData (TCCR1B, CS10);
+		RunTo (1100);                                // past the first TOP, where the buffered OCR1A is loaded
+		var other = 0;
+		for (var i = 0; i < 1100; i++) {
+			RunTo (Cpu.Cycles + 1);
+			if (_portB.GetPinState (1) != level) other++;
+		}
+		Assert.That (other, Is.Zero);
+	}
+
+	[Test (Description = "15.9.2: \"A FOC0A strobe will not generate any interrupt, nor will it clear the timer in CTC mode " +
+	                     "using OCR0A as TOP.\"")]
+	public void Foc0aInCtcNeitherClearsNorFlags ()
+	{
+		Cpu.WriteData (OCR0A, 200);
+		Cpu.WriteData (TCCR0A, WGM01);
+		Cpu.WriteData (TCCR0B, CS00);
+		RunTo (50);
+		var before = Cpu.ReadData (TCNT0);
+		Cpu.WriteData (TCCR0B, FOC0A | CS00);
+		Assert.Multiple (() => {
+			Assert.That (Cpu.ReadData (TCNT0), Is.GreaterThanOrEqualTo (before));
+			Assert.That (Cpu.Mmio.Data[TIFR0] & OCF0A, Is.Zero);
+		});
+	}
+
+	[Test (Description = "16.9.3: toggling OC1A on compare match in fast PWM \"applies only if OCR1A is used to define the TOP " +
+	                     "value (WGM13:0 = 15)\" and gives a 50% duty cycle")]
+	public void FastPwmMode15ToggleGivesHalfDuty ()
+	{
+		Cpu.WriteData (DDRB, 1 << 1);
+		Cpu.WriteData (OCR1AH, 0);
+		Cpu.WriteData (OCR1AL, 99);
+		Cpu.WriteData (TCCR1A, (1 << 6) | WGM11 | WGM10); // COM1A0
+		Cpu.WriteData (TCCR1B, WGM13 | WGM12 | CS10);
+		RunTo (500);
+		var high = 0;
+		for (var i = 0; i < 2000; i++) {
+			RunTo (Cpu.Cycles + 1);
+			if (_portB.GetPinState (1) == PinState.High) high++;
+		}
+		Assert.That (high, Is.EqualTo (1000));
+	}
+
+	[Test (Description = "Table 16-2: COM1B1:0 = 1 in fast PWM mode 14 or 15 leaves \"OC1B disconnected (normal port operation)\"")]
+	public void FastPwmCom1b0LeavesOc1bToThePort ()
+	{
+		Cpu.WriteData (DDRB, 1 << 2);                 // OC1B
+		Cpu.WriteData (0x25, 1 << 2);                 // PORTB2
+		Cpu.WriteData (OCR1AH, 0);
+		Cpu.WriteData (OCR1AL, 99);
+		Cpu.WriteData (OCR1BL, 10);
+		Cpu.WriteData (TCCR1A, (1 << 4) | WGM11 | WGM10); // COM1B0
+		Cpu.WriteData (TCCR1B, WGM13 | WGM12 | CS10);
+		var low = 0;
+		for (var i = 0; i < 500; i++) {
+			RunTo (Cpu.Cycles + 1);
+			if (_portB.GetPinState (2) != PinState.High) low++;
+		}
+		Assert.That (low, Is.Zero);
+	}
+
+	[Test (Description = "ATmega2560 18.4.1: \"Timer/Counter0, Timer/Counter1, Timer/Counter3, Timer/Counter4 and " +
+	                     "Timer/Counter5 share the same prescaler and a reset of this prescaler will affect all timers\"")]
+	public void PsrsyncResetsThePrescalerOfTimer5OnTheMega ()
+	{
+		var cpu = new AVR8Sharp.Core.Cpu (new ushort[0x400], 8192);
+		_ = new TimerPeripheral (cpu, TimerPeripheral.Mega2560Timer0Config);
+		_ = new TimerPeripheral (cpu, TimerPeripheral.Mega2560Timer5Config);
+		void Run (ulong cycle) { while (cpu.Cycles < cycle) { cpu.Cycles++; cpu.Tick (); } }
+		byte Tcnt5 () { var l = cpu.ReadData (0x124); cpu.ReadData (0x125); return l; }
+
+		cpu.WriteData (0x121, CS11 | CS10); // TCCR5B: clk/64, counts at 64, 128, ...
+		Run (100);
+		cpu.WriteData (GTCCR, PSRSYNC);
+		Run (163);
+		Assert.That (Tcnt5 (), Is.EqualTo (1), "no count at 128");
+		Run (164);
+		Assert.That (Tcnt5 (), Is.EqualTo (2));
 	}
 }
