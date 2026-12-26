@@ -149,7 +149,8 @@ and the other API changes are in `CHANGELOG.md`.
   14): select the mode first, as the datasheet says; a write made earlier is lost. A high byte
   written alone waits in the shared TEMP register until the low byte is written. A timer output
   starts from its own OCnx register (0 after a reset), not from the PORT bit, when COMnx is set.
-- **Timers.** ICRnH keeps its high byte in the 8, 9 and 10-bit modes. TIFRn bits are cleared
+- **Timers.** Only OCRnx is masked by a fixed TOP: ICRn keeps all 16 bits of a capture in the
+  8, 9 and 10-bit modes. TIFRn bits are cleared
   by writing a one and leave the other flags alone.
 - **ATtiny85 Timer1.** TOV1 is set by an overflow from 0xFF in normal mode and at OCR1C in PWM
   mode only, not by the CTC1 clear. PLOCK in PLLCSR reads 1 from 100 us after PLLE is set.
