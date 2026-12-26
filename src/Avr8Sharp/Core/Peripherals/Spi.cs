@@ -160,7 +160,7 @@ public class SpiPeripheral
 				return;
 			}
 			var valueIn = OnTransfer?.Invoke(value) ?? 0;
-			_transferEvent = _cpu.ScheduleClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), TransferCycles, _clock);
+			_transferEvent = _cpu.ScheduleClockEvent (_completeTransferActions[(byte)valueIn] ??= CaptureTransfer (valueIn), (int)(Landing + (ulong)TransferCycles - _clock.Cycles), _clock);
 		};
 		
 		OnTransfer = _noDevice;
@@ -387,12 +387,12 @@ public class SpiPeripheral
 		_masterOut = value;
 		_sampleMiso = !device;
 		_masterIn = device ? OnTransfer!.Invoke (value) & 0xff : 0;
-		_transferStart = _clock.Cycles;
+		_transferStart = Landing;
 		_halfPeriod = ClockDivider / 2;
 		_edge = 0;
 		if ((_cpu.Mmio.Data[_config.SPCR] & SPCR_CPHA) == 0) {
 			_port!.SetAlternateValue (_config.MosiPin, (value & BitMask (0)) != 0);
-			_transferEvent = _cpu.ScheduleClockEvent (_masterEdgeAction, _halfPeriod, _clock);
+			_transferEvent = _cpu.ScheduleClockEvent (_masterEdgeAction, (int)(_transferStart + (ulong)_halfPeriod - _clock.Cycles), _clock);
 		} else {
 			MasterEdge ();
 		}
@@ -442,6 +442,13 @@ public class SpiPeripheral
 	}
 
 	Action CaptureTransfer (int receivedByte) => () => CompleteTransfer (receivedByte);
+
+	// A transfer starts where the SPDR write lands (Cpu.EventCycle, the end of an instruction's write cycle) and SPIF comes
+	// eight SCK periods later. The datasheet gives no count from the write; measured on an ATmega328P at fosc/2, a byte
+	// written 16 cycles after the previous one is lost and one written 17 cycles after it goes out (J. Levine, "SPI with
+	// a Blindfold On", 2015, oscilloscope captures), which is what this origin gives: a write in cycle C lands at C + 1,
+	// SPIF is due on C + 17, and a write in C + 16 still finds the transfer running (WCOL).
+	ulong Landing => (ulong)((long)_clock.Cycles + ((long)_cpu.EventCycle - (long)_cpu.Cycles));
 
 	public void CompleteTransfer (int receivedByte)
 	{
