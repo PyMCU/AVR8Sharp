@@ -123,6 +123,23 @@ public class SerialPowerReduction : AvrTestBase
 		Assert.That (Cpu.Mmio.Data[UCSR0A] & RXC, Is.Zero);
 	}
 
+	[Test (Description = "USART with PRUSART0 set: a falling edge on RXD starts no frame, then or when the bit is cleared")]
+	public void Usart_RxdEdgeStartsNothing ()
+	{
+		var portD = new GpioPort (Cpu, GpioPort.PortDConfig);
+		portD.SetPinValue (0, true);
+		Cpu.WriteData (UBRR0L, 0);
+		Cpu.WriteData (UCSR0B, RXEN);
+		Cpu.WriteData (PRR, PRUSART0);
+		portD.SetPinValue (0, false);
+		Run (100);
+		Assert.That (_usart.RxBusy, Is.False);
+		Cpu.WriteData (PRR, 0);
+		Run (16 * 12);
+		Assert.That (_usart.RxBusy, Is.False);
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & RXC, Is.Zero, "the edge came while the clock was stopped");
+	}
+
 	// ── SPI ──────────────────────────────────────────────────────────────────
 
 	[Test (Description = "SPI with PRSPI set: writes to SPCR, SPSR and SPDR change nothing and start no transfer")]

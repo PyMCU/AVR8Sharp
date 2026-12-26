@@ -166,6 +166,7 @@ public class SpiPeripheral
 		OnTransfer = _noDevice;
 		_masterEdgeAction = MasterEdge;
 		_ssEdgeAction = SsEdge;
+		_ssCheckAction = () => SsLevel (_port!.ReadPin (_config.SsPin));
 		_sckEdgeAction = SckEdge;
 		
 		// "The current state of the peripheral is frozen and the I/O registers can not be read or written" (Power
@@ -301,7 +302,23 @@ public class SpiPeripheral
 		UpdatePins ();
 	}
 
+	// "The current state of the peripheral is frozen" (Power Reduction Register), and the logic that reacts to SS runs
+	// on the SPI's clock: with PRSPI set, or in a sleep that stops clkI/O, SS is looked at again when the clock runs.
+	// SS is a level ("it must be held high to ensure Master SPI operation", Master Mode; "When SS is held low, the SPI
+	// is activated", Slave Mode), so a master that finds it low then has its mode fault then.
 	void SsEdge (bool level)
+	{
+		if (!_clock.Running) {
+			if (!_cpu.IsClockEventPending (_ssCheckEvent)) _ssCheckEvent = _cpu.ScheduleClockEvent (_ssCheckAction, 0, _clock);
+			return;
+		}
+		SsLevel (level);
+	}
+
+	ClockEventHandle _ssCheckEvent;
+	readonly Action _ssCheckAction;
+
+	void SsLevel (bool level)
 	{
 		var spcr = _cpu.Mmio.Data[_config.SPCR];
 		if ((spcr & SPCR_SPE) == 0) return;
