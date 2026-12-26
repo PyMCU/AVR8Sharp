@@ -61,6 +61,17 @@ public class Usart : AvrTestBase
 		Assert.That (_usart.BaudRate, Is.EqualTo(115_200));
 	}
 	
+	[Test(Description = "BaudRate follows FrequencyHz, which a board updates when CLKPR divides the clock")]
+	public void BaudRateFollowsFrequency()
+	{
+		Cpu.WriteData (UBRR0L, 103);
+		Assert.That (_usart.BaudRate, Is.EqualTo(9_615));
+
+		_usart.FrequencyHz = 8_000_000;
+
+		Assert.That (_usart.BaudRate, Is.EqualTo(4_807));
+	}
+
 	[Test(Description = "Should correctly calculate the baudRate from UBRR in double-speed mode")]
 	public void BaudRateCalculationDoubleSpeed()
 	{

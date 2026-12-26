@@ -73,4 +73,33 @@ public class BoardClockTests
         tiny.RunInstructions(4);
         Assert.That(tiny.Timer1.ClockFrequency, Is.EqualTo(4_000_000));
     }
+
+    [Test(Description = "The rates the serial peripherals report follow CLKPR: at clk/4 a UBRR of 103 is 2400 baud, not 9600")]
+    public void Uno_BaudRateAndSpiFrequency_FollowTheCpuClock()
+    {
+        var uno = new ArduinoUnoSimulation();
+        // UBRR0 = 103; CLKPR = CLKPCE, then CLKPR = 2 (division factor 4)
+        uno.WithAsm(@"
+            ldi r16, 103
+            sts 0xC4, r16
+            ldi r16, 0x80
+            ldi r17, 0x02
+            sts 0x61, r16
+            sts 0x61, r17
+            done: rjmp done
+        ");
+        uno.RunInstructions(2);
+        Assert.Multiple(() =>
+        {
+            Assert.That(uno.Serial.Usart.BaudRate, Is.EqualTo(9615));
+            Assert.That(uno.Spi.SpiFrequency, Is.EqualTo(4_000_000));
+        });
+
+        uno.RunInstructions(4);
+        Assert.Multiple(() =>
+        {
+            Assert.That(uno.Serial.Usart.BaudRate, Is.EqualTo(2403));
+            Assert.That(uno.Spi.SpiFrequency, Is.EqualTo(1_000_000));
+        });
+    }
 }

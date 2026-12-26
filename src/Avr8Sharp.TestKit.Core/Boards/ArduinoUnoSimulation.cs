@@ -130,6 +130,8 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
         {
             t2.ClockFrequency = hz;
             SelfProgramming.FrequencyHz = hz;
+            serial.Usart.FrequencyHz = hz;
+            spi.FrequencyHz = hz;
         };
     }
 }

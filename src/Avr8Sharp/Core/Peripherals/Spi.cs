@@ -56,7 +56,11 @@ public class SpiPeripheral
 	/// <summary>The SPI's clock, for the power reduction register (PRSPI).</summary>
 	public ClockGate ClockGate => _clock;
 	readonly SpiConfig _config;
-	readonly uint _freqHz;
+	/// <summary>
+	/// The CPU frequency <see cref="SpiFrequency"/> is computed from: the constructor's value, which a board
+	/// updates when CLKPR changes the clock. The bit timing is in cycles and does not depend on it.
+	/// </summary>
+	public uint FrequencyHz { get; set; }
 	
 	bool _transmissionActive = false;
 	bool _spsrReadWithSpif = false;
@@ -99,9 +103,10 @@ public class SpiPeripheral
 	}
 	public int SpiMode {
 		get {
+			// Mode 1 is CPOL = 0, CPHA = 1 and mode 2 is CPOL = 1, CPHA = 0 (datasheet, CPOL and CPHA Functionality)
 			var cpha = _cpu.Mmio.Data[_config.SPCR] & SPCR_CPHA;
 			var cpol = _cpu.Mmio.Data[_config.SPCR] & SPCR_CPOL;
-			return (cpha != 0 ? 2 : 0) | (cpol != 0 ? 1 : 0);
+			return (cpol != 0 ? 2 : 0) | (cpha != 0 ? 1 : 0);
 		}
 	}
 	public int ClockDivider {
@@ -128,7 +133,7 @@ public class SpiPeripheral
 	}
 	public long SpiFrequency {
 		get {
-			return _freqHz / ClockDivider;
+			return FrequencyHz / ClockDivider;
 		}
 	}
 
@@ -136,7 +141,7 @@ public class SpiPeripheral
 	{
 		_cpu = cpu;
 		_config = config;
-		_freqHz = freqHz;
+		FrequencyHz = freqHz;
 		_clock = cpu.CreateClockGate (ClockKind.Io);
 		
 		_spi = new InterruptConfig (
@@ -173,9 +178,15 @@ public class SpiPeripheral
 				// A slave only loads its shift register: the byte leaves when an external master clocks it
 				// out. SPIF is cleared by the SPSR-then-SPDR sequence alone (datasheet, SPSR), so a reply
 				// loaded before the firmware has seen SPIF does not hide the byte that flag announces.
-				_shiftRegister = value;
 				ClearFlagsSeenInSpsr ();
-				if (_slaveBits == 0 && SlaveSelected) SlaveOutput ();
+				// "The WCOL bit is set if the SPI Data Register (SPDR) is written during a data transfer" (SPSR);
+				// the transmit side is not buffered, so the byte being shifted out stays as it is.
+				if (_slaveBits != 0) {
+					_cpu.Mmio.Data[_config.SPSR] |= SPSR_WCOL;
+					return true;
+				}
+				_shiftRegister = value;
+				if (SlaveSelected) SlaveOutput ();
 				return true;
 			}
 			
@@ -212,6 +223,11 @@ public class SpiPeripheral
 			if (_transmissionActive && (value & SPCR_SPE) == 0) {
 				_cpu.CancelClockEvent (_transferEvent);
 				_transmissionActive = false;
+			}
+			// No longer an enabled slave: a partly shifted byte is dropped, so it cannot block SPDR writes later
+			if ((value & (SPCR_SPE | SPCR_MSTR)) != SPCR_SPE) {
+				_slaveBits = 0;
+				_slaveIn = 0;
 			}
 			UpdatePins ();
 			return true;

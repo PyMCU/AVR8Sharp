@@ -145,7 +145,12 @@ public class UsartPeripheral
     /// <summary>The USART's clock, for the power reduction register (PRUSARTn).</summary>
     public ClockGate ClockGate => _clock;
     private readonly UsartConfig _config;
-    private readonly uint _freqHz;
+
+    /// <summary>
+    /// The CPU frequency <see cref="BaudRate"/> is computed from: the constructor's value, which a board
+    /// updates when CLKPR changes the clock. The bit timing is in cycles and does not depend on it.
+    /// </summary>
+    public uint FrequencyHz { get; set; }
 
     private bool _rxBusyValue = false;
     private readonly StringBuilder _lineBuffer = new StringBuilder();
@@ -195,6 +200,8 @@ public class UsartPeripheral
     private readonly Action _rxSampleAction;
     private ClockEventHandle _rxSampleEvent;
     private bool _rxPinFrame;
+    // A tick of the baud rate generator, on _clock: it ticks every UBRR + 1 cycles from the last UBRRL write
+    private ulong _baudPhase;
     private ulong _rxFrameStart;
     private int _rxBit;
     private int _rxSample;
@@ -293,7 +300,7 @@ public class UsartPeripheral
 
     public long BaudRate
     {
-        get { return _freqHz / (Multiplier * (1 + UBRR)); }
+        get { return FrequencyHz / (Multiplier * (1 + UBRR)); }
     }
 
     public int BitsPerChar
@@ -339,7 +346,7 @@ public class UsartPeripheral
     {
         _cpu = cpu;
         _config = config;
-        _freqHz = freqHz;
+        FrequencyHz = freqHz;
         _clock = cpu.CreateClockGate(ClockKind.Io);
 
         _rxc = new InterruptConfig(
@@ -498,6 +505,9 @@ public class UsartPeripheral
 
         cpu.Mmio.RegisterWrite(_config.UBRRL, (value, _, _, _) =>
         {
+            // The down-counter "is loaded with the UBRRn value each time the counter has counted down to zero or
+            // when the UBRRnL Register is written" (Internal Clock Generation - The Baud Rate Generator)
+            _baudPhase = _clock.Cycles;
             _cpu.Mmio.Data[_config.UBRRL] = value;
             UpdateCalculatedValues();
             OnConfigurationChange?.Invoke();
@@ -630,13 +640,15 @@ public class UsartPeripheral
         _txEdgeEvent = _cpu.ScheduleClockEvent(_txEdgeAction, (int)((long)due - (long)_clock.Cycles), _clock);
     }
 
-    // A falling edge on RXD starts a frame: that moment is sample 1 of the start bit (datasheet, Asynchronous Clock Recovery)
+    // A falling edge on RXD starts a frame. "Sample 1 denote[s] the first zero-sample" (datasheet, Asynchronous Clock
+    // Recovery): the next tick of the baud rate generator, which the receiver uses directly, up to one sample late.
     private void RxdEdge(bool level)
     {
         if (level || _rxPinFrame || _rxBusyValue || !RxEnable || !_clock.Running || SyncMode || MasterSpiMode) return;
         _rxPinFrame = true;
         _rxBusyValue = true;
-        _rxFrameStart = _clock.Cycles;
+        var period = (ulong)(UBRR + 1);
+        _rxFrameStart = _clock.Cycles + (period - (_clock.Cycles - _baudPhase) % period) % period;
         _rxBit = 0;
         _rxSample = 0;
         _rxHighSamples = 0;
@@ -710,6 +722,7 @@ public class UsartPeripheral
         _cpu.Mmio.Data[_config.UCSRA] = UCSRA_UDRE;
         _cpu.Mmio.Data[_config.UCSRB] = 0;
         _cpu.Mmio.Data[_config.UCSRC] = UCSRC_UCSZ1 | UCSRC_UCSZ0; // default: 8 bits per byte
+        _baudPhase = _clock.Cycles;
         _cpu.CancelClockEvent(_txFrameEndEvent);
         _txShiftBusy = false;
         _txBufferFull = false;

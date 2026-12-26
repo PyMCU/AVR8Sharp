@@ -16,8 +16,8 @@ public class Spi : AvrTestBase
 	// Register bit names
 	const int SPR0 = 1;
 	const int SPR1 = 2;
-	const int CPOL = 4;
-	const int CPHA = 8;
+	const int CPOL = 8;
+	const int CPHA = 4;
 	const int MSTR = 0x10;
 	const int DORD = 0x20;
 	const int SPE = 0x40;

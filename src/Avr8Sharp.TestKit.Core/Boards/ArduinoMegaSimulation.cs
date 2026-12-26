@@ -173,6 +173,8 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         {
             t2.ClockFrequency = hz;
             SelfProgramming.FrequencyHz = hz;
+            s0.Usart.FrequencyHz = s1.Usart.FrequencyHz = s2.Usart.FrequencyHz = s3.Usart.FrequencyHz = hz;
+            spi.FrequencyHz = hz;
         };
     }
 }

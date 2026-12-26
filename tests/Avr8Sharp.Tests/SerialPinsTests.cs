@@ -411,6 +411,44 @@ public class SerialPins : AvrTestBase
 		Assert.That (a.Received, Is.EqualTo (fromB.Select (x => ((int)x, 0)).ToArray ()));
 	}
 
+	[TestCase (0, 0, Description = "USART: a sender 5.05 % fast, seen on a sample of the receiver as it falls, still gets its stop bit through")]
+	[TestCase (50, FE, Description = "USART: a sender 5.05 % fast, its start bit seen 54 cycles late on the next sample, has its stop bit read in the next start bit (Rfast 104.58 %)")]
+	public void Usart_Receive_StartBitSeenOnTheSampleGrid (int phase, int errors)
+	{
+		Cpu.WriteData (UBRR0L, 103); // a sample every 104 cycles from this write
+		var grid = Cpu.Cycles;
+		Cpu.WriteData (UCSR0B, RXEN);
+		_portD.SetPinValue (RXD, true);
+
+		// The sender at UBRR 98, 1584 cycles a bit, sends 0x55 and starts its next frame right away
+		Drive (_portD, RXD, grid + 10 * 104 + (ulong)phase, 1584, [.. Frame (0x55), 0, 0]);
+
+		Assert.That (Cpu.Mmio.Data[UCSR0A] & (RXC | FE), Is.EqualTo (RXC | errors));
+		Assert.That (Cpu.ReadData (UDR0), Is.EqualTo (0x55));
+	}
+
+	[TestCase (0, Description = "USART: a sender at the same baud rate is received cleanly with its start bit 0 cycles after a sample of the receiver")]
+	[TestCase (1, Description = "USART: a sender at the same baud rate is received cleanly with its start bit 1 cycles after a sample of the receiver")]
+	[TestCase (52, Description = "USART: a sender at the same baud rate is received cleanly with its start bit 52 cycles after a sample of the receiver")]
+	[TestCase (103, Description = "USART: a sender at the same baud rate is received cleanly with its start bit 103 cycles after a sample of the receiver")]
+	public void Usart_Receive_SameBaudRateAtEveryPhase (int phase)
+	{
+		Cpu.WriteData (UBRR0L, 103);
+		var grid = Cpu.Cycles;
+		Cpu.WriteData (UCSR0B, RXEN);
+		_portD.SetPinValue (RXD, true);
+
+		Drive (_portD, RXD, grid + 10 * 104 + (ulong)phase, 1664, [.. Frame (0x55), .. Frame (0xA3), 1]);
+
+		// Both frames wait in the two-level receive buffer
+		var received = new List<(int, int)> ();
+		while ((Cpu.Mmio.Data[UCSR0A] & RXC) != 0) {
+			var status = Cpu.Mmio.Data[UCSR0A] & (FE | UPE);
+			received.Add ((Cpu.ReadData (UDR0), status));
+		}
+		Assert.That (received, Is.EqualTo (new[] { (0x55, 0), (0xA3, 0) }));
+	}
+
 	private sealed class Chip
 	{
 		public readonly AVR8Sharp.Core.Cpu Cpu = new (new ushort[512], 2048);
@@ -670,6 +708,34 @@ public class SerialPins : AvrTestBase
 		_portB.SetPinValue (SS, true);
 		Assert.That (Exchange (0x22), Is.Zero, "a deselected slave ignores the clock");
 		Assert.That (Cpu.Mmio.Data[SPDR], Is.EqualTo (0x11));
+	}
+
+	[Test (Description = "SPI slave: an SPDR write while a byte is partly shifted is refused and sets WCOL, which the SPSR-then-SPDR sequence clears")]
+	public void Spi_Slave_WriteDuringTransferSetsWcol ()
+	{
+		const int WCOL = 0x40;
+		Cpu.WriteData (DDRB, 1 << MISO);
+		_portB.SetPinValue (SCK, false);
+		_portB.SetPinValue (MOSI, false);
+		_portB.SetPinValue (SS, false);
+		Cpu.WriteData (SPCR, SPE);
+		Cpu.WriteData (SPDR, 0xF0);
+		var miso = 0;
+		for (var i = 0; i < 8; i++) {
+			if (i == 4) Cpu.WriteData (SPDR, 0x0F);
+			if ((Cpu.Mmio.Data[PINB] & (1 << MISO)) != 0) miso |= 0x80 >> i;
+			_portB.SetPinValue (SCK, true);
+			_portB.SetPinValue (SCK, false);
+		}
+
+		Assert.That (miso, Is.EqualTo (0xF0), "the byte being shifted out is not changed");
+		Assert.That (Cpu.Mmio.Data[SPSR] & (SPIF | WCOL), Is.EqualTo (SPIF | WCOL));
+		Cpu.ReadData (SPSR);
+		Cpu.ReadData (SPDR);
+		Assert.That (Cpu.Mmio.Data[SPSR] & (SPIF | WCOL), Is.Zero);
+		Cpu.WriteData (SPDR, 0x3C);
+		Assert.That (Cpu.Mmio.Data[SPSR] & WCOL, Is.Zero, "between bytes the write is taken");
+		Assert.That (Cpu.Mmio.Data[PINB] & (1 << MISO), Is.Zero, "bit 7 of 0x3C on MISO");
 	}
 
 	[Test (Description = "SPI: a configuration without pins leaves SS, SCK, MOSI and MISO to DDRB and PORTB")]
