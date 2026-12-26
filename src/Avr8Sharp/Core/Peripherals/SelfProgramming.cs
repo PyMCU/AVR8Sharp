@@ -171,6 +171,34 @@ public class SelfProgrammingPeripheral
         return [new(0x25, (byte)(xtal1 | xtal2), 0, (byte)clockOut), new(0x28, (byte)reset, 0, 0)];
     }
 
+    // ASSR: EXCLK bit 6, AS2 bit 5
+    private static bool As2(Func<ushort, byte> read) => (read(0xb6) & 0x20) != 0;
+    private static bool Exclk(Func<ushort, byte> read) => (read(0xb6) & 0x40) != 0;
+
+    /// <summary>
+    /// ATmega328P: "When the AS2 bit in ASSR is set (one) to enable asynchronous clocking of Timer/Counter2, pin PB6 is
+    /// disconnected from the port, and becomes the input of the inverting Oscillator amplifier. In this mode, a crystal
+    /// Oscillator is connected to this pin, and the pin can not be used as an I/O pin", and PB7 "When the AS2 bit in ASSR
+    /// is set (one) and the EXCLK bit is cleared (zero)". Each pin's description ends with "If PB7 is used as a clock pin,
+    /// DDB7, PORTB7 and PINB7 will all read 0" (PB6 the same), which covers TOSC as well as XTAL.
+    /// </summary>
+    public static FusePinSet[] Atmega328PStatePins(int fuses, Func<ushort, byte> read)
+    {
+        // An entry whatever AS2 says, so that clearing it gives the pins back
+        return [new(0x25, (byte)(!As2(read) ? 0 : Exclk(read) ? 0x40 : 0xc0), 0, 0)];
+    }
+
+    /// <summary>
+    /// ATmega2560: "When the AS2 bit in ASSR is set (one) to enable asynchronous clocking of Timer/Counter2, pin PG4 is
+    /// disconnected from the port ... and the pin can not be used as an I/O pin", the same for PG3, which Table 13-23
+    /// overrides with "AS2 • EXCLK" (EXCLK cleared, as the ATmega328P's text says for TOSC2). No sentence says DDGn and
+    /// PORTGn read 0: they keep what is written, and the digital input is disabled (DIEOE AS2, DIEOV 0 without EXCLK).
+    /// </summary>
+    public static FusePinSet[] Atmega2560StatePins(int fuses, Func<ushort, byte> read)
+    {
+        return [new(0x34, 0, (byte)(!As2(read) ? 0 : Exclk(read) ? 0x10 : 0x18), 0)];
+    }
+
     /// <summary>ATmega2560: the clock and RESET pins are its own; "The divided system clock can be output on the PE7 pin".</summary>
     public static FusePinSet[] Atmega2560FusePins(int fuses) => [new(0x2E, 0, 0, (byte)(Unprogrammed(fuses, 6) ? 0 : 0x80))];
 
@@ -221,6 +249,8 @@ public class SelfProgrammingPeripheral
         // MCUCR bit 6 BODS, bit 5 BODSE ("only available for picoPower devices ATmega48PA/88PA/168PA/328P")
         BodControl = 0x55, Bods = 0x40, Bodse = 0x20,
         FusePins = Atmega328PFusePins,
+        StatePins = Atmega328PStatePins,
+        Assr = 0xb6,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
@@ -246,6 +276,8 @@ public class SelfProgrammingPeripheral
         StartUpCycles = MegaStartUpCycles,
         ResetTimeOut = Atmega2560ResetTimeOut,
         FusePins = Atmega2560FusePins,
+        StatePins = Atmega2560StatePins,
+        Assr = 0xb6,
         CalibratedOscillator = low => (low & 0x0f) == 2,
         Osccal = 0x66,
     };
@@ -373,6 +405,7 @@ public class SelfProgrammingPeripheral
     private readonly Action _ivceAction;
     private ClockEventHandle _expireEvent;
     private ClockEventHandle _ivceEvent;
+    private readonly Func<ushort, byte> _readRegister;
     // The end of the four cycles in which BODS can be set, and the clock event that clears it three cycles later
     private ulong _bodsWindowEnd;
     private Action? _clearBodsAction;
@@ -485,6 +518,7 @@ public class SelfProgrammingPeripheral
     {
         _cpu = cpu;
         _config = config;
+        _readRegister = address => cpu.Mmio.Data[address];
         _boot = config.BootSizeWords != null;
         _frequencyHz = frequencyHz == 0 ? 16_000_000 : frequencyHz;
         _lowFuse = config.LowFuse;
@@ -597,6 +631,12 @@ public class SelfProgrammingPeripheral
         // Registered after the other hooks of MCUCR (PUD, IVSEL and IVCE, the ATtinies' sleep and sense bits), which
         // store their bits: this one runs last and sets BODS and BODSE alone
         if (config.BodControl != 0) cpu.Mmio.RegisterWrite(config.BodControl, WriteBodControl);
+        // After the timer's own hook, which stores AS2 and EXCLK
+        if (config.Assr != 0) cpu.Mmio.RegisterWrite(config.Assr, (_, _, _, _) =>
+        {
+            ApplyFusePins();
+            return false;
+        });
     }
 
     /// <summary>
@@ -720,15 +760,32 @@ public class SelfProgrammingPeripheral
     // every chip here), the rest handed to the port. The ports are mounted before this peripheral.
     private void ApplyFusePins()
     {
-        if (_config.FusePins == null) return;
-        foreach (var set in _config.FusePins(Fuses))
+        if (_config.FusePins == null && _config.StatePins == null) return;
+        // The fuses' pins and those registers take (AS2), merged per port
+        Span<FusePinSet> sets = stackalloc FusePinSet[4];
+        var count = 0;
+        foreach (var set in _config.FusePins?.Invoke(Fuses) ?? []) Merge(sets, ref count, set);
+        foreach (var set in _config.StatePins?.Invoke(Fuses, _readRegister) ?? []) Merge(sets, ref count, set);
+        var mmio = _cpu.Mmio;
+        foreach (var set in sets[..count])
         {
-            var mmio = _cpu.Mmio;
             mmio.SetTakenBits((ushort)(set.Port - 2), set.ReadZero);
             mmio.SetTakenBits((ushort)(set.Port - 1), set.ReadZero);
             mmio.SetTakenBits(set.Port, set.ReadZero);
             if (_cpu.GpioByPort.TryGetValue(set.Port, out var port)) port.TakePins(set.Disconnected, set.ClockOut);
         }
+    }
+
+    private static void Merge(Span<FusePinSet> sets, ref int count, FusePinSet set)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            if (sets[i].Port != set.Port) continue;
+            sets[i] = new(set.Port, (byte)(sets[i].ReadZero | set.ReadZero), (byte)(sets[i].Disconnected | set.Disconnected),
+                (byte)(sets[i].ClockOut | set.ClockOut));
+            return;
+        }
+        sets[count++] = set;
     }
 
     // The watchdog oscillator the delay is timed from, at the frequency the watchdog model uses
@@ -943,6 +1000,8 @@ public class SelfProgrammingPeripheral
         _bodsWindowEnd = 0;
         // Read by Cpu.Reset once the handlers have run: the fuses and the clock as they are at this reset
         UpdateResetDelay();
+        // ASSR and MCUCR read zero again
+        ApplyFusePins();
     }
 }
 
@@ -989,6 +1048,15 @@ public class SelfProgrammingConfig
     /// entry for every port the chip's fuses can touch, whatever they hold now. Null leaves the ports alone.
     /// </summary>
     public Func<int, FusePinSet[]>? FusePins { get; set; }
+    /// <summary>
+    /// The port pins that registers take, from the fuse word and a reader of the data space: Timer/Counter2's oscillator
+    /// pins with AS2 set in ASSR, and on the ATmega2560 the JTAG pins, with an entry for every port they can touch whatever
+    /// they hold now. Merged with <see cref="FusePins"/>; looked at again
+    /// whenever <see cref="Assr"/> or JTD is written and at a reset.
+    /// </summary>
+    public Func<int, Func<ushort, byte>, FusePinSet[]>? StatePins { get; set; }
+    /// <summary>Data address of ASSR, whose AS2 and EXCLK <see cref="StatePins"/> reads; 0 for none.</summary>
+    public ushort Assr { get; set; }
     /// <summary>Data address of the register with BODS and BODSE (MCUCR, or BODCR on the ATtiny13A); 0 on a part without BOD disable.</summary>
     public ushort BodControl { get; set; }
     /// <summary>The BODS bit of <see cref="BodControl"/>.</summary>
