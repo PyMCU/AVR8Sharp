@@ -144,7 +144,8 @@ public class AvrTestSimulation
     /// <summary>Assembles inline AVR assembly source and loads the result.</summary>
     public AvrTestSimulation WithAsm(string asmSource)
     {
-        var assembler = new AvrAssembler();
+        // The data segment starts at the chip's first SRAM address: 0x60 on the ATtinies
+        var assembler = new AvrAssembler { DataStart = Runner.Cpu.RamStart };
         var bytes = assembler.Assemble(asmSource);
         if (assembler.Errors.Count > 0)
             throw new InvalidOperationException(

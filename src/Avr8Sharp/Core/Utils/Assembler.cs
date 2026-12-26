@@ -610,6 +610,19 @@ public partial class AvrAssembler
 		_deviceName = deviceName;
 	}
 
+	/// <summary>
+	/// The first SRAM address, where the data segment (.dseg, .data, .bss) starts: 0x60 on the ATtinies, 0x100 on the
+	/// ATmega328P, 0x200 on the ATmega2560. Null takes it from the device named to the constructor, or 0x100 without one.
+	/// </summary>
+	public int? DataStart { get; set; }
+
+	// RAMEND less the SRAM size, from the device named to the constructor
+	private int? DeviceSramStart ()
+	{
+		var def = _deviceName != null ? DeviceDefinitions.Get (_deviceName) : null;
+		return def != null && def.SramSize > 0 && def.Symbols.TryGetValue ("RAMEND", out var ramEnd) ? ramEnd - def.SramSize + 1 : null;
+	}
+
 	public LabelTable Labels => _labels;
 	public List<string> Errors => _errors;
 	public List<LineTablePassOne> Lines => _lines;
@@ -786,12 +799,12 @@ public partial class AvrAssembler
 		int byteOffset = 0;
 
 		// Data segment (.data/.bss/.dseg) state. Symbols defined here are assigned
-		// sequential SRAM addresses by a simple allocator (no linker), starting at
-		// 0x100 — the SRAM base of the ATmega family. This lets lds/sts reference
-		// data symbols; the addresses are self-consistent but are NOT avr-gcc's
-		// linker-assigned addresses.
+		// sequential SRAM addresses by a simple allocator (no linker), starting at the
+		// target's first SRAM address (DataStart, else the device's, else 0x100, the SRAM
+		// base of the ATmega family). This lets lds/sts reference data symbols; the
+		// addresses are self-consistent but are NOT avr-gcc's linker-assigned addresses.
 		bool inDataSegment = false;
-		int dataOffset = 0x100;
+		int dataOffset = DataStart ?? DeviceSramStart () ?? 0x100;
 
 		_labels.Clear();
 		_errors.Clear();
