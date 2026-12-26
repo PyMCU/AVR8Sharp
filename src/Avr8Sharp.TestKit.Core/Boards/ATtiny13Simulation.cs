@@ -92,6 +92,8 @@ public sealed class ATtiny13Simulation : AvrTestSimulation
         WithFrequency(Frequency);
         Cpu.StackLowLimit = 0x60;
         Cpu.RamStart = 0x60;
+        Cpu.StackPointerBits = 8;   // No SPH
+        Cpu.HasMultiplier = false;    // AVRe core: MUL and its siblings do nothing
         Cpu.SleepConfig = SleepConfig.McucrTiny;
         Cpu.OscillatorStartUpCycles = 6;    // internal RC oscillator, default start-up fuses
 

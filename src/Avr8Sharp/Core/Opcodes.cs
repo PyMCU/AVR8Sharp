@@ -288,6 +288,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void FMUL(Cpu cpu, ushort opcode)
     {
+        if (!cpu.HasMultiplier) return;
         var v1 = cpu._data[((opcode & 0x70) >> 4) + 16];
         var v2 = cpu._data[(opcode & 7) + 16];
         var R = (v1 * v2) << 1;
@@ -299,6 +300,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void FMULS(Cpu cpu, ushort opcode)
     {
+        if (!cpu.HasMultiplier) return;
         var v1 = (sbyte)cpu._data[((opcode & 0x70) >> 4) + 16];
         var v2 = (sbyte)cpu._data[(opcode & 7) + 16];
         var R = (v1 * v2) << 1;
@@ -310,6 +312,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void FMULSU(Cpu cpu, ushort opcode)
     {
+        if (!cpu.HasMultiplier) return;
         var v1 = (sbyte)cpu._data[((opcode & 0x70) >> 4) + 16];
         var v2 = cpu._data[(opcode & 7) + 16];
         var R = (v1 * v2) << 1;
@@ -566,6 +569,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void MUL(Cpu cpu, ushort opcode)
     {
+        if (!cpu.HasMultiplier) return;
         var R = cpu._data[(opcode & 0x1f0) >> 4] * cpu._data[(opcode & 0xf) | ((opcode & 0x200) >> 5)];
         cpu.SetReg16(0, (ushort)R);
         cpu._sregArith = (byte)((cpu._sregArith & 0x3c) | ((0xffff & R) != 0 ? 0 : 2) | ((0x8000 & R) != 0 ? 1 : 0));
@@ -575,6 +579,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void MULS(Cpu cpu, ushort opcode)
     {
+        if (!cpu.HasMultiplier) return;
         var R = (sbyte)cpu._data[((opcode & 0xf0) >> 4) + 16] * (sbyte)cpu._data[(opcode & 0xf) + 16];
         cpu.SetReg16(0, (ushort)R);
         cpu._sregArith = (byte)((cpu._sregArith & 0x3c) | ((0xffff & R) != 0 ? 0 : 2) | ((0x8000 & R) != 0 ? 1 : 0));
@@ -584,6 +589,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void MULSU(Cpu cpu, ushort opcode)
     {
+        if (!cpu.HasMultiplier) return;
         var R = (sbyte)cpu._data[((opcode & 0x70) >> 4) + 16] * cpu._data[(opcode & 7) + 16];
         cpu.SetReg16(0, (ushort)R);
         cpu._sregArith = (byte)((cpu._sregArith & 0x3c) | ((0xffff & R) != 0 ? 0 : 2) | ((0x8000 & R) != 0 ? 1 : 0));

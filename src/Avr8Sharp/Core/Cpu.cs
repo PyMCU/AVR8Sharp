@@ -205,6 +205,40 @@ public unsafe partial class Cpu
 	/// Defaults to <see cref="AvrCore.Classic"/>, the ATmega328P / ATmega2560 / ATtiny core.
 	/// </summary>
 	public AvrCore Core { get; set; } = AvrCore.Classic;
+
+	/// <summary>
+	/// Whether the core has the hardware multiplier (AVRe+ in the instruction set manual): true for the ATmegas,
+	/// which is the default. On a core without it (AVRe: the ATtiny13, ATtiny25/45/85 and ATtiny24/44/84) the manual
+	/// lists MUL, MULS, MULSU, FMUL, FMULS and FMULSU as not available and says no more; measured on the chips,
+	/// "on ATtinys, these opcodes are simply no-ops" (B. Nebel, experiments with a debugWIRE debugger, 2021), so the
+	/// emulator executes them as NOP there. The same experiments found that the two-word JMP and CALL, which the
+	/// manual also denies those chips, do work on them, as they do here.
+	/// </summary>
+	public bool HasMultiplier { get; set; } = true;
+
+	private int _stackPointerBits = 16;
+	/// <summary>
+	/// The width of the chip's stack pointer. "The AVR Stack Pointer is implemented as two 8-bit registers in the I/O
+	/// space. The number of bits actually used is implementation dependent" (datasheet, Stack Pointer): the register
+	/// summaries of the ATtiny25/45/85 and ATtiny24/44/84 show SP9 and SP8 in SPH and nothing above, and the ATtiny13
+	/// has no SPH. A bit the chip does not have reads as zero whatever is written to it. Default 16: the ATmega2560
+	/// has them all, and the summary of the ATmega328P (SP10 the highest) contradicts its own RAMEND of 0x08FF.
+	/// </summary>
+	public int StackPointerBits {
+		get => _stackPointerBits;
+		set {
+			if (value is < 8 or > 16) throw new ArgumentOutOfRangeException (nameof (value));
+			// Only a write to SPH needs looking at, and only once a chip has fewer bits than the register
+			if (_stackPointerBits == 16 && value < 16) {
+				Mmio.RegisterWrite (94, (written, oldValue, address, mask) => {
+					Mmio.Data[address] = (byte)(((oldValue & ~mask) | (written & mask)) & (0xff >> (16 - _stackPointerBits)));
+					return true;
+				});
+			}
+			_stackPointerBits = value;
+			Mmio.Data[94] &= (byte)(0xff >> (16 - value));
+		}
+	}
 	public byte Sreg
 	{
 		get
