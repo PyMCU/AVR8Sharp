@@ -336,6 +336,13 @@ public class AttinyTimer1Peripheral
             _cpu.UpdateInterruptEnable(_ovf, value);
             _cpu.UpdateInterruptEnable(_ocfa, value);
             _cpu.UpdateInterruptEnable(_ocfb, value);
+            // RaiseFlag arranged no request for a flag whose interrupt was off: one enabled now while the flag is still
+            // in the output synchronisation requests on the cycle it would have, a cycle after the flag reaches TIFR
+            for (var flag = 0; flag < 3; flag++)
+            {
+                var enable = Flag(flag).EnableMask;
+                if ((value & ~oldValue & enable) != 0 && _tifrFirst[flag] != ulong.MaxValue) Arrange(3 + flag, _tifrFirst[flag] + 1);
+            }
             return false;
         });
     }
