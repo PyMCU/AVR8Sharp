@@ -156,3 +156,54 @@ public class ClockGateTests
 		return cpu;
 	}
 }
+
+[TestFixture]
+public class PowerReductionTests
+{
+	const int PRR = 0x40;      // ATtiny85
+	const int TCCR1 = 0x50;
+	const int PRTIM1 = 1 << 3;
+
+	[Test (Description = "\"The current state of the peripheral is frozen\": a timer stops with its PRR bit and carries on when it is cleared")]
+	public void PrrBitFreezesItsPeripheral ()
+	{
+		var cpu = new AvrCpu (new ushort[0x100], 512);
+		var timer = new AVR8Sharp.Core.Peripherals.AttinyTimer1Peripheral (cpu);
+		var adc = cpu.CreateClockGate (ClockKind.Adc);
+		_ = new AVR8Sharp.Core.Peripherals.PowerReductionPeripheral (cpu, PRR, adc, null, null, timer.ClockGate);
+		cpu.WriteData (TCCR1, 0x01);   // CK/1
+		cpu.Cycles += 10;
+		cpu.Tick ();
+		var before = timer.DebugTCNT;
+
+		cpu.WriteData (PRR, PRTIM1);
+		cpu.Cycles += 100;
+		cpu.Tick ();
+		Assert.Multiple (() => {
+			Assert.That (timer.DebugTCNT, Is.EqualTo (before));
+			Assert.That (adc.Running, Is.True, "only the bit that was written");
+		});
+
+		cpu.WriteData (PRR, 0);
+		cpu.Cycles += 20;
+		cpu.Tick ();
+		Assert.That (timer.DebugTCNT, Is.EqualTo (before + 20));
+	}
+
+	[Test (Description = "A reset clears PRR and restarts the clocks")]
+	public void ResetClearsPrr ()
+	{
+		var cpu = new AvrCpu (new ushort[0x100], 512) { RamStart = 0x60 };
+		var clock = cpu.CreateClockGate (ClockKind.Io);
+		_ = new AVR8Sharp.Core.Peripherals.PowerReductionPeripheral (cpu, PRR, null, null, null, clock);
+		cpu.WriteData (PRR, PRTIM1);
+		Assert.That (clock.Running, Is.False);
+
+		cpu.Reset ();
+
+		Assert.Multiple (() => {
+			Assert.That (cpu.Mmio.Data[PRR], Is.Zero);
+			Assert.That (clock.Running, Is.True);
+		});
+	}
+}
