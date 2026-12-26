@@ -601,20 +601,15 @@ public abstract class ATtinyTimer0OnThePresets
         Assert.That(R(s, TCNT0), Is.InRange(9, 10), "counting from the release, the prescaler reset with it");
     }
 
-    [Test(Description = "Choice: 12.4.1 / 11.9.1 TSM \"ensures that the Timer/Counter is halted\" by keeping the prescaler reset asserted; Figure 12-2 / 11-3 routes T0 around the prescaler. The emulator keeps counting T0 edges while TSM holds the prescaler reset")]
-    public void TsmLeavesTheExternalClock()
+    [Test(Description = "12.4.1 / 11.9.1 TSM \"ensures that the Timer/Counter is halted\" by keeping the prescaler reset asserted. Figure 12-2 / 11-3 routes T0 around the prescaler, but the register's own description wins: T0 edges do not count while TSM holds the reset")]
+    public void TsmHaltsTheExternalClock()
     {
         var s = New();
         W(s, DDRB, 4);
         W(s, GTCCR, 0x81);
         W(s, TCCR0B, 7);
         for (var i = 0; i < 3; i++) { W(s, PORTB, 4); s.RunCycles(5); W(s, PORTB, 0); s.RunCycles(5); }
-        var held = R(s, TCNT0);
-        s = New();
-        W(s, DDRB, 4);
-        W(s, TCCR0B, 7);
-        for (var i = 0; i < 3; i++) { W(s, PORTB, 4); s.RunCycles(5); W(s, PORTB, 0); s.RunCycles(5); }
-        Assert.That(held, Is.EqualTo(R(s, TCNT0)).And.GreaterThan(0), "the same count as without TSM");
+        Assert.That(R(s, TCNT0), Is.Zero, "halted");
     }
 
     [TestCase(4)]

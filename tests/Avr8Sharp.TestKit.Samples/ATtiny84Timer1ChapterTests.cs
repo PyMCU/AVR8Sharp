@@ -201,17 +201,17 @@ public class ATtiny84Timer1ChapterTests
         Assert.That(R16(t, TCNT1), Is.GreaterThan(c));
     }
 
-    [Test(Description = "13.3.1: with TSM and PSR10 set \"the Timer/Counter is halted\", but Figure 13-2 takes the T0 " +
-                        "synchronisation around the prescaler and its Clear. The emulator follows the figure: an external " +
-                        "clock still counts (a choice)")]
-    public void TsmLeavesTheExternalClock()
+    [Test(Description = "13.3.1: with TSM and PSR10 set \"the Timer/Counter is halted\". Figure 13-2 takes the T0 " +
+                        "synchronisation around the prescaler and its Clear, but the register's own description wins: an " +
+                        "external clock is halted too")]
+    public void TsmHaltsTheExternalClock()
     {
         var t = New();
         W(t, TCCR0B, 7);
         W(t, GTCCR, 0x81);
         t.RunCycles(5);
         for (var i = 0; i < 3; i++) { t.PortA.SetPinValue(3, true); t.RunCycles(4); t.PortA.SetPinValue(3, false); t.RunCycles(4); }
-        Assert.That(R(t, TCNT0), Is.EqualTo(3));
+        Assert.That(R(t, TCNT0), Is.Zero);
     }
 
     // ── Counter ──────────────────────────────────────────────────────────────────────────────────────────────────

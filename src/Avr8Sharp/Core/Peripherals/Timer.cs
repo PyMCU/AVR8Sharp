@@ -1872,8 +1872,9 @@ public class TimerPeripheral
 
     private void TnEdgeArrived(bool value, ulong late)
     {
-        // Clocked by this edge of Tn if CSn2:0 selects its polarity as it reaches the counter
-        if (value ? CS == (int)ExternalClockMode.RisingEdge : CS == (int)ExternalClockMode.FallingEdge)
+        // Clocked by this edge of Tn if CSn2:0 selects its polarity as it reaches the counter, and TSM does not hold the
+        // prescaler reset: "This ensures that the corresponding Timer/Counters are halted", whatever their clock source
+        if (!_prescalerHeld && (value ? CS == (int)ExternalClockMode.RisingEdge : CS == (int)ExternalClockMode.FallingEdge))
         {
             Count(false, true);
         }
