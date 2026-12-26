@@ -240,19 +240,19 @@ public class Allocations : AvrTestBase
 		Assert.That (written, Is.EqualTo (Warmup + Repetitions));
 	}
 
-	[Test (Description = "ADC: a conversion started while the ADC is disabled does not allocate")]
+	[Test (Description = "ADC: ADSC written while the ADC is disabled does not allocate and starts nothing")]
 	public void AdcConversionWhileDisabled ()
 	{
 		var completed = 0;
 		AssertNoAllocations (() => {
-			Cpu.WriteData (ADCSRA, ADSC); // ADEN clear: completes with 0
+			Cpu.WriteData (ADCSRA, ADSC); // ADEN clear: no conversion
 			Cpu.Cycles += 1000;
 			Cpu.Tick ();
 			if ((Cpu.Mmio.Data[ADCSRA] & ADIF) != 0) completed++;
 			Cpu.WriteData (ADCSRA, ADIF);
 		});
 
-		Assert.That (completed, Is.EqualTo (Warmup + Repetitions));
+		Assert.That (completed, Is.Zero);
 	}
 
 	[Test (Description = "EEPROM: writes after a CPU reset that dropped a write in progress do not allocate")]

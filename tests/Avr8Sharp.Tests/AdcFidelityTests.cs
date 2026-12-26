@@ -114,6 +114,33 @@ public class AdcFidelity : AvrTestBase
 		});
 	}
 
+	[TestCase ("Attiny85", 0x8f, Description = "ATtiny85: the temperature sensor with the 1.1 V reference reads 300 LSB, +25 °C, unless the host sets it (datasheet table 17-2)")]
+	[TestCase ("AttinyX4", 0xa2, Description = "ATtiny84: the temperature sensor with the 1.1 V reference reads 300 LSB, +25 °C, unless the host sets it (datasheet table 16-2)")]
+	public void Attiny_Temperature_Default_Is_25C (string chip, int admux)
+	{
+		Use (chip == "Attiny85" ? AdcPeripheral.Attiny85AdcConfig : AdcPeripheral.AttinyX4AdcConfig);
+		Cpu.WriteData (0x27, (byte)admux);
+		Assert.That (Convert (), Is.EqualTo (300));
+	}
+
+	[Test (Description = "ADSC written while ADEN is clear starts nothing: it reads zero, and a conversion started after ADEN runs its full 25 ADC clocks")]
+	public void Adsc_Without_Aden_Starts_Nothing ()
+	{
+		Use (AdcPeripheral.AdcConfig);
+		Cpu.WriteData (_config.ADMUX, REFS0);
+		_adc.ChannelValues[0] = 2.5;
+		Cpu.WriteData (_config.ADCSRA, (byte)(ADSC | ADPS_128));
+		Assert.That (Cpu.Mmio.Data[_config.ADCSRA] & ADSC, Is.Zero, "no conversion in progress");
+
+		RunTo (100);
+		Start ();
+		RunTo (25 * Adck);
+		Assert.That (Done, Is.False, "the conversion is not cut short");
+		RunTo (100 + 25 * Adck);
+		Assert.That (Done, Is.True);
+		Assert.That (Result, Is.EqualTo (512));
+	}
+
 	[Test (Description = "ATtiny84: MUX5 reverses a differential pair (datasheet table 16-5)")]
 	public void AttinyX4_Mux5_Reverses_The_Pair ()
 	{

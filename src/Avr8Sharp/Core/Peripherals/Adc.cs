@@ -143,6 +143,9 @@ public class AdcPeripheral
         { 15, new AdcMuxInput(type: AdcMuxInputType.Temperature) },
     };
 
+    // "+25°C: 300 LSB" with the 1.1 V reference (ATtiny25/45/85 table 17-2, ATtiny24/44/84 table 16-2); 300.2 LSB, so it floors to 300
+    private const double AttinyTemperatureVoltage = 0.3225;
+
     /// <summary>ATtiny25/45/85 ADC: ADMUX holds REFS1:0, ADLAR, REFS2 and MUX3:0; BIN and IPR in ADCSRB; ADC vector 8.</summary>
     public static readonly AdcConfig Attiny85AdcConfig = new AdcConfig(
         admux: 0x27,
@@ -174,6 +177,7 @@ public class AdcPeripheral
         IprMask = 0x20,
         TriggerSources = AttinyTriggerSources,
         TriggerFlags = Attiny85TriggerFlags,
+        TemperatureVoltage = AttinyTemperatureVoltage,
     };
 
     /// <summary>
@@ -237,6 +241,7 @@ public class AdcPeripheral
         AdlarMask = 0x10,
         BinMask = 0x80,
         TriggerFlags = AttinyX4TriggerFlags,
+        TemperatureVoltage = AttinyTemperatureVoltage,
     };
 
     public static ADCMuxConfiguration Attiny13Channels { get; } = new ADCMuxConfiguration
@@ -425,16 +430,17 @@ public class AdcPeripheral
 
     /// <summary>
     /// Voltage returned by the internal temperature sensor channel (mux input 8 on ATmega328P).
-    /// Defaults to ~0.378 V which corresponds to approximately 25 °C.
+    /// Starts at the configuration's <see cref="AdcConfig.TemperatureVoltage"/>, meant to read about 25 °C.
     /// Set this to simulate a different ambient temperature.
     /// </summary>
-    public double TemperatureVoltage { get; set; } = 0.378125;
+    public double TemperatureVoltage { get; set; }
 
     public AdcPeripheral(Cpu cpu, AdcConfig config)
     {
         _cpu = cpu;
         _clock = cpu.CreateClockGate(ClockKind.Adc);
         _config = config;
+        TemperatureVoltage = config.TemperatureVoltage;
         _adc = new InterruptConfig(
             address: _config.AdcInterrupt,
             flagRegister: _config.ADCSRA,
@@ -479,6 +485,9 @@ public class AdcPeripheral
             var written = value;
             value = (byte)((value & ~ADIF) | (oldValue & ADIF));
             if (_converting) value |= ADSC;
+            // The ADC clock "is continuously reset when ADEN is low", so no conversion starts, and "ADSC will
+            // read as one as long as a conversion is in progress" (ADC Prescaling, ADCSRA)
+            if ((value & ADEN) == 0) value &= ~ADSC & 0xff;
             cpu.Mmio.Data[config.ADCSRA] = value;
             UpdateCaches();
             cpu.UpdateInterruptEnable(_adc, value);
@@ -486,13 +495,6 @@ public class AdcPeripheral
 
             if (!_converting && (value & ADSC) != 0)
             {
-                if ((value & ADEN) == 0)
-                {
-                    // Special case: reading while the ADC is not enabled should return 0
-                    cpu.ScheduleClockEvent(() => CompleteAdcRead(0), SampleCycles, _clock);
-                    return true;
-                }
-
                 StartConversion(3, 26);
                 return true;
             }
@@ -803,6 +805,9 @@ public class AdcConfig(
     /// edge of the selected flag by itself; null leaves that to calls of <see cref="AdcPeripheral.Trigger"/>.
     /// </summary>
     public AdcTriggerFlag[]? TriggerFlags { get; init; }
+
+    /// <summary>The temperature sensor's voltage an <see cref="AdcPeripheral"/> starts with, meant to read about 25 °C.</summary>
+    public double TemperatureVoltage { get; init; } = 0.378125;
 }
 
 /// <summary>Where the interrupt flag of an auto trigger source is; a zero mask means the source has none.</summary>
