@@ -12,8 +12,9 @@ namespace Avr8Sharp.Tests;
 /// TWCR TWEA), the test says so and checks that too. On the byte-level path here, on SDA and SCL in
 /// <see cref="TwiStatusTableXCellsPins"/>.
 /// </summary>
-[TestFixture]
-public class TwiStatusTableXCellsBytePath : AvrTestBase
+[TestFixture(false)]
+[TestFixture(true)]
+public class TwiStatusTableXCellsBytePath(bool mega2560) : AvrTestBase
 {
     const int TWSR = 0xb9;
     const int TWAR = 0xba;
@@ -64,7 +65,7 @@ public class TwiStatusTableXCellsBytePath : AvrTestBase
 
     protected override void SetupPeripherals()
     {
-        _twi = new TwiPeripheral(Cpu, TwiPeripheral.TwiConfig, DefaultFreq);
+        _twi = new TwiPeripheral(Cpu, mega2560 ? TwiPeripheral.Mega2560TwiConfig : TwiPeripheral.TwiConfig, DefaultFreq);
         _handler = new Handler(() => _twi);
         _twi.EventHandler = _handler;
     }
@@ -394,11 +395,13 @@ public class TwiStatusTableXCellsBytePath : AvrTestBase
 /// The X cells of <see cref="TwiStatusTableXCellsBytePath"/> on SDA and SCL: two or three emulated chips on one bus
 /// (<see cref="TwiPins.Bus"/>) in lockstep, the test playing every chip's firmware.
 /// </summary>
-[TestFixture]
-public class TwiStatusTableXCellsPins
+[TestFixture(false)]
+[TestFixture(true)]
+public class TwiStatusTableXCellsPins(bool mega2560)
 {
-    const byte SDA = 4;
-    const byte SCL = 5;
+    // ATmega328P: SDA PC4, SCL PC5; ATmega2560: SDA PD1, SCL PD0
+    private readonly byte SDA = mega2560 ? (byte)1 : (byte)4;
+    private readonly byte SCL = mega2560 ? (byte)0 : (byte)5;
     const int TWEN = 0x04;
     const int TWSTO = 0x10;
     const int TWSTA = 0x20;
@@ -468,7 +471,7 @@ public class TwiStatusTableXCellsPins
     // A slave 0x42 that acknowledges data while ackData says so, answers reads with 0x5A, and records its statuses
     private Chip AnsweringSlave(Func<bool> ackData, List<int>? statuses = null)
     {
-        var s = Add(new Chip(0x84, TWEN | TWEA));
+        var s = Add(new Chip(0x84, TWEN | TWEA, mega2560));
         s.Firmware = c =>
         {
             statuses?.Add(c.Status);
@@ -518,7 +521,7 @@ public class TwiStatusTableXCellsPins
             "0x18 data", "0x20 data", "0x28 data", "0x30 data")] string row,
         [Values] bool twea)
     {
-        var m = Add(new Chip());
+        var m = Add(new Chip(mega2560: mega2560));
         var ack = true;
         var slaveStatuses = new List<int>();
         var s = AnsweringSlave(() => ack, slaveStatuses);
@@ -569,7 +572,7 @@ public class TwiStatusTableXCellsPins
         [Values("Sr", "P", "PS")] string response,
         [Values] bool twea)
     {
-        var m = Add(new Chip());
+        var m = Add(new Chip(mega2560: mega2560));
         var ack = true;
         AnsweringSlave(() => ack);
         ReachMaster(m, status, a => ack = a);
@@ -595,8 +598,8 @@ public class TwiStatusTableXCellsPins
         [Values] bool start,
         [Values] bool twea)
     {
-        var m1 = Add(new Chip());
-        var m2 = Add(new Chip()); // own address 0x7F
+        var m1 = Add(new Chip(mega2560: mega2560));
+        var m2 = Add(new Chip(mega2560: mega2560)); // own address 0x7F
         AnsweringSlave(() => true);
         m1.W(TWINT | TWSTA | TWEN);
         m2.W(TWINT | TWSTA | TWEN);
@@ -670,8 +673,8 @@ public class TwiStatusTableXCellsPins
                         "written zero or one")]
     public void GeneralCallAfterArbitrationLoss([Values] bool twea, [Values] bool sta)
     {
-        var m1 = Add(new Chip());
-        var m2 = Add(new Chip(0x85, TWEN | TWEA)); // own address 0x42, general call recognised
+        var m1 = Add(new Chip(mega2560: mega2560));
+        var m2 = Add(new Chip(0x85, TWEN | TWEA, mega2560)); // own address 0x42, general call recognised
         m1.W(TWINT | TWSTA | TWEN);
         m2.W(TWINT | TWSTA | TWEA | TWEN);
         Until(() => m1.Twint && m2.Twint);
@@ -699,8 +702,8 @@ public class TwiStatusTableXCellsPins
                         "TWSTA written zero or one")]
     public void GeneralCallDataRow([Values] bool twea, [Values] bool sta)
     {
-        var m = Add(new Chip());
-        var s = Add(new Chip(0x85, TWEN | TWEA));
+        var m = Add(new Chip(mega2560: mega2560));
+        var s = Add(new Chip(0x85, TWEN | TWEA, mega2560));
         Do(m, TWINT | TWSTA | TWEN);
         Assert.That(Send(m, 0x00), Is.EqualTo(0x18));
         s.W(TWINT | TWEA | TWEN);
@@ -724,8 +727,8 @@ public class TwiStatusTableXCellsPins
                         "be received\", with TWSTA written zero or one")]
     public void SlaveTransmitterAfterArbitrationLoss([Values] bool twea, [Values] bool sta)
     {
-        var m1 = Add(new Chip());
-        var m2 = Add(new Chip(0x84, TWEN | TWEA));
+        var m1 = Add(new Chip(mega2560: mega2560));
+        var m2 = Add(new Chip(0x84, TWEN | TWEA, mega2560));
         m1.W(TWINT | TWSTA | TWEN);
         m2.W(TWINT | TWSTA | TWEA | TWEN);
         Until(() => m1.Twint && m2.Twint);
@@ -754,7 +757,7 @@ public class TwiStatusTableXCellsPins
                         "low after the recovery write. Then the own SLA is acknowledged with TWEA only (TWCR, TWEA)")]
     public void BusErrorRecovery([Values] bool twea)
     {
-        var chip = new Chip();
+        var chip = new Chip(mega2560: mega2560);
         var cpu = chip.Cpu;
         void Run1(int n) { for (var i = 0; i < n; i++) { cpu.Cycles++; cpu.Tick(); } }
         void Set(byte pin, bool level) { chip.PortC.SetPinValue(pin, level); Run1(4); }
@@ -815,8 +818,8 @@ public class TwiStatusTableXCellsPins
                         "recognized if TWGCE = 1\": with TWGCE written zero the general call is not acknowledged")]
     public void NotAddressedRowsWithoutTwgce([Values(0x88, 0x98, 0xA0, 0xC0, 0xC8)] int status)
     {
-        var m = Add(new Chip());
-        var s = Add(new Chip(0x85, TWEN | TWEA));
+        var m = Add(new Chip(mega2560: mega2560));
+        var s = Add(new Chip(0x85, TWEN | TWEA, mega2560));
         Do(m, TWINT | TWSTA | TWEN);
         switch (status)
         {
@@ -859,8 +862,8 @@ public class TwiStatusTableXCellsPins
                         "reads 0xF8 with TWINT clear, and the transfer goes on to its next status")]
     public void NoRelevantStateBetweenStates()
     {
-        var m = Add(new Chip());
-        var s = Add(new Chip(0x84, TWEN | TWEA));
+        var m = Add(new Chip(mega2560: mega2560));
+        var s = Add(new Chip(0x84, TWEN | TWEA, mega2560));
         Do(m, TWINT | TWSTA | TWEN);
         m.Twdr = 0x84;
         m.W(TWINT | TWEN);

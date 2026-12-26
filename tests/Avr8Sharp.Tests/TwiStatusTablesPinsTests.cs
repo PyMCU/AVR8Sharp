@@ -34,10 +34,14 @@ public class TwiStatusTablesPins
         // The firmware's answer when TWINT is set; null for a chip the test drives step by step
         public Action<Chip>? Firmware;
 
-        public Chip(int twar = 0xfe, int twcr = TWEN)
+        // On the ATmega2560 PortC is port D, with SDA on PD1 and SCL on PD0
+        private readonly bool _mega2560;
+
+        public Chip(int twar = 0xfe, int twcr = TWEN, bool mega2560 = false)
         {
-            PortC = new GpioPort(Cpu, GpioPort.PortCConfig);
-            Twi = new TwiPeripheral(Cpu, TwiPeripheral.TwiConfig, 16_000_000);
+            _mega2560 = mega2560;
+            PortC = new GpioPort(Cpu, mega2560 ? GpioPort.Mega2560PortDConfig : GpioPort.PortCConfig);
+            Twi = new TwiPeripheral(Cpu, mega2560 ? TwiPeripheral.Mega2560TwiConfig : TwiPeripheral.TwiConfig, 16_000_000);
             Cpu.WriteData(TWAR, (byte)twar);
             Cpu.WriteData(TWCR, (byte)twcr);
         }
@@ -47,8 +51,8 @@ public class TwiStatusTablesPins
         public bool Twsto => (Cpu.Mmio.Data[TWCR] & TWSTO) != 0;
         public byte Twdr { get => Cpu.Mmio.Data[TWDR]; set => Cpu.WriteData(TWDR, value); }
         public void W(int twcr) => Cpu.WriteData(TWCR, (byte)twcr);
-        public bool Sda => (Cpu.Mmio.Data[PINC] & (1 << SDA)) != 0;
-        public bool Scl => (Cpu.Mmio.Data[PINC] & (1 << SCL)) != 0;
+        public bool Sda => _mega2560 ? (Cpu.Mmio.Data[0x29] & 0x02) != 0 : (Cpu.Mmio.Data[PINC] & (1 << SDA)) != 0;
+        public bool Scl => _mega2560 ? (Cpu.Mmio.Data[0x29] & 0x01) != 0 : (Cpu.Mmio.Data[PINC] & (1 << SCL)) != 0;
     }
 
     private readonly List<Chip> _chips = new();
