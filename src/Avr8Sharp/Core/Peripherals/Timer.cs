@@ -1469,7 +1469,12 @@ public class TimerPeripheral
     public void Count(bool reschedule, bool external = false)
     {
         if (reschedule) CountEvents++;
-        var delta = Now - _lastCycle;
+        // The count event counts up to its own cycle and no further: served late, at the boundary after an instruction
+        // that spans the cycle it was due on, the clocks after its cycle are left to the next occurrence, which then
+        // falls on a cycle that has passed and is served in the same pass, on that cycle. So what a clock moves is dated
+        // by the clock and not by the instruction that ran before it
+        var countTo = reschedule ? TimeOfCycle(_cpu.EventCycle) : Now;
+        var delta = countTo > _lastCycle ? countTo - _lastCycle : 0;
 
         if (_divider != 0 && delta >= _divider || external)
         {
@@ -1548,7 +1553,7 @@ public class TimerPeripheral
         {
             var newDivider = _prescalerHeld ? 0 : (ulong)(_config.Dividers?[CS] ?? 0) * _prescalerTick;
             // The first count comes on the next tick of the free-running prescaler
-            var now = Now;
+            var now = countTo;
             // A prescaler reset that lands after now (an instruction's write) starts its phase there
             _lastCycle = newDivider == 0 ? 0 : now >= _prescalerEpoch ? now - (now - _prescalerEpoch) % newDivider : _prescalerEpoch;
             _updateDivider = false;
@@ -1654,7 +1659,18 @@ public class TimerPeripheral
         _boring = EagerScheduling ? 0 : BoringClocks();
         var cycles = CyclesUntil(_lastCycle + (ulong)(_boring + 1) * _divider);
         if (replace) _cpu.CancelClockEvent(_countEvent);
-        _countEvent = _cpu.ScheduleClockEvent(_countAction, cycles, _clock);
+        // A clock due on a cycle that has passed (the event before it was served late) keeps its own cycle
+        _countEvent = cycles <= 0 && _clock.Running
+            ? _cpu.ScheduleClockEventAt(_countAction, (ulong)((long)_cpu.Cycles + cycles))
+            : _cpu.ScheduleClockEvent(_countAction, cycles, _clock);
+    }
+
+    // Timer time at the CPU cycle given, which is now or before it
+    private ulong TimeOfCycle(ulong cycle)
+    {
+        var back = _cpu.Cycles - Math.Min(cycle, _cpu.Cycles);
+        var clock = _clock.Cycles - Math.Min(back, _clock.Cycles);
+        return clock > _timeBase ? (clock - _timeBase) * _timeScale : 0;
     }
 
     /// <summary>
