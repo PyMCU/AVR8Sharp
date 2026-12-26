@@ -57,6 +57,12 @@ public class Audit3M2560B2_JtagTests
         Assert.That(Run(mega, ""), Is.EqualTo((0x00, 0x0F)));
     }
 
+    [Test(Description = "28.6.1 MCUCR: bits 6, 5, 3 and 2 \"R\", \"Initial Value 0\": written ones read zero")]
+    public void ReservedMcucrBitsReadZero()
+    {
+        Assert.That(Run(new ArduinoMegaSimulation(), "LDI r16, 0x6C\nOUT 0x35, r16").Mcucr, Is.Zero);
+    }
+
     [Test(Description = "27.9.1 OCDR at I/O 0x31: the firmware writes it with OUT and reads the 7 LSB with IDRD in bit 7")]
     public void OcdrFromFirmware()
     {
