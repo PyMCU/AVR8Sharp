@@ -339,6 +339,12 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - `UsartPeripheral.WriteByte` returns true for a frame lost to an overrun (the frame was taken).
 - A timer enabled with a prescaler counts on the next tick of the shared prescaler, not N cycles
   after the write, so cycle stamps of timer events move by less than one prescaler period.
+- With its transmitter enabled a USART takes TXD from the port, and an enabled SPI takes its pins,
+  as the alternate function tables of the datasheet say: `GetPinState` and listeners on those pins
+  see the peripheral, not PORT and DDR.
+- In the sleep modes below idle the timers, the USART, the SPI and the ADC stand still.
+- SPM Z+ (0x95F8) throws on the classic core, as the other AVRxm-only instructions do; it ran as a
+  NOP.
 
 **Core**
 
@@ -351,7 +357,15 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   `sleep_mode()` returned at once and firmware that sleeps between events ran flat out. On the
   ATtinies the mode was read from 0x53, which is TCCR0B there. With SE set the CPU now stops
   until an enabled interrupt wakes it: four cycles, the start-up time of the mode, the ISR, and
-  then the instruction after SLEEP. With I clear nothing wakes it; a reset does.
+  then the instruction after SLEEP. With I clear nothing wakes it; a reset does. The modes below
+  idle stop the clocks the datasheet stops: in power-down the Timer0 tick behind `millis()` no
+  longer wakes the chip, and Timer/Counter2 on its crystal keeps running in power-save.
+- **PRR did nothing**, so `power_timer0_disable()` and its siblings had no effect, and
+  `LowPower.idle()` with the timers off was woken by Timer0 every millisecond.
+- **SPM ran as a NOP and LPM always read flash.** Flash self-programming works, and code that
+  reads the signature, the calibration byte, the fuses or the lock bits gets the values of the
+  chip instead of flash bytes. Interrupts always went to the application vectors; IVSEL moves
+  them to the boot section. Optiboot programs and starts a sketch over the USART.
 
 **Ports and external interrupts**
 
@@ -366,6 +380,8 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **DIDR0, DIDR1 and DIDR2 were ignored.** A disabled digital input now reads 0 and its edges
   reach nothing, unless the pin change interrupt of that pin is enabled, which keeps the input
   on as the alternate function tables say.
+- **An open-drain output read its own latch.** A line that a two-wire peripheral has released
+  reads what the bus holds, so a USI I2C slave sees the clock its master pulls low.
 
 **Timers**
 
@@ -392,6 +408,13 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **PLLCSR did nothing on the ATtiny85**, so firmware that waits for PLOCK hung (ATTinyCore with
   Timer1 on the PLL). PLOCK reads 1 from 100 us after PLLE is set, and PCKE clocks Timer1 from
   the 64 MHz PCK, or 32 MHz with LSM.
+- **ATtiny85 Timer1: every write to TCCR1 restarted the prescaler.** `analogWrite` writes it
+  again with the same clock select, and the PWM period in which it did came out longer. The
+  prescaler runs free and only PSR1 resets it.
+- **Timer2 ignored ASSR.** With AS2 set it counts on the crystal at TOSC1 (32,768 Hz by default)
+  with no drift over long runs. Writes to TCNT2, OCR2x and TCCR2x take effect on the second
+  TOSC1 edge, with the update busy flags set until then, and the interrupt flags arrive one
+  timer clock and three CPU cycles late.
 
 **USART**
 
@@ -403,12 +426,34 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   goes out when TXEN is set. Turning TXEN off and on with the buffer full no longer sets UDRE.
 - **MPCM had no effect.** Frames without the address mark are ignored while it is set.
 - **Master SPI mode (UMSEL = 11) was timed as an asynchronous frame and received nothing.**
+- **TXD and RXD did nothing.** TXD carries each frame bit by bit while something listens to the
+  port. A falling edge on RXD starts a frame that is sampled as the chip samples it (the three
+  middle samples of 16, or of 8 with U2X, by majority; a start bit that reads high is rejected),
+  with parity and framing errors. Two emulated chips whose TXD and RXD a host forwards to each
+  other can talk.
 
 **SPI**
 
 - **A master cleared SPIF and WCOL on any SPDR write.** They need the SPSR read with the flag
   set first; SPIF is also cleared by its vector.
 - **Clearing SPE during a transfer still completed it.**
+- **SCK, MOSI, MISO and SS were plain port pins.** In master mode SCK idles at CPOL and SCK and
+  MOSI move for every bit when something listens to the port; with no byte-level handler the
+  byte is shifted in from MISO. SS as an input driven low clears MSTR and sets SPIF. In slave
+  mode a high SS drops a partial byte and releases MISO, and clock edges from outside shift a
+  byte in and out.
+
+**USI**
+
+- **The USI drove nothing.** Its output bit went into DDRB, and on DI instead of DO. Three-wire
+  mode drives DO through the output latch; two-wire mode pulls SDA low or releases it; PORTB
+  and DDRB keep their values. ATTinyCore's `SPI.transfer` and Wire on the USI exchange the
+  right bytes.
+- **The start detector watched only writes of the firmware.** It watches the pins, whoever
+  drives them, and holds SCL low after a start condition until USISIF is cleared, and after a
+  counter overflow in the mode that asks for it.
+- **The external clock and the Timer/Counter0 compare match did not clock it**, and taking a
+  USI vector cleared its flag, which only a written one does.
 
 **TWI**
 
@@ -454,6 +499,18 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - **WDE could not be set without the timed sequence.** Only clearing WDE or changing the
   prescaler needs it.
 
+**Board presets**
+
+- **The ATtiny13 and ATtiny24/44/84 presets had ports and nothing else**, so `delay()` never
+  returned on them. They have Timer/Counter0 with its PWM pins, INT0, the pin change interrupts,
+  the ADC, the EEPROM, the watchdog and CLKPR; the x4 also has the 16-bit Timer/Counter1 and the
+  USI.
+- **The ATtiny85 preset had no ADC, USI, watchdog or clock prescaler**: `analogRead` hung and
+  `wdt_enable` never reset the chip.
+- **CLKPR did not change the run time.** `RunMilliseconds` and the waits built on it used the
+  frequency set at construction, so firmware that halved its clock ran for twice the simulated
+  time. `WithFrequency` called after construction did not reach the watchdog or the EEPROM.
+
 ### New: fidelity additions
 
 - `Mega2560<Peripheral>Config` in the core: `TimerPeripheral.Mega2560Timer0Config` to
@@ -492,11 +549,29 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
 - `PowerReductionPeripheral` models PRR: each bit stops the clock gate of one peripheral.
 - `Cpu.InterruptFlagRaised` reports every interrupt flag that goes from clear to set.
 - `AvrBuilder.AddClock` adds the clock prescaler and makes `AvrRunner.Speed` follow it.
+- `AnalogComparatorPeripheral`: ACSR with the band gap, the ADC multiplexer on the negative
+  input, the output two cycles after a change, its interrupt on toggle, falling or rising edge,
+  and ACIC, which makes it the input capture source of Timer1. The host sets `Ain0Volts` and
+  `Ain1Volts`. Configurations for the ATmega328P, ATmega2560 and the three ATtiny families.
+- `SelfProgrammingPeripheral`: SPMCSR and SPM (page buffer, erase, write, RWW section, boot lock
+  bits, with the programming time of the datasheet), the fuses, lock bits, signature and
+  calibration byte behind LPM, BOOTSZ, BOOTRST and IVSEL. Fuses are those of an Arduino, with
+  BOOTRST unprogrammed until the host programs it.
+- Pin-level serial: `UsartConfig` names RXD and TXD and `SpiConfig` names SS, SCK, MOSI and
+  MISO; the built-in configurations of the ATmega328P and ATmega2560 carry them.
+  `SpiPeripheral.OnSlaveSelect` is raised. `SerialProbe.Usart` gives the USART behind a probe.
+- `UsiConfig` with configurations for the ATtiny25/45/85 and ATtiny24/44/84, and an
+  `AvrBuilder.AddUsi` overload that takes one.
+- `TimerPeripheral.ClockFrequency`, `CrystalFrequency` and `TimerConfig.Assr` for Timer/Counter2
+  on a crystal; `OnTimerEvent` reports every overflow, compare match and capture.
+- Every peripheral has a `ClockGate`. The board presets wire the power reduction register, the
+  analog comparator, self-programming and, on the ATtinies, the USI; they expose `Comparator`,
+  `SelfProgramming`, `Usi`, `Adc`, `Watchdog`, `Eeprom` and the timers where they were missing,
+  and `AvrTestSimulation.AddClock` and `Clock`.
 - `GpioPort.AddPinInputListener(pin, listener)` reports every change of the level a pin reads
   as an input, from any cause, to any number of listeners. `GpioPortConfig` takes the PUD bit
   and the DIDR register of the port.
-- `TimerPeripheral.FlagRaised` reports each TIFRn flag on the cycle it goes from 0 to 1.
-  `TimerConfig.Gtccr` and `AsyncPrescaler` place a timer on a shared prescaler.
+- `TimerConfig.Gtccr` and `AsyncPrescaler` place a timer on a shared prescaler.
 - `AttinyTimer1Peripheral` takes the CPU clock in Hz (`ClockFrequency`), drives the inverted
   outputs on PB0 and PB3 with their dead time, and owns PLLCSR.
 - USART: `OnFrameTransmit` carries the data bits of a frame with TXB8; `OnSpiTransfer` supplies
