@@ -126,8 +126,11 @@ public class SerialStoreCycle
 		return new AvrCpu (flash, 8192);
 	}
 
-	[TestCase (14, 16UL, Description = "STS UDR0 in cycles 15 and 16: written in 16, a tick of txclk (every 16 cycles at UBRR = 0 from the UBRR0L write at 0), so the frame starts there")]
-	[TestCase (15, 32UL, Description = "STS UDR0 in cycles 16 and 17: written in 17, after the tick at 16, so the frame starts on the next one, 32")]
+	// By the rule a write lands at the end of its cycle, where a clock event dated on the next cycle happens: txclk ticks
+	// every 16 cycles at UBRR = 0 from the UBRR0L write by the host at 0 (16, 32, ...)
+	[TestCase (13, 16UL, Description = "STS UDR0 written in cycle 15: it lands at 16, on the tick, which takes it")]
+	[TestCase (14, 32UL, Description = "STS UDR0 written in cycle 16: it lands at 17, after the tick at 16, so the frame starts on the next one, 32")]
+	[TestCase (15, 32UL, Description = "STS UDR0 written in cycle 17: the frame starts at 32")]
 	public void Usart_FrameStartsOnTheFirstTickAtOrAfterTheStsWrite (int nops, ulong start)
 	{
 		var cpu = WithSts (UDR0, 0x55, nops);
@@ -142,6 +145,67 @@ public class SerialStoreCycle
 			cpu.Tick ();
 		}
 		Assert.That (starts, Is.EqualTo (new[] { start }));
+	}
+
+	static ushort[] Lds (int d, int a) => [(ushort)(0x9000 | (d << 4)), (ushort)a];
+
+	// LDI r16, 0 and LDI r17, 0x55 before the count starts, then STS UBRR0L (r16) written in cycle 9, STS UDR0 (r17)
+	// written in cycle `udr` and LDS r18, UCSR0A reading in cycle `read`, NOPs between them
+	static AvrCpu UbrrThenUdr (int udr, int read)
+	{
+		var words = new List<ushort> { Ldi (16, 0), Ldi (17, 0x55) };
+		var cycle = 0;
+		void At (int access, ushort[] instruction)
+		{
+			for (; cycle < access - 1; cycle++) words.Add (0x0000);
+			words.AddRange (instruction);
+			cycle = access + 1;
+		}
+		At (9, Sts (UBRR0L, 16));
+		At (udr, Sts (UDR0, 17));
+		At (read, Lds (18, 0xc0));
+		var flash = new ushort[1024];
+		words.CopyTo (flash);
+		var cpu = new AvrCpu (flash, 8192);
+		var dec = new NativeLutDecoder ();
+		dec.Decode (cpu);
+		dec.Decode (cpu);
+		cpu.Cycles = 0;
+		return cpu;
+	}
+
+	[TestCase (24, 26UL, Description = "UBRR0L written in cycle 9 lands at 10, where the down-counter is loaded: txclk ticks at 26, 42 ... A UDR0 write landing at 25 waits for 26")]
+	[TestCase (25, 26UL, Description = "A UDR0 write landing at 26, on the tick, goes with it")]
+	[TestCase (26, 42UL, Description = "A UDR0 write landing at 27 waits for 42")]
+	public void Usart_TxclkCountsFromTheUbrrlLanding (int udr, ulong start)
+	{
+		var cpu = UbrrThenUdr (udr, udr + 30);
+		var usart = new UsartPeripheral (cpu, UsartPeripheral.Usart0Config, 16_000_000);
+		cpu.WriteData (UCSR0B, 0x08);
+		var starts = new List<ulong> ();
+		usart.OnByteTransmit = _ => starts.Add (cpu.EventCycle);
+		var dec = new NativeLutDecoder ();
+		while (cpu.Cycles < 100) {
+			dec.Decode (cpu);
+			cpu.Tick ();
+		}
+		Assert.That (starts, Is.EqualTo (new[] { start }));
+	}
+
+	[TestCase (25, 0, Description = "UDR0 written in cycle 20 waits for the tick at 26: LDS reading in cycle 25 sees UDRE clear")]
+	[TestCase (26, 0x20, Description = "Reading in cycle 26, the tick: UDRE set")]
+	[TestCase (27, 0x20, Description = "Reading in cycle 27: set")]
+	public void Usart_UdreSetOnTheTickAfterTheLandings (int read, int udre)
+	{
+		var cpu = UbrrThenUdr (20, read);
+		_ = new UsartPeripheral (cpu, UsartPeripheral.Usart0Config, 16_000_000);
+		cpu.WriteData (UCSR0B, 0x08);
+		var dec = new NativeLutDecoder ();
+		while (cpu.Cycles < 60) {
+			dec.Decode (cpu);
+			cpu.Tick ();
+		}
+		Assert.That (cpu.Mmio.Data[18] & 0x20, Is.EqualTo (udre));
 	}
 
 	[TestCase (5, Description = "STS TWCR (TWINT | TWSTA | TWEN) begun at cycle 6: written in its second cycle, 7; the TWI acts on it the cycle after, and SDA falls at 8")]

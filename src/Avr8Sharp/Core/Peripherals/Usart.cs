@@ -576,9 +576,9 @@ public class UsartPeripheral
             // The down-counter "is loaded with the UBRRn value each time the counter has counted down to zero or when the
             // UBRRnL Register is written" (Internal Clock Generation): the count in progress runs out at the old value,
             // and the ticks after it are spaced by the new one
-            if (_clock.Cycles >= _baudPhase)
+            if (Landing >= _baudPhase)
             {
-                var k = BaudTicksTo(_clock.Cycles);
+                var k = BaudTicksTo(Landing);
                 _baudPhase += k * (ulong)(UBRR + 1);
                 _baudIndex += k;
                 _baudPhaseIsTick = true;
@@ -645,15 +645,17 @@ public class UsartPeripheral
         if (!_txBufferFull || _txShiftBusy || _txLoadPending || !_txCommitted || _xckFree) return;
         if (_xckPort != null && (SyncMode || MasterSpiMode) && !_xckPort.IsDdrOutput(_config.XckPin))
         {
-            StartShift(_clock.Cycles);
+            StartShift(Landing);
             _cpu.SetInterruptFlag(_udre);
             return;
         }
-        // A byte written on the cycle of a tick goes with that tick; the cycle of the UBRRnL write is none: "A clock is
-        // generated each time the counter reaches zero", and the write only loads it (Internal Clock Generation)
-        var now = _clock.Cycles;
-        var wait = NextBaudTick(now, Multiplier) - now;
-        _txLoadDue = now + wait;
+        // By the rule, a write counts from its landing, the end of its cycle: the byte goes with the first tick at or
+        // after it, so a tick at the start of the write's own cycle has gone by. The landing of a UBRRnL write is no
+        // tick: "A clock is generated each time the counter reaches zero", and the write only loads it (Internal Clock
+        // Generation).
+        var due = NextBaudTick(Landing, Multiplier);
+        var wait = due - _clock.Cycles;
+        _txLoadDue = due;
         if (wait == 0)
         {
             TxLoad();
@@ -663,9 +665,14 @@ public class UsartPeripheral
         _txLoadEvent = _cpu.ScheduleClockEvent(_txLoadAction, (int)wait, _clock);
     }
 
+    // The cycle of the USART's clock an access lands on (Cpu.EventCycle): the end of an instruction's write cycle, the
+    // cycle of a host's write or of a clock event
+    private ulong Landing => (ulong)((long)_clock.Cycles + ((long)_cpu.EventCycle - (long)_cpu.Cycles));
+
     private void RestartBaudCount()
     {
-        _baudPhase = _clock.Cycles;
+        // The down-counter is loaded where the UBRRnL write lands
+        _baudPhase = Landing;
         _baudIndex = 0;
         _baudPhaseIsTick = false;
     }
@@ -755,7 +762,7 @@ public class UsartPeripheral
         if (!_shiftLoaded || !_shiftFromPin || _xckFree) return;
         if (_xckPort != null && (SyncMode || MasterSpiMode) && !_xckPort.IsDdrOutput(_config.XckPin)) return;
         _shiftLoaded = false;
-        ClockShift(_clock.Cycles, false);
+        ClockShift(Landing, false);
     }
 
     private void StartFrame(ushort frame)
@@ -883,7 +890,7 @@ public class UsartPeripheral
         if (level || _rxPinFrame || _rxBusyValue || !RxEnable || !_clock.Running || SyncMode || MasterSpiMode) return;
         _rxPinFrame = true;
         _rxBusyValue = true;
-        _rxFrameStart = NextBaudTick(_clock.Cycles, 1);
+        _rxFrameStart = NextBaudTick(Landing, 1);
         _rxBit = 0;
         _rxSample = 0;
         _rxHighSamples = 0;
@@ -990,9 +997,9 @@ public class UsartPeripheral
         _xckPort.OverridePins(pin, 0, 0, SyncMode || MasterSpiMode ? pin : (byte)0);
         if (!free) return;
         // The first edge on the next tick of the baud rate generator; the level XCK starts from is not given
-        var now = _clock.Cycles;
-        var next = NextBaudTick(now, 1);
-        ScheduleFreeXck(next > now ? next : next + (ulong)(UBRR + 1));
+        // From the landing of the write that selects the mode or makes XCK an output: a tick on it comes after the write
+        var next = NextBaudTick(Landing, 1);
+        ScheduleFreeXck(next > _clock.Cycles ? next : next + (ulong)(UBRR + 1));
     }
 
     private void ScheduleFreeXck(ulong due)
@@ -1090,10 +1097,8 @@ public class UsartPeripheral
         // Figure 20-1 draws sync logic on XCK only, while 20.3.1 runs RxDn through the recovery units with 2 states in
         // synchronous mode, whose delay is not given; data and clock delayed alike keep a sender that changes data on
         // the other edge correct at every legal rate.
-        // shortcut: the edge is dated from EventCycle, exact for levels from outside (SetPinValue, dated or not, as
-        // they are applied); a PORT write that moves an input XCK through its pull-up would be one cycle early (PINx
-        // shows a write by any instruction two cycles after the cycle of the write, Figure 14-4).
-        // Exact dating needs the port to pass its change cycle to peripheral inputs.
+        // The edge is dated from Cpu.EventCycle, the cycle the level is at the pin from: for a level from outside, and for
+        // a PORT write that moves an input XCK through its pull-up (its landing, PINx from one cycle later, Figure 14-4).
         var due = _clock.Cycles + (_cpu.EventCycle + XckEdgeDelay - _cpu.Cycles);
         // shortcut: more than eight edges within two cycles is far above fosc / 4; the oldest arrives early to make room
         if (_xckLineCount == XckLineCapacity) XckLineArrive();
