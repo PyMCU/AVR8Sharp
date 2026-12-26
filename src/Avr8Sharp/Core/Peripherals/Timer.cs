@@ -2073,10 +2073,15 @@ public class TimerPeripheral
         private void Serve()
         {
             var now = _clock.Cycles;
+            // The edges due by this event's own cycle; one due after it, which has arrived too if the event is served
+            // late, gets an event of its own on its own cycle
+            var served = now - Math.Min(_cpu.Cycles - Math.Min(_cpu.EventCycle, _cpu.Cycles), now);
             _serving = true;
-            while (_count > 0 && _due[_head] <= now) ArriveHead(now);
+            while (_count > 0 && _due[_head] <= served) ArriveHead(now);
             _serving = false;
-            if (_count > 0) _event = _cpu.ScheduleClockEvent(_serve, (int)(_due[_head] - now), _clock);
+            if (_count == 0) return;
+            var due = _due[_head];
+            _event = due <= now ? _cpu.ScheduleClockEventAt(_serve, _cpu.Cycles - (now - due)) : _cpu.ScheduleClockEvent(_serve, (int)(due - now), _clock);
         }
 
         private void ArriveHead(ulong now)
