@@ -32,7 +32,7 @@ What each preset mounts:
 | Preset | Mounted |
 |---|---|
 | `ArduinoUnoSimulation` | Ports B, C, D; Timer0-2; USART0; EEPROM; SPI; TWI; ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |
-| `ArduinoMegaSimulation` | Ports A-L; Timer0-5; USART0-3; EEPROM; SPI; TWI; ADC; analog comparator; watchdog; CLKPR; PRR0 and PRR1; self-programming |
+| `ArduinoMegaSimulation` | Ports A-L; Timer0-5 with the output compare modulator on PB7; USART0-3; EEPROM; SPI; TWI; ADC; analog comparator; watchdog; CLKPR; PRR0 and PRR1; self-programming; the external memory interface |
 | `ATtiny85Simulation` | Port B with INT0 and pin-change interrupts; Timer0; TC1 with its PLL; USI; EEPROM; ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |
 | `ATtiny13Simulation` | Port B with INT0 and pin-change interrupts; Timer0; EEPROM (64 bytes); ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |
 | `ATtinyX4Simulation` | Ports A and B with INT0 and pin-change interrupts; Timer0; the 16-bit Timer1 (ICP1 on PA7); USI; EEPROM; ADC; analog comparator; watchdog; CLKPR; PRR; self-programming |

@@ -463,6 +463,9 @@ avr-gcc before each fix. A host or a test may notice these changes of behaviour:
   clock in every mode, flags included, and written equal to an OCRnA or ICRn that is TOP it
   makes the counter miss TOP and run on to MAX.
 - **GTCCR did nothing to Timer/Counter0 of the ATtiny85**: TSM with PSR0 now holds it.
+- **OC0A and OC1C of the ATmega2560 fought over PB7.** With both enabled the pin carried the
+  waveform of whichever timer wrote last. They go through the output compare modulator: the pin
+  is their AND with PORTB7 at 0 and their OR with PORTB7 at 1.
 
 **USART**
 

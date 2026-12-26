@@ -8,7 +8,7 @@ namespace Avr8Sharp.TestKit.Boards;
 /// <para>
 /// Includes all 11 GPIO ports (A–L), six timers (0–5), four USART channels (Serial0–3), the
 /// EEPROM, SPI, TWI, the ADC, the analog comparator, the watchdog, the clock prescaler, both power
-/// reduction registers and flash self-programming. Each serial channel is captured in a
+/// reduction registers, flash self-programming and the external memory interface. Each serial channel is captured in a
 /// <see cref="SerialProbe"/> accessible via <see cref="Serial0"/>–<see cref="Serial3"/>. SPI and TWI
 /// are wired to scripted slaves (<see cref="SpiBus"/>, <see cref="TwiBus"/>) so transfers always complete.
 /// </para>
@@ -107,6 +107,12 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
     public AnalogComparatorPeripheral Comparator { get; }
 
     /// <summary>
+    /// External memory interface (XMCRA 0x74, XMCRB 0x75): AD7:0 on port A, A15:8 on port C, WR, RD and ALE on
+    /// PG0 to PG2. It does nothing until the firmware sets SRE; its <c>Memory</c> is the 64 KB device on the bus.
+    /// </summary>
+    public ExternalMemoryPeripheral ExternalMemory { get; }
+
+    /// <summary>
     /// Flash self-programming, fuses, lock bits and signature. BOOTRST starts unprogrammed; to run a
     /// bootloader, load it beside the sketch, set <c>HighFuse = 0xD8</c> and reset.
     /// </summary>
@@ -162,6 +168,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         AddWatchdog(WatchdogPeripheral.Mega2560WatchdogConfig, out var watchdog); Watchdog = watchdog;
 
         Comparator = new AnalogComparatorPeripheral(Cpu, AnalogComparatorPeripheral.Mega2560Config, adc, t1);
+        ExternalMemory = new ExternalMemoryPeripheral(Cpu, ExternalMemoryPeripheral.Atmega2560Config);
         SelfProgramming = new SelfProgrammingPeripheral(Cpu, SelfProgrammingPeripheral.Atmega2560Config, Frequency);
         // PRR0: PRADC, PRUSART0, PRSPI, PRTIM1, -, PRTIM0, PRTIM2, PRTWI
         _ = new PowerReductionPeripheral(Cpu, PowerReductionPeripheral.MegaPrr,

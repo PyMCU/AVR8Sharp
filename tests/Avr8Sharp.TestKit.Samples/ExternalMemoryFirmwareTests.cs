@@ -119,7 +119,7 @@ public class ExternalMemoryFirmwareTests
     public void HeapAndBlockInExternalMemory()
     {
         var mega = new ArduinoMegaSimulation();
-        var xmem = new ExternalMemoryPeripheral(mega.Cpu, ExternalMemoryPeripheral.Atmega2560Config);
+        var xmem = mega.ExternalMemory;
         mega.WithHex(HeapInExternalMemory);
 
         mega.RunMilliseconds(200);
@@ -133,14 +133,5 @@ public class ExternalMemoryFirmwareTests
             Assert.That(xmem.Memory[0xC000 + 0x1234], Is.EqualTo(0x26), "(uint8_t)(0x1234 ^ 0x12)");
             Assert.That(mega.Data.Length, Is.EqualTo(0x2200));
         });
-    }
-
-    [Test(Description = "The same firmware on the Mega without the interface stops on its first external access, as before")]
-    public void WithoutTheInterfaceTheFirstExternalAccessThrows()
-    {
-        var mega = new ArduinoMegaSimulation();
-        mega.WithHex(HeapInExternalMemory);
-        Assert.That(() => mega.RunMilliseconds(200), Throws.Exception);
-        Assert.That(mega.Data[GPIOR0], Is.Zero);
     }
 }
