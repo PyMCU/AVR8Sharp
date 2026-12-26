@@ -175,8 +175,8 @@ public class InterruptTests : AvrTestBase
 		var program = new ushort[] { 0x9588 };
 		Cpu.LoadProgram(program);
 
-		// Set SM1:SM0 bits in SMCR (0x53): SM bits are bits 3:1, value 0b0000_0010 → SM0=1 (idle)
-		Cpu.Mmio.Data[0x53] = 0b0000_0010; // SM0=1, SM1=0 → sleep mode bits = 0b001 = 1
+		// SMCR (0x53): SE is bit 0 and SLEEP does nothing without it; the mode bits are bits 3:1
+		Cpu.Mmio.Data[0x53] = 0b0000_0011; // SE, SM0=1, SM1=0 → sleep mode bits = 0b001 = 1
 
 		byte? capturedMode = null;
 		Interrupt.OnSleep = mode => capturedMode = mode;
@@ -198,7 +198,7 @@ public class InterruptTests : AvrTestBase
 	{
 		var program = new ushort[] { 0x9588 };
 		Cpu.LoadProgram(program);
-		Cpu.Mmio.Data[0x53] = 0b0000_0100; // SM1=1, SM0=0 → sleep mode bits = 0b010 = 2
+		Cpu.Mmio.Data[0x53] = 0b0000_0101; // SE, SM1=1, SM0=0 → sleep mode bits = 0b010 = 2
 
 		byte? capturedMode = null;
 		Interrupt.OnSleep = mode => capturedMode = mode;
@@ -220,7 +220,7 @@ public class InterruptTests : AvrTestBase
 	{
 		var program = new ushort[] { 0x9588 };
 		Cpu.LoadProgram(program);
-		Cpu.Mmio.Data[0x53] = 0b0000_0110; // SM1=1, SM0=1 → sleep mode bits = 0b011 = 3
+		Cpu.Mmio.Data[0x53] = 0b0000_0111; // SE, SM1=1, SM0=1 → sleep mode bits = 0b011 = 3
 
 		byte? capturedMode = null;
 		Interrupt.OnSleep = mode => capturedMode = mode;

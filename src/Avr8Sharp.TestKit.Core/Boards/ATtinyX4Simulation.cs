@@ -1,3 +1,4 @@
+using AVR8Sharp.Core;
 using AVR8Sharp.Core.Peripherals;
 
 namespace Avr8Sharp.TestKit.Boards;
@@ -35,6 +36,8 @@ public sealed class ATtinyX4Simulation : AvrTestSimulation
         WithFrequency(Frequency);
         Cpu.StackLowLimit = 0x60;   // SRAM starts at 0x60 on ATtiny parts
         Cpu.RamStart = 0x60;
+        Cpu.SleepConfig = SleepConfig.McucrTinyX4;
+        Cpu.OscillatorStartUpCycles = 6;    // internal RC oscillator, default start-up fuses
 
         AddGpio(PortAConfig, out var pa); PortA = pa;
         AddGpio(PortBConfig, out var pb); PortB = pb;

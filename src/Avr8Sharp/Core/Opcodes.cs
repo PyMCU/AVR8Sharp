@@ -600,7 +600,7 @@ public static unsafe class Opcodes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SLEEP(Cpu cpu, ushort opcode)
     {
-        cpu.RaiseSleep();
+        cpu.Sleep();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

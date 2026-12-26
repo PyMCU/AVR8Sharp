@@ -83,6 +83,7 @@ public sealed class ArduinoUnoSimulation : AvrTestSimulation
         // peripheral state.
         Cpu.StackLowLimit = 0x100;
         Cpu.RamStart = 0x100;
+        Cpu.OscillatorStartUpCycles = 16384;    // 16 MHz crystal, low fuse 0xFF: 16K CK from power-down
 
         AddGpio(GpioPort.PortBConfig, out var portB); PortB = portB;
         AddGpio(GpioPort.PortCConfig, out var portC); PortC = portC;

@@ -109,6 +109,7 @@ public sealed class ArduinoMegaSimulation : AvrTestSimulation
         // PUSH/CALL below it has overflowed the stack into the I/O/register space.
         Cpu.StackLowLimit = 0x200;
         Cpu.RamStart = 0x200;
+        Cpu.OscillatorStartUpCycles = 16384;    // 16 MHz crystal, low fuse 0xFF: 16K CK from power-down
 
         AddGpio(GpioPort.Mega2560PortAConfig, out var pA); PortA = pA;
         AddGpio(GpioPort.Mega2560PortBConfig, out var pB); PortB = pB;

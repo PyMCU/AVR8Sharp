@@ -345,7 +345,7 @@ public struct LutDecoder : IInstructionDecoder
 
                             if (opcode == 0x9588)
                             {
-                                /* SLEEP — invoke OnSleep callback with SM2:SM1:SM0 bits from SMCR */
+                                /* SLEEP: stops the CPU when the sleep enable bit is set */
                                 table[i] = Opcodes.SLEEP;
                                 break;
                             }

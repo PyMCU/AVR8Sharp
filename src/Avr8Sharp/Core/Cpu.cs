@@ -28,6 +28,9 @@ public unsafe class Cpu
 	// ldp that covers the Cycles just stored by the run loop is not store-forwarded: about 7 host cycles
 	// instead of 2 on an Apple M5, once per emulated instruction.
 	internal ulong _nextEventCycle = ulong.MaxValue;
+	// The cycle the current run may sleep up to, for the run loops that know where they stop. A stale
+	// value is never above Cycles, which only makes a sleeping CPU step one cycle at a time.
+	internal ulong _sleepLimit;
 	// Raw views of Mmio.Data and ProgramMemory. Both arrays are on the Pinned Object Heap (they never
 	// move) and this object holds them, so the pointers stay valid for as long as the Cpu is reachable.
 	// Handlers get the Cpu from a caller that still holds it, and the decoders and interrupt
@@ -46,6 +49,8 @@ public unsafe class Cpu
 	// (the instruction after it always runs first). It is paired with _nextEventCycle = 0
 	// so the next Tick takes the existing slow path and consumes it; the hot path pays nothing.
 	private bool _interruptHold;
+	private bool _sleeping;
+	private uint _sleepReturnPc;
     #endregion
 
 	#region Public Properties
@@ -62,11 +67,23 @@ public unsafe class Cpu
 	/// </summary>
 	public event Action<uint>? OnBreakpoint;
 	/// <summary>
-	/// Raised when this CPU executes a SLEEP instruction (0x9588). The argument is the
-	/// SM2:SM1:SM0 sleep mode bits from SMCR (bits 3:1). Instance-level replacement for
-	/// <c>Interrupt.OnSleep</c>.
+	/// Raised when this CPU goes to sleep: a SLEEP instruction (0x9588) executed with the sleep enable
+	/// bit set. The argument is the value of the sleep mode bits (SM2:SM1:SM0 of SMCR on the megas).
+	/// Instance-level replacement for <c>Interrupt.OnSleep</c>.
 	/// </summary>
 	public event Action<byte>? OnSleep;
+	/// <summary>Where this chip keeps SE and the sleep mode bits. Boards for the ATtinies set it.</summary>
+	public SleepConfig SleepConfig { get; set; } = SleepConfig.Smcr;
+	/// <summary>True from a SLEEP instruction until an enabled interrupt or a reset wakes the CPU.</summary>
+	public bool IsSleeping => _sleeping;
+	/// <summary>The mode of the current sleep, or of the last one.</summary>
+	public SleepMode SleepMode { get; private set; }
+	/// <summary>
+	/// CPU cycles the oscillator takes to start when the chip wakes from power-down or power-save: the
+	/// start-up time its clock fuses select (16,384 for the crystal of an Arduino Uno or Mega, 6 for the
+	/// internal RC oscillator of an ATtiny85). Default 0.
+	/// </summary>
+	public int OscillatorStartUpCycles { get; set; }
 	public MmioController Mmio { get; }
 	public ushort[] ProgramMemory { get; }
 	// A byte view of ProgramMemory, the only copy of flash; byte 2n is the low byte of word n on a little-endian host.
@@ -198,14 +215,52 @@ public unsafe class Cpu
 		Interrupt.OnBreakpoint?.Invoke (Pc);
 	}
 
-	internal void RaiseSleep ()
-	{
-		var mode = (byte)((Mmio.Data[0x53] >> 1) & 0x07);
-		OnSleep?.Invoke (mode);
-		Interrupt.OnSleep?.Invoke (mode);
-	}
 	#pragma warning restore CS0618
 	#endregion
+
+	/// <summary>
+	/// The SLEEP instruction. With SE set the CPU stops here: the program counter stays on the SLEEP,
+	/// so every decoder and run loop runs it again as the next instruction, and each run passes the
+	/// time to the next clock event instead of executing code. <see cref="Tick"/> ends the sleep when
+	/// it has an interrupt to serve.
+	/// </summary>
+	internal void Sleep ()
+	{
+		if (!_sleeping) {
+			var config = SleepConfig;
+			var register = _data[config.Register];
+			if ((register & config.EnableMask) == 0) return;
+			var modeBits = (byte)((register >> config.ModeShift) & (config.Modes.Length - 1));
+			// A reserved value: the datasheets do not say what it selects, idle stops the least
+			SleepMode = config.Modes[modeBits] ?? SleepMode.Idle;
+			_sleeping = true;
+			var next = Pc + 1u;
+			_sleepReturnPc = next >= _flashWords ? next % _flashWords : next;
+			OnSleep?.Invoke (modeBits);
+			#pragma warning disable CS0618 // the obsolete process-global hook still fires, as before
+			Interrupt.OnSleep?.Invoke (modeBits);
+			#pragma warning restore CS0618
+		}
+		// The decoder adds one to Pc after this handler, which puts it back on the SLEEP
+		Pc--;
+		// An interrupt that can be served wakes the CPU in the Tick that follows
+		if (_nextInterrupt >= 0 && (_data[95] & 0x80) != 0) return;
+		var wake = Math.Min (_nextEventCycle, _sleepLimit);
+		if (wake > Cycles + 1) Cycles = wake - 1;
+	}
+
+	// "The MCU is then halted for four cycles in addition to the start-up time, executes the interrupt
+	// routine, and resumes execution from the instruction following SLEEP" (Sleep Modes)
+	private void WakeUp ()
+	{
+		_sleeping = false;
+		Pc = _sleepReturnPc;
+		Cycles += 4UL + SleepMode switch {
+			SleepMode.PowerDown or SleepMode.PowerSave => (ulong)OscillatorStartUpCycles,
+			SleepMode.Standby or SleepMode.ExtendedStandby => 6UL,
+			_ => 0UL,
+		};
+	}
 
 	/// <summary>
 	/// Makes the next <see cref="Tick"/> skip interrupt dispatch, so the instruction after
@@ -272,6 +327,7 @@ public unsafe class Cpu
 		}
 		_nextInterrupt = -1;
 		_interruptHold = false;
+		_sleeping = false;
 		_clockHead = 0;
 		_clockEventCount = 0;
 		_nextEventCycle = ulong.MaxValue;
@@ -519,6 +575,7 @@ public unsafe class Cpu
     
 		var interrupt = _pendingInterrupts[_nextInterrupt];
 		if (interrupt == null) return;
+		if (_sleeping) WakeUp ();
     
 		Interrupt.DoInterrupt(this, interrupt.Address);
 		if (!interrupt.Constant) {

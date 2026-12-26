@@ -77,6 +77,7 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
         var pc = cpu.Pc;
         var executed = 0L;
         if (cpu.Cycles >= targetCycles) return 0;
+        cpu._sleepLimit = targetCycles;
         // After the wrap below pc is always < len; it can only leave flash through Tick or the caller.
         if (pc >= len) throw new IndexOutOfRangeException();
         while (true)
@@ -418,7 +419,7 @@ public unsafe struct NativeLutDecoder : IInstructionDecoder
 
                             if (opcode == 0x9588)
                             {
-                                /* SLEEP — invoke OnSleep callback with SM2:SM1:SM0 bits from SMCR */
+                                /* SLEEP: stops the CPU when the sleep enable bit is set */
                                 LookupTable[i] = &Opcodes.SLEEP;
                                 break;
                             }

@@ -276,6 +276,7 @@ public class CpuCoreAuditTests
 		ForEachDecoder (step => {
 			var a = MakeCpu (Break, SleepOp);
 			var b = MakeCpu (Break, SleepOp);
+			a.Mmio.Data[0x53] = b.Mmio.Data[0x53] = 1; // SE: without it SLEEP does nothing
 			var aBreaks = 0; var bBreaks = 0; var aSleeps = 0; var bSleeps = 0;
 			a.OnBreakpoint += _ => aBreaks++;
 			b.OnBreakpoint += _ => bBreaks++;
